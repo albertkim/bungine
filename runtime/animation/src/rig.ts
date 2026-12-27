@@ -1,0 +1,194 @@
+import {multiply, rotate} from './math.ts'
+import {checkOutput, copyPose, createPose, type Pose, type Skeleton} from './core.ts'
+
+export type Bone = string | number
+export type Vec3 = readonly [number,number,number]
+
+function index(skeleton:Skeleton, bone:Bone){
+  const i = typeof bone === 'string' ? skeleton.index(bone) : bone
+  if(!Number.isInteger(i) || i < 0 || i >= skeleton.names.length) throw new RangeError(`Unknown bone ${bone}`)
+  return i
+}
+
+export function validateScale(pose:Pose){
+  const s = pose.scales
+  for(let i=0; i<s.length; i+=3){
+    if(!Number.isFinite(s[i]) || s[i]<=0 || s[i]!==s[i+1] || s[i]!==s[i+2]){
+      throw new RangeError(`Rig operations require positive uniform scale on ${pose.skeleton.names[i/3]}`)
+    }
+  }
+}
+
+/** Compose parent-first local TRS into model space. */
+export function forwardKinematics(pose:Pose, out=createPose(pose.skeleton)):Pose {
+  validateScale(pose)
+  copyPose(pose,out)
+  const {translations:t, rotations:q, scales:s} = out
+  const {parents} = pose.skeleton
+  for(let bone=0; bone<parents.length; bone++){
+    const parent = parents[bone]
+    if(parent<0) continue
+    const i = bone*3, p = parent*3, r = parent*4
+    rotate(t,i,q,r,t,i)
+    for(let k=0;k<3;k++) t[i+k] = t[p+k]+s[p]*t[i+k]
+    s[i] = s[i+1] = s[i+2] = s[p]*s[i]
+    multiply(q,bone*4,q,r,q,bone*4)
+  }
+  return out
+}
+
+function position(pose:Pose, i:number):Vec3 {
+  const t = pose.translations
+  return [t[i*3],t[i*3+1],t[i*3+2]]
+}
+
+function addScaled(a:Vec3, b:Vec3, s:number):Vec3 {
+  return [a[0]+s*b[0],a[1]+s*b[1],a[2]+s*b[2]]
+}
+
+function dot(a:Vec3, b:Vec3){
+  return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]
+}
+
+function cross(a:Vec3, b:Vec3):Vec3 {
+  return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
+}
+
+function unit(v:Vec3):Vec3 {
+  const n = Math.hypot(...v)
+  if(!Number.isFinite(n) || !n) throw new RangeError('Expected a finite nonzero direction')
+  return [v[0]/n,v[1]/n,v[2]/n]
+}
+
+function perpendicular(v:Vec3){
+  return unit(cross(v,Math.abs(v[0])<0.8 ? [1,0,0] : [0,1,0]))
+}
+
+// Aim a local axis using the shortest swing. Keep the full solution in the
+// scratch model pose so the next joint can solve before blending.
+function aim(pose:Pose, model:Pose, i:number, forward:Vec3, direction:Vec3, weight:number, limit=Math.PI){
+  if(!(weight>=0 && weight<=1 && limit>=0)) throw new RangeError('Expected weight in [0,1] and a nonnegative angle')
+  const q = model.rotations, r = 4*i
+  const a = unit(forward)
+  const delta = new Float32Array(4)
+  delta.set(unit(direction))
+  rotate(delta,0,q,r,delta,0,true)
+  const b:Vec3 = [delta[0],delta[1],delta[2]]
+  const normal = cross(a,b), sine = Math.hypot(...normal)
+  const axis = sine>1e-7 ? unit(normal) : perpendicular(a)
+  const half = Math.min(limit,Math.atan2(sine,dot(a,b)))/2
+  function swing(out:Float32Array, angle:number){
+    const s = Math.sin(angle)
+    delta[0] = s*axis[0]
+    delta[1] = s*axis[1]
+    delta[2] = s*axis[2]
+    delta[3] = Math.cos(angle)
+    multiply(out,r,out,r,delta,0)
+  }
+  swing(q,half)
+  if(weight) swing(pose.rotations,half*weight)
+}
+
+/** Aim local +Z (or forward) at a model-space point. maxAngle is in radians. */
+export function lookAt(pose:Pose, bone:Bone, target:Vec3, {forward=[0,0,1],weight=1,maxAngle=Math.PI}:{
+  forward?:Vec3, weight?:number, maxAngle?:number
+}={}):Pose {
+  const i = index(pose.skeleton,bone)
+  checkOutput(pose.skeleton,pose)
+  const model = forwardKinematics(pose)
+  const direction = addScaled(target,position(model,i),-1)
+  if(dot(direction,direction)!==0) aim(pose,model,i,forward,direction,weight,maxAngle)
+  return pose
+}
+
+/** Reach for a model-space target, bending toward a model-space pole point. */
+export function solveTwoBoneIK(pose:Pose, chain:readonly [Bone,Bone,Bone], target:Vec3, {pole,weight=1,scratch}:{
+  pole?:Vec3, weight?:number, scratch?:Pose
+}={}):Pose {
+  const [root,mid,end] = chain.map(bone=>index(pose.skeleton,bone))
+  const {parents} = pose.skeleton
+  if(parents[mid]!==root || parents[end]!==mid) throw new Error('IK requires three consecutive bones')
+  checkOutput(pose.skeleton,pose)
+  if(scratch===pose)throw Error('IK scratch must be distinct from the local pose')
+  const model = forwardKinematics(pose,scratch)
+  const origin = position(model,root)
+  const upper = position(pose,mid), lower = position(pose,end)
+  const a = Math.hypot(...upper)*model.scales[3*root]
+  const b = Math.hypot(...lower)*model.scales[3*mid]
+  if(!(a>0 && b>0)) throw new RangeError('IK requires nonzero bone lengths')
+  const offset = addScaled(target,origin,-1)
+  const length = Math.hypot(...offset)
+  const current = addScaled(position(model,mid),origin,-1)
+  const hint = pole ? addScaled(pole,origin,-1) : current
+  const axis = length===0 ? perpendicular(unit(dot(hint,hint) ? hint : current)) : unit(offset)
+  const distance = Math.max(Math.abs(a-b),Math.min(a+b,length))
+  const along = distance===0 ? 0 : (a*a-b*b+distance*distance)/(2*distance)
+  const height = Math.sqrt(Math.max(0,a*a-along*along))
+
+  let bend = addScaled(hint,axis,-dot(hint,axis))
+  if(Math.hypot(...bend)<1e-7) bend = addScaled(current,axis,-dot(current,axis))
+  const side = Math.hypot(...bend)<1e-7 ? perpendicular(axis) : unit(bend)
+  const reach = addScaled([0,0,0],axis,distance)
+  const first = addScaled(addScaled([0,0,0],axis,along),side,height)
+  const second = addScaled(reach,first,-1)
+  aim(pose,model,root,upper,first,weight)
+  multiply(model.rotations,4*mid,model.rotations,4*root,pose.rotations,4*mid)
+  aim(pose,model,mid,lower,second,weight)
+  return pose
+}
+
+/** Transfer model-space rest-relative rotations, root displacement and matching curves.
+ * Mapping keys are source names. Explicit pairs take priority over matching names.
+ * Child offsets and scales stay at target rest values. */
+export function createRetargeter(source:Skeleton, target:Skeleton, {mapping={},rootScale=1}:{
+  mapping?:Readonly<Record<string,string>>, rootScale?:number
+}={}){
+  if(!Number.isFinite(rootScale) || rootScale<0) throw new RangeError('Invalid root scale')
+  const indices = new Int32Array(target.names.length).fill(-1)
+  for(const [from,to] of Object.entries(mapping)){
+    const i = target.index(to)
+    if(indices[i]>=0) throw new Error(`Duplicate target bone ${to}`)
+    indices[i] = source.index(from)
+  }
+  target.names.forEach((name,i)=>{
+    if(indices[i]<0 && !Object.hasOwn(mapping,name)) indices[i] = source.names.indexOf(name)
+  })
+  const curves = target.curves.map(name=>source.curves.indexOf(name))
+  const model = forwardKinematics(source.rest)
+  const world = forwardKinematics(target.rest).rotations
+  const correction = new Float32Array(world.length)
+  for(let i=0;i<indices.length;i++){
+    const j = indices[i]
+    if(j>=0) multiply(correction,4*i,model.rotations,4*j,world,4*i,true)
+  }
+  return (pose:Pose, out=createPose(target)):Pose=>{
+    if(pose.skeleton!==source) throw new Error('Mismatched retarget source')
+    forwardKinematics(pose,model)
+    copyPose(target.rest,out)
+    for(let i=0;i<indices.length;i++){
+      const j = indices[i], p = target.parents[i], r = 4*i
+      if(j<0){
+        if(p>=0) multiply(world,r,world,4*p,out.rotations,r)
+        continue
+      }
+      // Target global = source global * inverse(source bind) * target bind.
+      multiply(world,r,model.rotations,4*j,correction,r)
+      if(p>=0) multiply(out.rotations,r,world,4*p,world,r,true)
+      else {
+        for(let k=0;k<4;k++) out.rotations[r+k] = world[r+k]
+        if(source.parents[j]<0){
+          for(let k=0;k<3;k++){
+            out.translations[3*i+k] += rootScale*(model.translations[3*j+k]-source.rest.translations[3*j+k])
+          }
+        }
+      }
+    }
+    for(let i=0;i<curves.length;i++) if(curves[i]>=0) out.curves[i] = model.curves[curves[i]]
+    return out
+  }
+}
+
+/** One-off conversion. Reuse createRetargeter for a rig pair during playback. */
+export function retarget(pose:Pose,source:Skeleton,target:Skeleton,options?:Parameters<typeof createRetargeter>[2]){
+  return createRetargeter(source,target,options)(pose)
+}

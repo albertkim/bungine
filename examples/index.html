@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Bungine · Render Lab</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header>
+    <h1><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m14 2 12 6-12 6L2 8zM2 14l12 6 12-6M2 20l12 6 12-6"/></svg>Bungine</h1>
+    <a class="lab-link" href="./locomotion/">Locomotion Lab &#8599;</a>
+    <select id="scene" aria-label="Scene">
+      <option value="lighting">Lighting Lab</option>
+      <option value="grasslands">Grasslands</option>
+      <option value="redwood">Forest</option>
+    </select>
+    <select id="shot" aria-label="Camera" disabled></select>
+    <button id="motion" aria-pressed="false" title="Toggle scene/object motion">Motion: off</button>
+    <button id="full" aria-label="View scene in fullscreen" title="Fullscreen" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg>
+    </button>
+  </header>
+  <main>
+    <canvas aria-label="WebGPU scene"></canvas>
+    <div id="notice" role="status">Loading scene…</div>
+  </main>
+  <footer>
+    <div>
+      <div id="hardware"></div>
+      <div id="live"></div>
+    </div>
+    <div id="report" role="status"></div>
+    <div class="actions">
+      <select id="variant" aria-label="Rendering comparison">
+        <option value="default">Baseline</option>
+        <option value="temporal-off">Temporal AA off</option>
+        <option value="reflections-off">Reflections off</option>
+        <option value="ssao">SSAO on</option>
+        <option value="msaa">4× MSAA</option>
+        <option value="compression-off">Uncompressed maps</option>
+      </select>
+      <button id="save" hidden>Export JSON</button>
+      <button id="run" disabled>Run benchmark</button>
+    </div>
+  </footer>
+  <script type="module" src="./main.ts"></script>
+</body>
+</html>

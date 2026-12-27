@@ -1,0 +1,147 @@
+# Bungine
+
+A private browser game engine with a WebGPU renderer and a separate headless animation runtime. Games own cameras, controls, content, gameplay, editors and animation decisions. Bungine owns GPU resources, lighting, shadows, motion-vector temporal anti-aliasing and post-processing. The optional Render Lab and example scenes use the same public package as a game.
+
+## Public modules
+
+| Import | Use for |
+| --- | --- |
+| `@bungine/renderer` | WebGPU rendering, materials, lighting, shadows and post-processing |
+| `@bungine/renderer/data` | Shader-free asset loading, geometry, terrain and lighting tools |
+| `@bungine/renderer/programmable` | Custom world shaders and render passes |
+| `@bungine/renderer/animation` | Skeletons, clips, blending, inertialization, retargeting, basic IK and in-memory motion matching |
+| `@bungine/renderer/animation/matching` | Loading and searching motion databases built offline |
+| `@bungine/renderer/animation/contacts` | Locking hands, feet or other contact points in world space |
+| `@bungine/renderer/animation/ik` | Terrain adaptation, limb reach, pelvis height and joint pivots |
+| `@bungine/renderer/animation/transitions` | Contact-aware phase selection and synchronized crossfades |
+| `@bungine/renderer/animation/three` | Three.js skeleton binding and clip import and export |
+
+The renderer does not load animation. For standalone animation, pack `runtime/animation` and replace `@bungine/renderer/animation` with `@bungine/animation` in any import above.
+
+Build motion databases offline with `pipeline/motion-database`. Games predict trajectories and choose eligible clips.
+
+## Run the lab
+
+Use Node 22.12+ and a desktop browser with WebGPU enabled. Run `npm ci` and `npm run dev`. The lab opens at `/examples/` with Lighting Lab, Grasslands and Forest ready to use.
+
+Run `npm run build` then `npm run preview` to preview the scenes and Locomotion Lab in production mode. The build includes the Grasslands and Forest assets from `public/nature/`. The scene manifests identify the [Poly Haven CC0](https://polyhaven.com/license) scans. Keep lab builds and Git history private. Earlier revisions contain restricted assets. The renderer package (runtime sources and the generated data module) excludes the lab and its assets.
+
+Open **Locomotion Lab** at `/examples/locomotion/` and press **Demo** to run the course. Drag to orbit. Press **I** to inspect the rig, predicted path and search cost. Use WASD to move, Shift to sprint, Alt to walk, Q to face the camera heading while moving, C to crouch, Space to jump or vault, and E to lift or place the case. P pauses and R resets.
+
+The example owns the motor, controls, camera, rig and contact adjustments. It predicts movement at 0.2, 0.4 and 0.6 seconds and queries the public motion database at 15 Hz. The 60 Hz simulation blends the winning gait into the current pose. Cyclic strides share a left foot strike at phase zero. Starts and stops use separate takes. Jumps select standing, walking, jogging or sprinting motion at takeoff, mirror the lead foot for travel and return to the gait on landing. The hurdle and case use procedural reach targets.
+
+The example includes its cleaned animation data. MotionBricks supplied the forward gaits, starts, stops and four jump takes. Kimodo supplied the standing pose, lateral and backward travel and source poses for MotionBricks. These private sample assets stay out of the runtime package. On Node 24+, run `node examples/locomotion/tools/cook.mjs` to rebuild the search table from the included clips. The optional source directory argument is for replacing the takes with new SOMA30 exports.
+
+In Lighting Lab, compare **Placement AO** with the baseline to see contact shading around fixed objects under identical live lighting. The included atlas uses one byte per texel. Regenerate it with `npm run bake:ao` on Node 24+.
+
+Choose **Baked lighting** to load the included lightmaps and directional diffuse probes. The wall strips cast baked shadows in this variant. The sun and overhead spotlight stay live. The baseline keeps the strips live without strip shadows. Use Node 24+ and `npm run bake:lighting` only when regenerating this sample. The optional offline baker lives under `pipeline/lightmap-baker` and stays out of the renderer package.
+
+Choose a scene, camera preset, motion mode and comparison variant. Run benchmark warms up for 3 seconds and measures the next 10 seconds. Keep the tab visible. Export JSON saves raw frame intervals, GPU timestamp samples, camera, render settings, memory breakdown, draw statistics and browser details.
+
+The lab fixes the render buffer at 1920 × 1080 and scales the preview to fit. FPS measures browser frame delivery. GPU timestamps measure the render workload separately when supported. `renderer.memory` tracks allocated GPU bytes across material maps, geometry buffers, render targets, shadow maps and lighting structures.
+
+## Use the renderer
+
+Install the private Git dependency pinned to a reviewed commit. The package ships TypeScript and WGSL source. Use Vite or a bundler that supports WGSL imports with `?raw`. For strict TypeScript projects install `@types/three` and `@webgpu/types` as dev dependencies. Include `vite/client` and `@webgpu/types` in the compiler types and use bundler module resolution. Serve over HTTPS or localhost. Give the canvas a CSS size.
+
+```ts
+import {createRenderer, type Draw} from '@bungine/renderer'
+
+const canvas = document.querySelector('canvas')!
+const renderer = await createRenderer({canvas})
+const objects: Draw[] = [
+  {id: 'cube', p: [0, 0, 0], s: [1, 1, 1], color: '#bc7850'}
+]
+const scene = {geometry: objects}
+renderer.draw({
+  camera: {p: [0, 0, 4], yaw: 0, pitch: 0, fov: Math.PI / 3},
+  objects,
+  scene
+})
+```
+
+Positions and sizes use metres. Camera angles use radians and FOV is vertical. Keep static `scene.geometry` arrays stable between frames and replace them after edits. Submit moving draws in `moving` for dynamic shadow updates and include visible ones in `objects`. Call `renderer.dispose()` when the view closes.
+
+### Temporary lights
+
+Pass muzzle flashes and moving spotlights in `Frame.transientLights`. Omit the list to clear them. Persistent emitters take priority, then active temporary emitters fill the remaining slots in array order up to 256 total. Temporary lights default to no shadows. Enable `shadow: true` for a light that needs its own depth map. They contribute to direct lighting and visible beams without entering reflection captures or invalidating probes.
+
+### Package entry points
+
+Use `@bungine/renderer/data` for CPU asset readers, geometry, terrain and lighting utilities in Node, Bun and browser tools. The npm Git install runs `prepare` to bundle this shader-free ESM module. Run `npm run prepare` after editing the data sources locally. The normal build also regenerates it.
+
+Use `createRenderer` for the standard PBR renderer and its material hooks. For applications supplying a complete world shader, `@bungine/renderer/programmable` exposes the same WebGPU host through `createWorldRenderer(options, setup)`. Pin the exact package commit. In Vite, exclude the imported renderer entry point from dependency optimization to preserve raw WGSL imports.
+
+The setup callback receives the device and compiled pipelines. It supplies instance packing, bind groups and per-frame draw lists. The host owns target resizing, deformation, shadow caching, lighting, capture, post-processing and queue submission. Call `lighting.dispose()` and release application resources before `renderer.dispose()`. Failed setup releases the device.
+
+The shader contract follows `runtime/renderer/src/world.wgsl` and the stock bindings in `gpu.ts`. Keep the Frame prefix through coverage and grade at the same float offsets, including the camera at 0, shadow projection at 20, sun basis at 24, jitter at 40, coverage at 72 and time at 79. Bind the frame at group 0 binding 0 and packed instances at binding 1. Supply the stock geometry, mesh, depth, sky, local shadow, occlusion inputs and post entry points, including the standardMesh override. The host adds the shared lighting functions, screen occlusion, scan sampling, irradiance and terrain modules. With `motionVectors`, output previous UV minus current UV (both unjittered) at location 1 and pass `velocityView` to `makePost.prepare`. The host supplies `projectUnjittered`, `screenVelocity`, `applyWind` and `temporalResolve` from `temporal.wgsl`. Reserve binding 33 for the velocity texture in `accumulate`. Write negative history depth for pixels that must bypass accumulation. Use `diffuseVisibility(cavity, assetVisibility(vertexOcclusion), placementVisibility)` on ambient diffuse to avoid counting self-occlusion twice. With `foreground`, keep world depth in the lower half of reverse Z even on frames with no held geometry. The translucent callback draws after the sky and before the foreground.
+
+For a programmable shader, import `surfaceEffectFunctions` and the presets you need from `@bungine/renderer/programmable`. Append the result of `surfaceEffectFunctions({wear:weathering, runoff:waterStains})` to the world shader. Both functions take a `SurfaceInput`, a `SurfaceContext`, a stable position in metres and a `vec4f` of strength, scale, seed and reserved zero. Each returns a new `SurfaceInput`. Use strength in [0, 1] and scale of at least 0.001 metres. The caller supplies masks and layer order. These functions require no extra bindings.
+
+## Shared materials
+
+Store material IDs in game assets. Resolve them once when creating draws. The renderer shares texture storage across compatible definitions and instances.
+
+```ts
+import {createRenderer, type MaterialEntry, type SurfaceRef} from '@bungine/renderer'
+
+const materials: MaterialEntry[] = [
+  {id: 'stone/base', maps: '/nature/materials/sandstone-w03'},
+  {id: 'stone/damp', base: 'stone/base', colorScale: [0.65, 0.7, 0.77], roughnessOffset: -0.2}
+]
+const renderer = await createRenderer({canvas, materials})
+const surface: SurfaceRef = {material: renderer.material('stone/damp'), roughnessOffset: 0.05}
+await renderer.prepareMaterials([materials[0], {...materials[1], roughnessOffset: -0.1}])
+```
+
+Assign `surface` to a draw or mesh slot. Each instance references one base directly. Base calibration, instance colour and draw colour scales multiply in linear space. Instance and surface roughness offsets add to the calibrated map before clamping. The default mapped offset is zero. Use draw roughness for solid colours. Terrain layers use registered IDs and accept the same named instances.
+
+A handle remains valid across palette reordering and edits to that ID. Removing an ID retires the handle, even if the name returns. Handles belong to one renderer. Save IDs for serialization. Numeric references still follow the current input array order. Shader `ctx.layer` identifies the shared texture layer. Use `tag` for custom behaviour that differs between instances.
+
+Pass the complete palette to `prepareMaterials` and await each update. Parameter edits refresh scene data without fetching textures. Map directories, texture revisions, alpha coverage thresholds, fine map settings and packed detail scales determine texture sharing. Increment `textureRevision` after replacing files at the same URL. Changes to the set of textures currently rebuild the arrays while the previous set stays live, so allow for temporary memory overhead. Check `renderer.materialTextureSets` and `renderer.materialTextureBytes` for actual usage. Initialize crown foliage up front if the game needs canopy shadows.
+
+## Composable surface effects
+
+Compare **Bare surfaces** and **Surface effects** in Lighting Lab at the same camera preset. Both use the same concrete and exposed aggregate maps. The effects add mineral weathering, iron-coloured runoff on walls and sand on upward-facing surfaces.
+
+```ts
+import {createRenderer, weathering, waterStains, sandDeposits} from '@bungine/renderer'
+
+const renderer = await createRenderer({
+  canvas,
+  surfaceEffects: [weathering, waterStains, sandDeposits],
+  materials: [
+    {id: 'concrete', maps: '/nature/materials/concrete-wall-006'},
+    {id: 'concrete/exposed', base: 'concrete', effects: [
+      {id: weathering.id, params: [0.8, 1, 0, 0]},
+      {id: waterStains.id, params: [0.7, 1.2, 3, 0]},
+      {id: sandDeposits.id, params: [0.9, 1, 1, 0]}
+    ]}
+  ]
+})
+const surface = {material: renderer.material('concrete/exposed'), metricUV: true}
+```
+
+Each preset takes strength (0?1), pattern scale in metres (at least 0.001), a seed and a reserved fourth value. The patterns follow rigid objects. Slope masks use the world normal. These are procedural finishes, so a stain does not require a separate texture or simulate water flow.
+
+Effects run in list order. An instance inherits the base list unless it supplies a replacement. An empty list clears it. Use up to eight effects per surface. Terrain evaluates each layer before blending. Contact deposits on neighbouring props still sample the source maps. Register the definitions once, then use `prepareMaterials` to change order, parameters or assignments without recompiling. Omit `surfaceEffects` to skip the extra shader code and GPU buffer.
+
+Games can register a trusted `SurfaceEffectDefinition` with an ID and a WGSL function body. For example, `{id: 'fade', body: 'var out=m; out.color=mix(m.color,params.rgb,params.a); return out;'}` tints the incoming surface. The body receives `m: SurfaceInput`, `ctx: SurfaceContext`, `local: vec3f` (object-space metres, world position for terrain) and `params: vec4f`. Return a `SurfaceInput`. Use `effectNoise(local)` for smooth 3D noise. Avoid derivatives and implicit texture gradients inside the per-pixel switch. The existing `bungineSurface` hook runs after the stack. Effects change shading only. They cannot change geometry, shadow silhouettes or offline lighting.
+
+## Temporal quality, materials and GPU memory
+
+- **Motion-vector TAA**: The main pass outputs per-pixel screen-space motion vectors (`rg16float`) covering camera motion, moving/rotating/scaling objects, wind-deformed vegetation and sky. Bungine automatically tracks previous-frame transforms by `draw.id` (or accepts explicit `draw.prev`), and resolves TAA with Halton(2, 3) jitter, closest-depth 3×3 velocity dilation, Catmull-Rom history reconstruction and Karis-weighted YCoCg variance clipping.
+- **Data-driven materials and shader extensions**: Materials are defined purely by PBR maps and numeric parameters (`Material`). For custom procedural surfaces, pass a WGSL `surfaceShader` implementing `fn bungineSurface(m: SurfaceInput, ctx: SurfaceContext) -> SurfaceInput`. Grasslands uses this extension to drive its meadow blades and terrain cover without hardcoding biome shaders into the renderer.
+- **GPU memory control**: When the adapter supports `texture-compression-bc`, Bungine compresses uploaded material maps and mip chains on the GPU into BC7 (albedo/ORM) and BC5 (normals) using single-layer staging, cutting material VRAM and bandwidth by 4×. Configure `graphics.textureCompression`, `graphics.maxMaterialSize`, `graphics.materialBudgetMiB` and `graphics.geometryBudgetMiB` to bound VRAM in large worlds.
+
+```wgsl
+fn bungineSurface(m: SurfaceInput, ctx: SurfaceContext) -> SurfaceInput {
+  var result = m;
+  if (ctx.layer == 0) {
+    result.roughness = 0.3;
+  }
+  return result;
+}
+```
+
+Run `npm run check` to type-check and `npm run build` to verify the production build.

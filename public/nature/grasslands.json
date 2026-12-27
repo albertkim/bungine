@@ -1,0 +1,985 @@
+{
+  "spaces": [
+    {
+      "id": "Open Meadow",
+      "min": [
+        -126,
+        -16,
+        -126
+      ],
+      "max": [
+        126,
+        64,
+        126
+      ],
+      "outdoor": true,
+      "scenic": false
+    }
+  ],
+  "lighting": {
+    "direction": 154,
+    "elevation": 19,
+    "intensity": 1.63,
+    "fill": 1.32
+  },
+  "presentation": {
+    "fog": 0.5,
+    "clouds": 0.8,
+    "bloom": 0.34,
+    "exposure": 0,
+    "adaptation": true,
+    "temporal": true,
+    "contrast": 1,
+    "saturation": 1,
+    "skyExposure": -0.36,
+    "shafts": 0,
+    "distanceFog": 0,
+    "canopyFill": 0,
+    "fitShadows": false,
+    "lowMist": false
+  },
+  "spawn": [
+    -38,
+    0.05900000035762787,
+    12
+  ],
+  "packs": [
+    {
+      "path": "/forest/sandstone-w03.bin",
+      "descriptors": [
+        {
+          "id": "sandstone-w03",
+          "center": [
+            0,
+            5.303805828094482,
+            -2.274866461753845
+          ],
+          "size": [
+            17.964054107666016,
+            10.607611656188965,
+            9.415308237075806
+          ],
+          "slots": [
+            "base"
+          ],
+          "material": "sandstone-w03",
+          "vertices": 352980,
+          "lods": [
+            {
+              "error": 0,
+              "ranges": [
+                {
+                  "slot": "base",
+                  "firstIndex": 0,
+                  "indexCount": 166500
+                }
+              ],
+              "indices": 166500
+            },
+            {
+              "error": 0.002489715348929167,
+              "ranges": [
+                {
+                  "slot": "base",
+                  "firstIndex": 0,
+                  "indexCount": 83244
+                }
+              ],
+              "indices": 83244
+            },
+            {
+              "error": 0.0042563797906041145,
+              "ranges": [
+                {
+                  "slot": "base",
+                  "firstIndex": 0,
+                  "indexCount": 36630
+                }
+              ],
+              "indices": 36630
+            },
+            {
+              "error": 0.008282882161438465,
+              "ranges": [
+                {
+                  "slot": "base",
+                  "firstIndex": 0,
+                  "indexCount": 14982
+                }
+              ],
+              "indices": 14982
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/forest/basin-rock-2.bin",
+      "descriptors": [
+        {
+          "id": "basin-rock-2",
+          "center": [
+            0.036291658878326416,
+            0.13897503912448883,
+            0.016173064708709717
+          ],
+          "size": [
+            2.108582615852356,
+            1.0996944606304169,
+            2.0795856714248657
+          ],
+          "slots": [
+            "base"
+          ],
+          "material": "basin-rock",
+          "vertices": 32892,
+          "lods": [
+            {
+              "error": 0,
+              "ranges": [
+                {
+                  "slot": "base",
+                  "firstIndex": 0,
+                  "indexCount": 15000
+                }
+              ],
+              "indices": 15000
+            },
+            {
+              "error": 0.005343626718968153,
+              "ranges": [
+                {
+                  "slot": "base",
+                  "firstIndex": 0,
+                  "indexCount": 7500
+                }
+              ],
+              "indices": 7500
+            },
+            {
+              "error": 0.009682309813797474,
+              "ranges": [
+                {
+                  "slot": "base",
+                  "firstIndex": 0,
+                  "indexCount": 3300
+                }
+              ],
+              "indices": 3300
+            },
+            {
+              "error": 0.018317388370633125,
+              "ranges": [
+                {
+                  "slot": "base",
+                  "firstIndex": 0,
+                  "indexCount": 1350
+                }
+              ],
+              "indices": 1350
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/forest/basin-rock-1.bin",
+      "descriptors": [
+        {
+          "id": "basin-rock-1",
+          "center": [
+            0.054635465145111084,
+            0.16537611186504364,
+            -0.01255422830581665
+          ],
+          "size": [
+            2.6553808450698853,
+            1.261991173028946,
+            3.263720393180847
+          ],
+          "slots": [
+            "base"
+          ],
+          "material": "basin-rock",
+          "vertices": 75744,
+          "lods": [
+            {
+              "error": 0,
+              "ranges": [
+                {
+                  "slot": "base",
+                  "firstIndex": 0,
+                  "indexCount": 32988
+                }
+              ],
+              "indices": 32988
+            },
+            {
+              "error": 0.00308772805146873,
+              "ranges": [
+                {
+                  "slot": "base",
+                  "firstIndex": 0,
+                  "indexCount": 16488
+                }
+              ],
+              "indices": 16488
+            },
+            {
+              "error": 0.005346854217350483,
+              "ranges": [
+                {
+                  "slot": "base",
+                  "firstIndex": 0,
+                  "indexCount": 7242
+                }
+              ],
+              "indices": 7242
+            },
+            {
+              "error": 0.010646895505487919,
+              "ranges": [
+                {
+                  "slot": "base",
+                  "firstIndex": 0,
+                  "indexCount": 2964
+                }
+              ],
+              "indices": 2964
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/forest/basin-rock-0.bin",
+      "descriptors": [
+        {
+          "id": "basin-rock-0",
+          "center": [
+            0.0047951340675354,
+            0.07978039979934692,
+            -0.016638100147247314
+          ],
+          "size": [
+            2.237632155418396,
+            1.4726980924606323,
+            3.3688043355941772
+          ],
+          "slots": [
+            "base"
+          ],
+          "material": "basin-rock",
+          "vertices": 73356,
+          "lods": [
+            {
+              "error": 0,
+              "ranges": [
+                {
+                  "slot": "base",
+                  "firstIndex": 0,
+                  "indexCount": 33000
+                }
+              ],
+              "indices": 33000
+            },
+            {
+              "error": 0.003382803639397025,
+              "ranges": [
+                {
+                  "slot": "base",
+                  "firstIndex": 0,
+                  "indexCount": 16500
+                }
+              ],
+              "indices": 16500
+            },
+            {
+              "error": 0.005856339354068041,
+              "ranges": [
+                {
+                  "slot": "base",
+                  "firstIndex": 0,
+                  "indexCount": 7260
+                }
+              ],
+              "indices": 7260
+            },
+            {
+              "error": 0.011139435693621635,
+              "ranges": [
+                {
+                  "slot": "base",
+                  "firstIndex": 0,
+                  "indexCount": 2970
+                }
+              ],
+              "indices": 2970
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "/forest/meadow-tussock.bin",
+      "descriptors": [
+        {
+          "id": "meadow-tussock",
+          "center": [
+            0.01639976496094575,
+            0.7936109298414333,
+            0.02933327730641111
+          ],
+          "size": [
+            2.741426276299952,
+            1.5872218596828667,
+            2.8821953954682735
+          ],
+          "slots": [
+            "base"
+          ],
+          "material": "forest-moss",
+          "vertices": 59856,
+          "lods": [
+            {
+              "error": 0,
+              "ranges": [
+                {
+                  "slot": "base",
+                  "firstIndex": 0,
+                  "indexCount": 15384
+                }
+              ],
+              "indices": 15384
+            },
+            {
+              "error": 0.05,
+              "ranges": [
+                {
+                  "slot": "base",
+                  "firstIndex": 0,
+                  "indexCount": 2016
+                }
+              ],
+              "indices": 2016
+            },
+            {
+              "error": 0.14,
+              "ranges": [
+                {
+                  "slot": "base",
+                  "firstIndex": 0,
+                  "indexCount": 144
+                }
+              ],
+              "indices": 144
+            }
+          ],
+          "vegetation": {
+            "bend": 0.26,
+            "blade": true
+          }
+        }
+      ]
+    }
+  ],
+  "palette": [
+    {
+      "id": "sandstone-w03",
+      "name": "Namaqualand Boulder 06",
+      "source": "Poly Haven / namaqualand_boulder_06",
+      "license": "CC0",
+      "maps": "/materials/sandstone-w03",
+      "fineMaps": true,
+      "metres": 1,
+      "mean": "#785a3e",
+      "warm": "#ffe1bd",
+      "cool": "#bfdcff",
+      "roughnessRange": 0.12,
+      "calibration": {
+        "gain": [
+          0.7,
+          0.99,
+          1.16
+        ],
+        "roughness": 1,
+        "normal": 1.32
+      }
+    },
+    {
+      "id": "forest-moss",
+      "name": "Mossy forest floor",
+      "mean": "#675c2a",
+      "source": "Poly Haven / forest_leaves_02",
+      "license": "CC0",
+      "maps": "/materials/forest-moss",
+      "metres": 2.05,
+      "warm": "#ffe1bd",
+      "cool": "#bfdcff",
+      "roughnessRange": 0.12,
+      "calibration": {
+        "gain": [
+          0.55,
+          0.72,
+          0.48
+        ],
+        "normal": 1.65,
+        "roughness": 1
+      },
+      "impact": "soil",
+      "ground": {
+        "bank": 0.83,
+        "moss": 1,
+        "stones": 0.49,
+        "grass": 1
+      },
+      "bladeResponse": {
+        "transmission": 0.35,
+        "twoSided": true,
+        "reflectivity": 0.09,
+        "minRoughness": 0.88
+      }
+    },
+    {
+      "id": "basin-rock",
+      "name": "Moss rock set",
+      "mean": "#483a27",
+      "source": "Poly Haven / rock_moss_set_01",
+      "license": "CC0",
+      "maps": "/materials/basin-rock",
+      "metres": 1,
+      "warm": "#ffe1bd",
+      "cool": "#bfdcff",
+      "roughnessRange": 0.12,
+      "calibration": {
+        "gain": [
+          1,
+          1,
+          1
+        ],
+        "roughness": 0.64,
+        "normal": 1.32
+      }
+    },
+    {
+      "id": "river-gravel",
+      "name": "River gravel",
+      "mean": "#685e53",
+      "source": "Poly Haven / river_small_rocks",
+      "license": "CC0",
+      "maps": "/materials/river-gravel",
+      "metres": 2.4,
+      "warm": "#ffe1bd",
+      "cool": "#bfdcff",
+      "roughnessRange": 0.12,
+      "calibration": {
+        "gain": [
+          0.85,
+          0.89,
+          0.98
+        ],
+        "normal": 1.9,
+        "roughness": 1
+      },
+      "impact": "soil",
+      "ground": {
+        "bank": 0.45,
+        "moss": 0.13,
+        "stones": 1,
+        "grass": 0
+      }
+    },
+    {
+      "id": "forest-ground",
+      "name": "Forest litter",
+      "mean": "#594a32",
+      "source": "Poly Haven / leaves_forest_ground",
+      "license": "CC0",
+      "maps": "/materials/forest-ground",
+      "metres": 2.25,
+      "warm": "#ffe1bd",
+      "cool": "#bfdcff",
+      "roughnessRange": 0.12,
+      "calibration": {
+        "gain": [
+          0.61,
+          0.72,
+          0.85
+        ],
+        "normal": 1.75,
+        "roughness": 1
+      },
+      "impact": "soil",
+      "ground": {
+        "bank": 1,
+        "moss": 0.83,
+        "stones": 0.73,
+        "grass": 1
+      }
+    },
+    {
+      "id": "forest-dirt",
+      "name": "Forest dirt",
+      "mean": "#473422",
+      "source": "Poly Haven / forest_ground_05",
+      "license": "CC0",
+      "maps": "/materials/forest-dirt",
+      "metres": 1.75,
+      "warm": "#ffe1bd",
+      "cool": "#bfdcff",
+      "roughnessRange": 0.12,
+      "calibration": {
+        "gain": [
+          0.78,
+          0.7,
+          0.64
+        ],
+        "normal": 2.15,
+        "roughness": 1
+      },
+      "impact": "soil",
+      "ground": {
+        "bank": 0.72,
+        "moss": 0.29,
+        "stones": 0.53,
+        "grass": 0.15
+      }
+    }
+  ],
+  "cameras": [
+    {
+      "p": [
+        -38,
+        3.159000000357628,
+        12
+      ],
+      "yaw": 0.9936041129214358,
+      "pitch": -0.0566309274603368,
+      "fov": 1.1344640137963142
+    },
+    {
+      "p": [
+        48,
+        3.0970000314712527,
+        32
+      ],
+      "yaw": -1.2277723863741932,
+      "pitch": -0.11379338328926383,
+      "fov": 1.1344640137963142
+    },
+    {
+      "p": [
+        0,
+        2.406000008583069,
+        5
+      ],
+      "yaw": 0.2551823906208184,
+      "pitch": 0.02498456746411213,
+      "fov": 1.1344640137963142
+    },
+    {
+      "p": [
+        49,
+        7.9549999833106995,
+        -32
+      ],
+      "yaw": -1.9247937636267929,
+      "pitch": -0.15484496275953571,
+      "fov": 1.1344640137963142
+    }
+  ],
+  "grid": {
+    "id": "grasslands",
+    "minX": -224,
+    "minZ": -224,
+    "width": 448,
+    "depth": 448,
+    "columns": 449,
+    "rows": 449
+  },
+  "meadow": true,
+  "blend": {
+    "relief": 1,
+    "softness": 0.33,
+    "contact": 0.59,
+    "grass": 1,
+    "view": 0
+  },
+  "layers": [
+    "river-gravel",
+    "forest-ground",
+    "forest-moss",
+    "forest-dirt"
+  ],
+  "cover": {
+    "prototype": {
+      "id": "Meadow",
+      "kind": "detail",
+      "space": "Open Meadow",
+      "p": [
+        0,
+        0,
+        0
+      ],
+      "s": [
+        2.741426276299952,
+        1.5872218596828667,
+        2.8821953954682735
+      ],
+      "mesh": "meadow-tussock",
+      "color": "#8d923e",
+      "finish": {
+        "id": "forest-moss",
+        "tint": 0,
+        "roughness": 0
+      }
+    },
+    "bands": [
+      13,
+      35,
+      84
+    ]
+  },
+  "boxes": [
+{"id":"Open Meadow / Outcrop 1","space":"Open Meadow","p":[7.824516843689468,2.926805853843689,-20.1201861694872],"s":[17.964054107666016,10.607611656188965,9.415308237075806],"kind":"detail","color":"#605853","finish":{"id":"sandstone-w03","tint":0,"roughness":0},"mesh":"sandstone-w03","yaw":0.37089128881266237},
+{"id":"Open Meadow / Outcrop 2","space":"Open Meadow","p":[-5.709062597026493,-0.3501941680908205,-24.50137352389654],"s":[17.964054107666016,10.607611656188965,9.415308237075806],"kind":"detail","color":"#605853","finish":{"id":"sandstone-w03","tint":0,"roughness":0},"mesh":"sandstone-w03","yaw":-0.85},
+{"id":"Open Meadow / Outcrop 3","space":"Open Meadow","p":[23.219640342669713,-1.6381941914558409,-10.498210967367779],"s":[17.964054107666016,10.607611656188965,9.415308237075806],"kind":"detail","color":"#605853","finish":{"id":"sandstone-w03","tint":0,"roughness":0},"mesh":"sandstone-w03","yaw":1.35},
+{"id":"Open Meadow / Outcrop 4","space":"Open Meadow","p":[-8.81322728023587,-2.9361941814422607,-3.3730689903124516],"s":[17.964054107666016,10.607611656188965,9.415308237075806],"kind":"detail","color":"#605853","finish":{"id":"sandstone-w03","tint":0,"roughness":0},"mesh":"sandstone-w03","yaw":1.85},
+{"id":"Open Meadow / Limit 0 -1","space":"Open Meadow","p":[-126,10,0],"s":[1,50,254],"kind":"solid","color":"#605853","collisionOnly":true},
+{"id":"Open Meadow / Limit 2 -1","space":"Open Meadow","p":[0,10,-126],"s":[254,50,1],"kind":"solid","color":"#605853","collisionOnly":true},
+{"id":"Open Meadow / Limit 0 1","space":"Open Meadow","p":[126,10,0],"s":[1,50,254],"kind":"solid","color":"#605853","collisionOnly":true},
+{"id":"Open Meadow / Limit 2 1","space":"Open Meadow","p":[0,10,126],"s":[254,50,1],"kind":"solid","color":"#605853","collisionOnly":true},
+{"id":"Growth / Skirt 86430 / 0","space":"Open Meadow","p":[-1.4753125045872202,0.6402070099649184,-32.04319464709184],"s":[0.5531407303083689,0.2884808935140007,0.5455340134091832],"yaw":6.20104601293616,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 86430 / 1","space":"Open Meadow","p":[-2.5617910017705334,0.5988863768945469,-31.4972277730666],"s":[0.41981685809325425,0.2189481549613344,0.41404359314630185],"yaw":2.411577222925611,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 86430 / 2","space":"Open Meadow","p":[-2.1474021245184725,0.5473530617286806,-32.439173486538685],"s":[0.11882941207908428,0.05647463693144055,0.14605286327656358],"yaw":4.388568089496345,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 86430 / 3","space":"Open Meadow","p":[-2.066565013147589,0.5827491245907733,-31.90494506278693],"s":[0.3248177813097525,0.15437227153943933,0.399232531520538],"yaw":2.181709774519317,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 86431 / 0","space":"Open Meadow","p":[-1.2652911130280189,0.6442636304651057,-32.49460187818043],"s":[0.9610453402492173,0.456744552679483,1.181217858660966],"yaw":4.220068088046974,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 86431 / 1","space":"Open Meadow","p":[-0.7325134694539159,0.5972315640222675,-32.61984708749918],"s":[0.2933516076503501,0.19306942473131872,0.44164728564210237],"yaw":5.119782896729885,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 86431 / 2","space":"Open Meadow","p":[-0.9037354382753267,0.6504850590157544,-31.863569333405696],"s":[0.10393286223158323,0.049394931415361464,0.12774355988018216],"yaw":0.9563263380506543,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 86431 / 3","space":"Open Meadow","p":[-1.4929005962724755,0.6024834038867661,-32.25329412399189],"s":[0.40500864990986885,0.21122519244200802,0.3994390254494386],"yaw":3.6162863014421895,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 86432 / 0","space":"Open Meadow","p":[-0.36934305890605473,0.7734041739334531,-31.532169708067435],"s":[0.6438265375376451,0.4237345764858008,0.9692949870135634],"yaw":2.2390901631577873,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 86432 / 1","space":"Open Meadow","p":[0.015387027774596444,0.7632426931551838,-31.403915189654587],"s":[0.46347771319095044,0.2417187118920218,0.45710403003917804],"yaw":1.5449885705341586,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 86432 / 2","space":"Open Meadow","p":[-0.6377049648551469,0.6128452491174087,-32.50056179844054],"s":[0.32509273949218076,0.21395985759483152,0.4894342564838007],"yaw":3.8070845866049643,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 86432 / 3","space":"Open Meadow","p":[0.017367298430636672,0.6613671734726145,-32.04933601692763],"s":[0.41078476829919963,0.21423762617305483,0.40513571143584487],"yaw":5.050862828365061,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 86432 / 4","space":"Open Meadow","p":[0.28463534523210615,0.7213425065022789,-31.449115461433067],"s":[0.3829117175449227,0.18198188349826994,0.4706356090726331],"yaw":1.0938877429789864,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 86878 / 0","space":"Open Meadow","p":[-3.5255769955127385,0.7187582168362606,-30.54845617350414],"s":[1.3078030602354556,0.6820618600021411,1.289818328513469],"yaw":2.431816653531045,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 86878 / 1","space":"Open Meadow","p":[-2.845659838498529,0.642511169547318,-30.63028042362939],"s":[0.16076583596198896,0.07640526076902915,0.19759679231327026],"yaw":1.1753362687183544,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 86883 / 0","space":"Open Meadow","p":[2.244160992290559,0.623655459502489,-30.389419295183643],"s":[0.5564903221895858,0.3662542272539726,0.8378083974029868],"yaw":1.1903906064121985,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 86883 / 1","space":"Open Meadow","p":[1.818021826227049,0.598878700808699,-30.857034916962807],"s":[0.3133909989169847,0.14894160100396064,0.3851879085833207],"yaw":2.475683787629474,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 86883 / 2","space":"Open Meadow","p":[1.8956940291940336,0.5696539211117942,-31.005584250925452],"s":[0.21222067095804958,0.11067998689228441,0.20930224084491517],"yaw":3.1950788038442846,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 86883 / 3","space":"Open Meadow","p":[2.315176119516594,0.5640769180961865,-30.73722918036565],"s":[0.2727680158717074,0.12963520052267855,0.33525832562241703],"yaw":0.6949705198542215,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 87771 / 0","space":"Open Meadow","p":[-8.063959920972033,0.5671432477339338,-29.616954318161355],"s":[0.46154993965499647,0.30376919372529193,0.6948735671490431],"yaw":4.609087572511519,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 87771 / 1","space":"Open Meadow","p":[-7.3529491822476,0.5636180255476577,-29.134341599614682],"s":[0.09034078339065328,0.05945780634616298,0.136010032761842],"yaw":6.078472329302924,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 87771 / 2","space":"Open Meadow","p":[-8.573675736837082,0.5433567742687493,-28.797566455336995],"s":[0.3248000722433932,0.15436385516275664,0.3992107653617859],"yaw":2.8023624223044608,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 87771 / 3","space":"Open Meadow","p":[-7.9451889835335905,0.6217691118667062,-28.456889462263096],"s":[0.23013958318158984,0.12002528281031243,0.22697473459851228],"yaw":1.4702163178075571,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 87772 / 0","space":"Open Meadow","p":[-7.570579442968592,0.7290445695778451,-28.6782271796164],"s":[1.3229506955016404,0.689961844792227,1.3047576555375582],"yaw":2.628109647622332,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 87772 / 1","space":"Open Meadow","p":[-7.4675704757222165,0.6136122402840636,-28.65338650483973],"s":[0.1284198657954078,0.061032577446005196,0.1578404603106901],"yaw":2.503678003107198,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 87772 / 2","space":"Open Meadow","p":[-6.747852297992681,0.6060688451998307,-29.183869566652636],"s":[0.3099035223958921,0.14728414964667755,0.3809014619654045],"yaw":5.653120670858771,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 87772 / 3","space":"Open Meadow","p":[-7.042770976336918,0.6022794833095438,-28.98967818692036],"s":[0.1567002732172851,0.10313231908843638,0.23591570157092062],"yaw":2.9047928447304296,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 87773 / 0","space":"Open Meadow","p":[-5.4496251033473735,0.8179608451552789,-28.58408810333551],"s":[0.9039383422569884,0.42960399108426744,1.1110278238542377],"yaw":0.6471317227331456,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 87773 / 1","space":"Open Meadow","p":[-5.7589679341168765,0.5941116406407271,-29.441736616603418],"s":[0.1193412605829378,0.07854447675269353,0.1796708878595382],"yaw":5.211883676911472,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 87773 / 2","space":"Open Meadow","p":[-6.009557846016112,0.6331535563141211,-28.987429423351028],"s":[0.29500697254839103,0.14020444413059846,0.36259215856902305],"yaw":2.2208789194130807,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 87773 / 3","space":"Open Meadow","p":[-6.175701566468085,0.5925530889150438,-29.448972925447602],"s":[0.16053689504328694,0.10565739258229187,0.24169181996025146],"yaw":4.3393693716533015,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 87773 / 4","space":"Open Meadow","p":[-6.157044198525522,0.6275259375678177,-28.935163810893044],"s":[0.14269619672008615,0.06781751891443327,0.17538745454512536],"yaw":2.7500553307493685,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 87774 / 0","space":"Open Meadow","p":[-4.8300275766972645,0.6695883355428763,-29.704430713012083],"s":[0.5972048096996673,0.39305047611302496,0.8991049522068352],"yaw":4.94915379784396,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 87774 / 1","space":"Open Meadow","p":[-5.02811423099474,0.7539961112624974,-28.576531102121937],"s":[0.16394257740637458,0.07791503277376932,0.20150131540838628],"yaw":1.6370893507157454,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 87774 / 2","space":"Open Meadow","p":[-4.768133989244485,0.6291302945471391,-29.61741244156678],"s":[0.28011042270089,0.13312473861451937,0.34428285517264157],"yaw":5.07163716796739,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 87774 / 3","space":"Open Meadow","p":[-4.196508559790056,0.7000337049668457,-29.4486379411332],"s":[0.20134127440432487,0.0956890652941234,0.24746793834958225],"yaw":5.773945898576175,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 87774 / 4","space":"Open Meadow","p":[-5.005472988395152,0.675874132573597,-29.063239269230703],"s":[0.2585564505198553,0.17016898445615372,0.38926241267938166],"yaw":4.626059939657804,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 87781 / 0","space":"Open Meadow","p":[2.7344890055191917,0.6270815657639779,-29.191002700804702],"s":[0.8452645460795611,0.4408329709743104,0.8336405817705843],"yaw":6.02877190094674,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 87781 / 1","space":"Open Meadow","p":[1.9532289955322115,0.5993496619609722,-28.914396808560827],"s":[0.4327532867761329,0.22569492355173723,0.426802121802505],"yaw":2.0708482172354126,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 87781 / 2","space":"Open Meadow","p":[1.1783793902314263,0.6360459605739494,-29.059486636014114],"s":[0.21162236007396132,0.11036794829345493,0.20871215785160332],"yaw":3.2138681274880656,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 88666 / 0","space":"Open Meadow","p":[-10.253614995827364,0.7115549529895611,-26.64501810620349],"s":[0.49715557666460886,0.3272030515101508,0.7484786353632809],"yaw":0.4439390643865336,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 88666 / 1","space":"Open Meadow","p":[-11.503066876810536,0.45892790547383344,-27.192295179557348],"s":[0.27873731670813234,0.18345102595154048,0.4196451497823],"yaw":3.5067005876062907,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 88667 / 0","space":"Open Meadow","p":[-9.971089876226001,0.5492489441863089,-27.860810334686995],"s":[0.5365557637158782,0.2798312936574971,0.5291771210457973],"yaw":4.745961139497347,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 88667 / 1","space":"Open Meadow","p":[-9.54132112877145,0.7519719642427202,-27.031366915278557],"s":[0.35918695549430346,0.1707064988973444,0.4414755773311481],"yaw":6.214906261410564,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 88667 / 2","space":"Open Meadow","p":[-9.380156764835364,0.8164613750871432,-26.947990118254197],"s":[0.4397264325944707,0.2293316460457688,0.4336793738577723],"yaw":0.08371202919911594,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 89115 / 0","space":"Open Meadow","p":[-11.670231508485424,0.544324759119918,-25.346801415647935],"s":[1.0605962956197472,0.5040569475012889,1.3035756303556263],"yaw":2.3690640658882915,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 89115 / 1","space":"Open Meadow","p":[-10.839013646059266,0.6103575252197216,-25.409630954469613],"s":[0.17017469157564785,0.08087689531997765,0.20916118768043818],"yaw":1.3045811477254612,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 89115 / 2","space":"Open Meadow","p":[-11.739571350814085,0.43844266101836005,-26.333535567512175],"s":[0.2587529112579875,0.1229744089663825,0.31803240383975206],"yaw":3.565265384157887,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 89126 / 0","space":"Open Meadow","p":[-0.039753770602367934,0.739599704685816,-25.835396293392634],"s":[1.2420437376387419,0.6477662330484006,1.2249633192733158],"yaw":1.8077704694343266,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 89127 / 0","space":"Open Meadow","p":[1.2010706334566899,0.65326282250183,-26.035217844149475],"s":[0.8381119967799381,0.3983194892400113,1.0301208659913392],"yaw":6.10979254454514,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 89127 / 1","space":"Open Meadow","p":[0.2440447089870459,0.6636112614109,-25.654926408111223],"s":[0.11262891006665512,0.07412674179240546,0.1695652967924252],"yaw":2.7133683832664977,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 89127 / 2","space":"Open Meadow","p":[0.5797212369259455,0.6160020521301948,-26.108970506699585],"s":[0.38550694226559684,0.18321528498777684,0.4738253917591646],"yaw":3.3952875864501113,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 89564 / 0","space":"Open Meadow","p":[-10.499367367617042,0.800026736875671,-25.781174452797345],"s":[0.502108110671408,0.330462562849849,0.755934784039855],"yaw":5.282320358921075,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 89564 / 1","space":"Open Meadow","p":[-11.404374432828238,0.5146894662991811,-24.983926702600453],"s":[0.3103312619558017,0.2042445879259162,0.4672105279751122],"yaw":3.101865017212229,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 89574 / 0","space":"Open Meadow","p":[-0.8844558909689195,0.7366221456110551,-24.948539048907563],"s":[0.906325762970373,0.4726783828966859,0.8938620930223824],"yaw":0.4190046873562969,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 89574 / 1","space":"Open Meadow","p":[-0.5179265664761257,0.6399368443556185,-25.614961129405557],"s":[0.2550303440589878,0.16784827671777136,0.38395378198940305],"yaw":5.377240905144718,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 89574 / 2","space":"Open Meadow","p":[-1.6330649140658509,0.8085847084411135,-25.65792995757996],"s":[0.17923951161992746,0.11796652377248565,0.2698490198189393],"yaw":3.946248809472192,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 89574 / 3","space":"Open Meadow","p":[-0.9974328154705239,0.658710092482767,-24.97226797917067],"s":[0.27794630690907207,0.18293042267929446,0.41845426716376094],"yaw":1.4784882713924163,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 89574 / 4","space":"Open Meadow","p":[-0.3638090887088137,0.8090787642678579,-24.525526922717326],"s":[0.1855492263682648,0.12211926391404374,0.27934843389783054],"yaw":0.6408096000389196,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 89576 / 0","space":"Open Meadow","p":[0.8195195685889439,0.9297781399436535,-24.92336544812654],"s":[0.8784196178026072,0.5781320635678876,1.3224800196755677],"yaw":2.740048837577924,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 89576 / 1","space":"Open Meadow","p":[0.8750167735372951,0.6969916054644996,-25.61110884233448],"s":[0.2840308212512724,0.18693494712430195,0.4276146370870993],"yaw":4.510652252753266,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 89577 / 0","space":"Open Meadow","p":[2.167492043455415,0.8235273219708837,-24.841102871963905],"s":[1.110557148028165,0.5791916971706652,1.0952849155517972],"yaw":0.7590709126887378,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 89577 / 1","space":"Open Meadow","p":[2.323220559026536,0.8254040247771448,-24.561262377930248],"s":[0.365670974155463,0.17378808108595245,0.44944506463594736],"yaw":0.9358579265575391,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 89578 / 0","space":"Open Meadow","p":[3.090773259388894,0.6803714531761664,-25.249678545421766],"s":[0.7311337849928649,0.3474772308753154,0.8986342763807624],"yaw":5.061092987799552,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 89578 / 1","space":"Open Meadow","p":[2.5914892175924273,0.6676368823908214,-25.224482894579065],"s":[0.3130312984435568,0.20602161753083248,0.47127549218479536],"yaw":3.644063600361813,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90462 / 0","space":"Open Meadow","p":[-11.573104542312414,0.4728067561192133,-23.67320163961002],"s":[0.7190130589937274,0.3417167580414416,0.8837367295008153],"yaw":4.007133804664481,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90462 / 1","space":"Open Meadow","p":[-10.427181369867885,0.5795331336631553,-23.23503247889009],"s":[0.19288006245652026,0.12694405528878902,0.29038516857195645],"yaw":5.893823812372517,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90480 / 0","space":"Open Meadow","p":[6.971782883125582,0.6550858655888183,-23.149187313898626],"s":[0.625145522717472,0.297105454004001,0.7683644306566566],"yaw":4.525458311313298,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90480 / 1","space":"Open Meadow","p":[7.183285235790376,0.595909474022299,-23.561007579214316],"s":[0.460210821502842,0.24001492155158963,0.4538820642060105],"yaw":5.028164240628947,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90480 / 2","space":"Open Meadow","p":[6.438854640980566,0.7033717590561305,-23.16566454984565],"s":[0.27391965104178884,0.13018252442986525,0.3366737968521193],"yaw":3.4286636515180584,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90480 / 3","space":"Open Meadow","p":[6.975478070820842,0.617386447441307,-23.41179559766883],"s":[0.463104295716621,0.24152396252581934,0.456735747751713],"yaw":4.652910429774318,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90910 / 0","space":"Open Meadow","p":[-11.509081180173009,0.5719771986942673,-21.206533965124997],"s":[0.9651226865260482,0.4586823443978711,1.1862293123733252],"yaw":1.0167389197261074,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90910 / 1","space":"Open Meadow","p":[-12.707066247359489,0.37552454483632564,-21.4737812631905],"s":[0.2982124156178907,0.1555274804414743,0.294111438602217],"yaw":2.5017956546372737,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90910 / 2","space":"Open Meadow","p":[-11.964813807286959,0.41998296366073495,-21.4929899785916],"s":[0.2551383959603716,0.12125658140547405,0.3135898142540827],"yaw":1.5015080186915586,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90910 / 3","space":"Open Meadow","p":[-12.273287629996828,0.4082793979746695,-21.21551887529879],"s":[0.29609989482793403,0.14072386426279937,0.3639354659663513],"yaw":1.9060159519123845,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90920 / 0","space":"Open Meadow","p":[-2.1002980308466945,0.9077170950242736,-21.914629932537196],"s":[1.3366202913038432,0.6970909838971999,1.3182392688975069],"yaw":2.4364232481613293,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90920 / 1","space":"Open Meadow","p":[-1.9794078812208684,0.8025528733945243,-22.317420354428815],"s":[0.17488911393055018,0.08311746258507009,0.21495566963218152],"yaw":4.7771715425697625,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90920 / 2","space":"Open Meadow","p":[-2.2428421598367114,0.8206659709252004,-21.31830660660748],"s":[0.12600140896625817,0.06571383564964575,0.12426865454339998],"yaw":1.9130137238751632,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90920 / 3","space":"Open Meadow","p":[-2.2299507279854414,0.8088478497978518,-21.78804214303832],"s":[0.10826486825502728,0.07125454671966301,0.16299513603560625],"yaw":2.396888286521426,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90930 / 0","space":"Open Meadow","p":[7.795761190879679,0.8294276227485724,-22.177158745385178],"s":[0.52641192459818,0.250181514811145,0.6470112702343613],"yaw":3.8561075765965507,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90930 / 1","space":"Open Meadow","p":[8.49901233290615,0.9816198183119104,-21.516561536560662],"s":[0.10715096792539061,0.050924362113409685,0.1316989236464724],"yaw":0.7695474305022508,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90930 / 2","space":"Open Meadow","p":[7.357331030671018,1.2641676976887486,-21.31527156973036],"s":[0.21149675218776173,0.13919663370689114,0.3184130036784336],"yaw":2.324519429058768,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90931 / 0","space":"Open Meadow","p":[8.908555673411932,0.9919160717378067,-21.70886006044329],"s":[0.8469410857534694,0.5574144608153663,1.2750883985869588],"yaw":1.8751296517073643,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90931 / 1","space":"Open Meadow","p":[8.418508221254422,0.7330340604846239,-22.203186441919538],"s":[0.1535293511953205,0.08007055345347576,0.1514180362147596],"yaw":3.4777531043065246,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90931 / 2","space":"Open Meadow","p":[9.28703525704614,0.6384807608116677,-22.575161342164588],"s":[0.30010370028205213,0.15651384694806378,0.2959767145741456],"yaw":5.175277677613078,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90932 / 0","space":"Open Meadow","p":[10.338049195810546,0.7053119731088915,-22.035979508392504],"s":[1.0631655269395561,0.5544754243532629,1.048545017659948],"yaw":6.177151726818178,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90932 / 1","space":"Open Meadow","p":[10.534615616237938,0.5826655643525047,-22.052143227664818],"s":[0.14267367953635737,0.06780681744117381,0.17535977874416858],"yaw":6.185958778110799,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90932 / 2","space":"Open Meadow","p":[9.940608549472158,0.7789306146852968,-21.65859782457711],"s":[0.2817943968856707,0.14696494932762916,0.2779191982545898],"yaw":1.7430359261673876,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90933 / 0","space":"Open Meadow","p":[10.815024462121281,0.5896809090956093,-22.325921042938464],"s":[0.692575701672236,0.3291521906499584,0.8512426552921534],"yaw":4.196173801928992,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90933 / 1","space":"Open Meadow","p":[10.604643493887533,0.648313489603872,-21.76812642978545],"s":[0.19719020629301667,0.10284111038416315,0.19447847310763583],"yaw":2.6111644519150725,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90933 / 2","space":"Open Meadow","p":[10.994054206636621,0.5388832891531926,-22.04990009331341],"s":[0.2634850934892893,0.1374160517071946,0.2598616819350341],"yaw":4.5937941747216975,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 90933 / 3","space":"Open Meadow","p":[11.104009732330464,0.5733890301344908,-21.866621141868386],"s":[0.2923961147157369,0.13896361287847867,0.35938316127285364],"yaw":0.9084902018990834,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91358 / 0","space":"Open Meadow","p":[-13.099657316955476,0.3939688614434778,-21.156034520284056],"s":[0.4818388227441404,0.31712232656760764,0.7254189260676503],"yaw":4.144007371650311,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91358 / 1","space":"Open Meadow","p":[-12.595238821339885,0.38283956784877815,-21.104615667628366],"s":[0.21585071314126253,0.11257317203510148,0.21288236317643974],"yaw":6.030257744480157,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91358 / 2","space":"Open Meadow","p":[-12.604066578076633,0.3761073759893174,-21.329896677348756],"s":[0.27316614741125267,0.12982441574939202,0.33574766786769034],"yaw":5.588518345154124,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91358 / 3","space":"Open Meadow","p":[-12.675215451792221,0.39613741181273,-21.018535557573117],"s":[0.290681511342507,0.1913121002623595,0.437627397030592],"yaw":6.2261768277382945,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91358 / 4","space":"Open Meadow","p":[-13.18276433791753,0.3586111081710209,-21.889207066980433],"s":[0.27112021354958415,0.14139801531318796,0.26739180485155045],"yaw":4.509675758865895,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91369 / 0","space":"Open Meadow","p":[-2.3242692684051396,0.8774491011269748,-21.153104011266223],"s":[0.540142138197012,0.25670690961381476,0.6638870333507657],"yaw":3.582713775196346,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91369 / 1","space":"Open Meadow","p":[-1.9867913614166712,0.7706686782277509,-21.71582149091951],"s":[0.10257199788085795,0.06750778283786799,0.1544243947044015],"yaw":4.73083930621692,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91369 / 2","space":"Open Meadow","p":[-2.3649176777828718,0.7912182936100146,-20.76413270644631],"s":[0.1298499591834843,0.06772097984381846,0.1280642800158538],"yaw":2.567782298892038,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91369 / 3","space":"Open Meadow","p":[-2.0720284425385045,0.7748063159699619,-20.76534870906335],"s":[0.16104925258595262,0.10599460081105033,0.24246318548917767],"yaw":1.8686256892702078,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91382 / 0","space":"Open Meadow","p":[11.051198813308977,1.0183144861722435,-20.611012400011926],"s":[0.5102078322789649,0.3357933963972784,0.7681290927436203],"yaw":1.4399279062910937,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91382 / 1","space":"Open Meadow","p":[10.863383916250424,0.8292691451163537,-20.964906368216095],"s":[0.1428726491028464,0.09403166525340563,0.21509790989104655],"yaw":2.8901513654519806,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91382 / 2","space":"Open Meadow","p":[10.92190397735213,0.8467403208373511,-20.90981615054892],"s":[0.213846662628949,0.10163235195451974,0.26283827238250523],"yaw":2.284485969379079,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91382 / 3","space":"Open Meadow","p":[11.517894421788569,0.6049571866482799,-21.664625624905824],"s":[0.14657078326905473,0.06965894743607584,0.18014969690237193],"yaw":5.374334670028184,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91817 / 0","space":"Open Meadow","p":[-2.6618842578905997,0.7370408771919371,-19.772475379984748],"s":[0.6418900856765533,0.4224601002699196,0.9663796162232756],"yaw":0.5923188902579714,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91817 / 1","space":"Open Meadow","p":[-2.9912239361894697,0.7018775653287386,-19.96285080818324],"s":[0.13200882725284036,0.06273826033817119,0.16225164175033568],"yaw":1.3388111484816765,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91817 / 2","space":"Open Meadow","p":[-3.201447335999504,0.6444234714890282,-19.607635761980205],"s":[0.09844278416587328,0.06479013992828833,0.14820777280256153],"yaw":2.045121579324128,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91818 / 0","space":"Open Meadow","p":[-1.9199593640805173,0.8313921196969114,-20.43503450182159],"s":[0.754456744575873,0.39347374703644944,0.7440815569351608],"yaw":4.8943409653687855,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91818 / 1","space":"Open Meadow","p":[-2.555218884347428,0.8128078236820416,-20.70751137763547],"s":[0.122271261986832,0.08047285781746026,0.18408206929918378],"yaw":4.047016822285951,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91818 / 2","space":"Open Meadow","p":[-1.9735830520142414,0.7195453153325798,-20.142349355753325],"s":[0.08628135181725681,0.05678609056833103,0.12989846940618008],"yaw":4.895879827878439,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91833 / 0","space":"Open Meadow","p":[13.192334027833512,0.8741677914378765,-20.510653496716895],"s":[1.2748530606739223,0.6648773628317775,1.2573214529125474],"yaw":5.072599246685161,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91833 / 1","space":"Open Meadow","p":[13.03820529672855,1.033194091322691,-19.837602308613665],"s":[0.19157239040110494,0.12608341063952846,0.28841643958352503],"yaw":1.3397402291295586,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91833 / 2","space":"Open Meadow","p":[12.888516329968278,0.9262363303499506,-20.137499123527615],"s":[0.22626817581243813,0.11800621786749588,0.22315656630261074],"yaw":4.031099995474099,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91833 / 3","space":"Open Meadow","p":[13.215680054916929,0.7425605702680409,-20.626869364756132],"s":[0.44487632567994295,0.2320174828995662,0.4387584463064413],"yaw":5.043761388307205,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91834 / 0","space":"Open Meadow","p":[13.420255899480539,0.9793597609619338,-19.971005276608782],"s":[0.8648058422788839,0.4110059547074465,1.0629301890265197],"yaw":3.0916213217959743,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91834 / 1","space":"Open Meadow","p":[13.945728121097144,0.8242360284215307,-20.06929071743278],"s":[0.31024686713237315,0.16180383858258132,0.3059803939586845],"yaw":4.047945902933832,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91834 / 2","space":"Open Meadow","p":[14.677914057192371,0.956639055466357,-19.537349437850455],"s":[0.2079588724160567,0.10845732024706128,0.20509904998305503],"yaw":0.5988582440284081,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91834 / 3","space":"Open Meadow","p":[14.158001609473585,0.8409548106314676,-19.96873765510308],"s":[0.29933302718498206,0.19700609730617816,0.45065244406927385],"yaw":0.19533791523007676,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91835 / 0","space":"Open Meadow","p":[15.273229635452758,0.9122009887127388,-19.448732856075203],"s":[0.5652573281695202,0.37202423415701796,0.851007317379117],"yaw":1.1106433969067875,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91835 / 1","space":"Open Meadow","p":[15.008188174680022,0.7180228272450273,-19.995808170060855],"s":[0.2205728675933895,0.14517008104605905,0.33207729468122127],"yaw":0.4731515767381061,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91835 / 2","space":"Open Meadow","p":[14.500221325118254,0.7386121069491186,-20.15900455860691],"s":[0.18964956901967525,0.09890842262662666,0.18704153366349927],"yaw":3.449616492582718,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91835 / 3","space":"Open Meadow","p":[14.964597396708408,0.9367758188429457,-19.401852545478004],"s":[0.3031696490109838,0.1995311708000336,0.4564285624586045],"yaw":1.6299144421529492,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91835 / 4","space":"Open Meadow","p":[15.28773359047156,0.6730135003597945,-19.987469350337253],"s":[0.16143704227946232,0.07672425698740788,0.19842176992446184],"yaw":0.04352198484935798,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91836 / 0","space":"Open Meadow","p":[16.418917263091497,0.6094075028699247,-20.49707710007883],"s":[0.6390844457317144,0.3333033382531865,0.6302958424215875],"yaw":5.4126654720176015,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91836 / 1","space":"Open Meadow","p":[15.130305474938984,0.7078741945176185,-20.034601291638403],"s":[0.35390772223006933,0.18457439551326874,0.34904083085156073],"yaw":3.18135725054238,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91836 / 2","space":"Open Meadow","p":[16.2281517453357,0.5829884937284433,-19.9960355235426],"s":[0.1713402656232938,0.08935952500619204,0.1689840173439435],"yaw":0.017374741137027742,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91836 / 3","space":"Open Meadow","p":[15.902965397662063,0.6214069765281693,-19.992503608288892],"s":[0.3070062708369856,0.20205624429388908,0.46220468084793537],"yaw":3.0644909690758215,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 91836 / 4","space":"Open Meadow","p":[15.937953178913732,0.654677653400822,-19.829349597202757],"s":[0.2738563372560082,0.18023860825765073,0.41229672805871814],"yaw":1.9195265937577934,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92256 / 0","space":"Open Meadow","p":[-13.258917186125679,0.3627716166100561,-18.877408979496863],"s":[0.48679135675093965,0.32038183790730584,0.7328750747442245],"yaw":2.699388666184852,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92256 / 1","space":"Open Meadow","p":[-12.775103189109494,0.37040049134643455,-19.17373883608031],"s":[0.17496662242919891,0.11515432081712323,0.26341609133407473],"yaw":5.625422174086096,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92256 / 2","space":"Open Meadow","p":[-12.770106799744116,0.374133820103384,-19.18434351315751],"s":[0.2726793583884171,0.12959306533836287,0.33514935698360204],"yaw":5.607307668797905,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92256 / 3","space":"Open Meadow","p":[-12.687754393800759,0.3147341964112688,-18.174210992232283],"s":[0.1070447118715963,0.050873863066458185,0.13156832465901971],"yaw":1.209294960300671,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92263 / 0","space":"Open Meadow","p":[-6.257761501459739,0.5983087804098534,-19.190880686409265],"s":[0.6790346686169505,0.3541386797179009,0.6696966752169311],"yaw":3.779006769287633,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92263 / 1","space":"Open Meadow","p":[-5.125083624891666,0.5635369297971,-19.199330198346733],"s":[0.40246465386885266,0.19127457425990238,0.4946680627018214],"yaw":6.059181040605763,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92264 / 0","space":"Open Meadow","p":[-5.080096540786864,0.5764104543901668,-18.653600691004137],"s":[1.063473340207023,0.5054242861564179,1.3071117969695478],"yaw":1.7980288443984465,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92264 / 1","space":"Open Meadow","p":[-5.64802362827804,0.4752393050934854,-18.499960630954266],"s":[0.1364984902506694,0.07118840518013009,0.13462138137834997],"yaw":2.484386714410037,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92264 / 2","space":"Open Meadow","p":[-4.845464514982335,0.5121978205430832,-18.949251766681094],"s":[0.18417955848854034,0.09605563410629281,0.18164674598120917],"yaw":0.3172968768728897,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92265 / 0","space":"Open Meadow","p":[-3.616192959736305,0.6423250682842688,-19.071084734592155],"s":[0.727447993837468,0.4787700562376114,1.0951889253221452],"yaw":6.10005091950926,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92265 / 1","space":"Open Meadow","p":[-3.6582870262326024,0.7187525716196014,-19.656043467113676],"s":[0.12881727749224717,0.06122145056166426,0.15832891779951752],"yaw":5.192592388214311,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92265 / 2","space":"Open Meadow","p":[-4.806095965032273,0.5212904557027259,-19.0213362723353],"s":[0.1658702550921589,0.0865067364858582,0.16358922966165343],"yaw":3.1680551254271996,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92266 / 0","space":"Open Meadow","p":[-3.237695693116224,0.6793807576838419,-19.35247131108843],"s":[0.8832660536747425,0.46065199399188034,0.8711194977463461],"yaw":4.1190729946200735,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92266 / 1","space":"Open Meadow","p":[-3.0310513979846516,0.528661552264694,-18.33984291003394],"s":[0.18015934534836558,0.09395896211081746,0.1776818182712262],"yaw":1.6177980620185846,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92266 / 2","space":"Open Meadow","p":[-2.5076208363782673,0.5668836560038362,-19.133291149128112],"s":[0.1475609516957775,0.07695783886542362,0.14553171334209772],"yaw":6.0188133739815095,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92267 / 0","space":"Open Meadow","p":[-2.2471434573222857,0.5857729010023145,-18.612119605191538],"s":[0.5462085017296038,0.2595899978324895,0.6713431820273399],"yaw":2.138095069730887,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92267 / 1","space":"Open Meadow","p":[-2.219349063020149,0.6316937098188354,-19.539158917807885],"s":[0.16433998910321393,0.0781039058894284,0.2019897728972137],"yaw":4.326003735822859,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92267 / 2","space":"Open Meadow","p":[-2.181727732951062,0.5538738613443968,-18.887322439463734],"s":[0.12925164829939603,0.06740894124498899,0.12747419702254195],"yaw":2.5865716225358195,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92267 / 3","space":"Open Meadow","p":[-2.802975898782443,0.552334397556836,-18.99450046717594],"s":[0.2101624039538407,0.13831843212491293,0.3164041131176054],"yaw":3.1347438218325845,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92268 / 0","space":"Open Meadow","p":[-0.5113732586619135,0.759444182324598,-18.922590337682635],"s":[0.8631028638821387,0.5680513386253444,1.2994203103799373],"yaw":0.1571171448417008,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92268 / 1","space":"Open Meadow","p":[-0.6321894065775819,0.6404968738286411,-18.656517123278707],"s":[0.22382020044606177,0.11672951904150485,0.22074225516410248],"yaw":0.7512094096271321,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92268 / 2","space":"Open Meadow","p":[-0.43136706765726074,0.8701533519455901,-19.641908248114337],"s":[0.4909423449030146,0.25604241120071713,0.484190971831251],"yaw":5.437329871090129,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92268 / 3","space":"Open Meadow","p":[-1.042934613965554,0.7412094599777158,-19.298047694590714],"s":[0.2621276066390944,0.12457826017685034,0.32218023150693625],"yaw":4.569320348755457,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92269 / 0","space":"Open Meadow","p":[-0.1326709294325476,0.9079115905283315,-19.512626051952353],"s":[1.0874974387325347,0.5671653082658598,1.0725423202757611],"yaw":4.459139219952514,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92269 / 1","space":"Open Meadow","p":[-0.4031816588096142,0.7089364545237488,-19.132636458613298],"s":[0.19986270071418072,0.09498636121719253,0.2456506279949099],"yaw":3.459415083431406,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92269 / 2","space":"Open Meadow","p":[-0.23616534048166732,0.6469716385768813,-18.490831815117012],"s":[0.3845368395485254,0.18275423584367814,0.47263304150663316],"yaw":2.005088119644439,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92269 / 3","space":"Open Meadow","p":[0.7106090311485268,0.8501901108058433,-19.203791355037637],"s":[0.26682708829871554,0.12681172675595312,0.32795634989626704],"yaw":6.003896875678329,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92270 / 0","space":"Open Meadow","p":[1.0517309952947507,0.9653392044056184,-19.351225086544503],"s":[0.5086614872191015,0.24174547621751324,0.6251942624896765],"yaw":4.858624872390414,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92270 / 1","space":"Open Meadow","p":[1.5579557484033408,0.9033014348988748,-18.881110999863804],"s":[0.2814424404472429,0.13375779079659575,0.34592003406956795],"yaw":0.2099399071254302,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92270 / 2","space":"Open Meadow","p":[0.8033903422583022,0.7067286668589564,-18.408639220678747],"s":[0.29878565736371354,0.19664584573860006,0.44982836678624155],"yaw":1.8917695878392553,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92270 / 3","space":"Open Meadow","p":[1.0377634223048742,0.8535493454922561,-19.00507561228595],"s":[0.45503095446154473,0.23731345230428955,0.44877342999932407],"yaw":6.14958046798152,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92705 / 0","space":"Open Meadow","p":[-13.238886223093278,0.33833148409381164,-18.282826623738693],"s":[0.669959202450121,0.31840351690091123,0.823444785969332],"yaw":4.011015856357291,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92705 / 1","space":"Open Meadow","p":[-12.893756680310435,0.3282836641110359,-18.455372187502256],"s":[0.19466588653517297,0.12811939579671552,0.29307376592885703],"yaw":4.941599690155126,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92705 / 2","space":"Open Meadow","p":[-13.000403161762604,0.301939560180048,-17.995070801250886],"s":[0.33519786720629785,0.17481659718269557,0.33058827123670137],"yaw":1.6524051977843046,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92706 / 0","space":"Open Meadow","p":[-12.179527342333339,0.34729176166044545,-17.636955136788927],"s":[0.40618598259682415,0.2673313932793123,0.6115219143219293],"yaw":2.030037931468105,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92706 / 1","space":"Open Meadow","p":[-11.921240141577835,0.32470829584887123,-17.619275507741524],"s":[0.2562077821188357,0.12176481580621801,0.31490419347770515],"yaw":1.3668053639594,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92706 / 2","space":"Open Meadow","p":[-12.134730119273636,0.42364637820205747,-18.63452296568056],"s":[0.31688856380991637,0.16526769956226092,0.31253075491714555],"yaw":4.503163446338615,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92711 / 0","space":"Open Meadow","p":[-6.739432425472032,0.4974653210407715,-17.737752237083825],"s":[0.7985759650136749,0.3795296711247484,0.9815272514894604],"yaw":0.7886118843492587,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92711 / 1","space":"Open Meadow","p":[-7.195312892708922,0.4433765792072156,-17.89969434504437],"s":[0.12249530974775552,0.0638852907968042,0.12081077072961131],"yaw":2.6671528828705195,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92711 / 2","space":"Open Meadow","p":[-7.463786706460652,0.48102109943911686,-18.03965034750398],"s":[0.14669110262761517,0.09654478127583117,0.220846675503999],"yaw":3.2268779087506703,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92711 / 3","space":"Open Meadow","p":[-6.782578795865372,0.4606230316365683,-18.307306472777352],"s":[0.13074470514248715,0.062137476104957186,0.16069791316986085],"yaw":5.328134851651499,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92711 / 4","space":"Open Meadow","p":[-7.62372457449972,0.4913331442957589,-17.933951814441812],"s":[0.27771754367277024,0.1448387376908052,0.2738984093785405],"yaw":3.0360926270831845,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92719 / 0","space":"Open Meadow","p":[0.48339015832314625,0.7561154525389921,-18.391260393560575],"s":[0.9661442783102393,0.5038756855149641,0.9528579921877603],"yaw":3.7897884852357677,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92719 / 1","space":"Open Meadow","p":[1.3688142828504726,0.7661981784172235,-18.379279958984124],"s":[0.29713873013854025,0.15496751851955373,0.2930525183011163],"yaw":5.483798273304711,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92719 / 2","space":"Open Meadow","p":[1.568261513515087,0.6499718856121334,-17.282510778588815],"s":[0.30180380102729565,0.1986322376508571,0.4543722483329474],"yaw":0.9009438971851488,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92720 / 0","space":"Open Meadow","p":[1.76342364245927,0.8824051567642563,-18.41022060365762],"s":[1.093356504651285,0.519626501187399,1.343841102067381],"yaw":4.189274137673667,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92720 / 1","space":"Open Meadow","p":[1.5842203244036537,0.6584900817089492,-17.468157049789966],"s":[0.26396701494944597,0.17372994861878374,0.3974081362131983],"yaw":2.2343230969987347,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92720 / 2","space":"Open Meadow","p":[2.026232820692273,0.7050343997339423,-17.973650066700145],"s":[0.3511257492273078,0.16687534557265196,0.43156757361255593],"yaw":0.787625365379965,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92721 / 0","space":"Open Meadow","p":[2.6974389821184945,0.8591957670968274,-17.59150085317922],"s":[0.75184438672521,0.4948265475521902,1.1319182304199784],"yaw":2.2082962127844805,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92721 / 1","space":"Open Meadow","p":[3.136015331553168,1.2036618405912305,-18.580540589568717],"s":[0.34109479906867185,0.16210805556948907,0.41923856376204643],"yaw":4.942528770803008,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92721 / 2","space":"Open Meadow","p":[2.4014050198074806,0.9277140525103237,-18.324524079286],"s":[0.3362291993798068,0.15979564005657287,0.4132582702161745],"yaw":3.638383613934275,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92721 / 3","space":"Open Meadow","p":[3.7139727621989,1.2623698719702874,-18.35745997059087],"s":[0.22567428012081242,0.1485275768166656,0.33975758323911576],"yaw":5.81900718626054,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92735 / 0","space":"Open Meadow","p":[16.682103467953578,1.0155863202239463,-17.28095457523422],"s":[1.0370359828855318,0.4928597187649346,1.274617722760886],"yaw":1.9870688416629565,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92735 / 1","space":"Open Meadow","p":[17.4589466418511,0.7127457285803576,-18.47109346071095],"s":[0.34440207628544584,0.1636798657533569,0.42330352797172965],"yaw":5.484727353952593,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92735 / 2","space":"Open Meadow","p":[16.369778830519106,0.9877081594615669,-17.835939097523127],"s":[0.1524326513428241,0.07949858878692796,0.15033641803107592],"yaw":2.886922313335119,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 92735 / 3","space":"Open Meadow","p":[17.132919972731795,0.7467889718528551,-18.075752260085903],"s":[0.13174040668991113,0.06261069129973926,0.16192172686569392],"yaw":5.7651856285610705,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93606 / 0","space":"Open Meadow","p":[-10.560080538336278,0.3673146297815005,-15.865826884463964],"s":[0.8421893430567686,0.4002572809583993,1.0351323197036981],"yaw":2.906463376224274,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93606 / 1","space":"Open Meadow","p":[-9.90316159269903,0.35579611427146945,-15.990735329843474],"s":[0.40613042676821354,0.21181023558326828,0.4005453757833602],"yaw":0.09538114117388614,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93606 / 2","space":"Open Meadow","p":[-10.540873154804935,0.3480891676544383,-16.555653530068746],"s":[0.2796716461330652,0.14585786572256224,0.2758256392847222],"yaw":3.9404692670910157,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93607 / 0","space":"Open Meadow","p":[-8.632682579604014,0.4053429335698064,-15.512085548720002],"s":[0.5467933866482941,0.35987218700674356,0.8232094480562955],"yaw":0.9254854513350874,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93607 / 1","space":"Open Meadow","p":[-9.017419610046048,0.3835831927401165,-15.99387709823766],"s":[0.3481913025906382,0.1654807261303685,0.4279608543170616],"yaw":2.80358681497816,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93607 / 2","space":"Open Meadow","p":[-8.581405868812938,0.37115230582079817,-15.766828855567514],"s":[0.2613623427366838,0.13630896810212764,0.2577681229651665],"yaw":0.5082275156453252,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93608 / 0","space":"Open Meadow","p":[-7.681993097856229,0.447865037532029,-16.56175226880794],"s":[0.6112865764088928,0.3188058446848455,0.6028802456575438],"yaw":5.227507526445901,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93608 / 1","space":"Open Meadow","p":[-7.369344719237023,0.4291361970529691,-16.613233056324034],"s":[0.44979128186590966,0.23458079251395564,0.44360581267623644],"yaw":5.511792488782434,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93608 / 2","space":"Open Meadow","p":[-8.178574357004535,0.38290119418881174,-16.039444175682657],"s":[0.24305303934030234,0.12676007048169302,0.2397106066456107],"yaw":3.3589857641996352,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93608 / 3","space":"Open Meadow","p":[-7.3143751414302915,0.41541849674911474,-15.88543270455037],"s":[0.323850631899217,0.21314236421087243,0.4875642362330109],"yaw":0.16556939191068523,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93621 / 0","space":"Open Meadow","p":[4.321833665137942,0.7147038865664153,-15.961390370899085],"s":[0.47526947964173,0.3127987119680354,0.7155286358017474],"yaw":3.0847216575406495,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93621 / 1","space":"Open Meadow","p":[4.73697896497749,0.7023733594655721,-16.153936092959913],"s":[0.1304647970525548,0.0680416378032076,0.1286706627172741],"yaw":3.6711045480174946,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93621 / 2","space":"Open Meadow","p":[4.194085365974892,0.6786204047075189,-15.946810604482444],"s":[0.30594931066196906,0.1454048786133855,0.37604135253932325],"yaw":3.0756894346866757,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93621 / 3","space":"Open Meadow","p":[4.696016723197914,0.7365572836354052,-16.177980663464144],"s":[0.42525074764620513,0.2217821052159428,0.4194027565812399],"yaw":3.6712783726686613,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93622 / 0","space":"Open Meadow","p":[6.321510116870352,0.8823599974291341,-15.362416449474736],"s":[1.3436057641543449,0.7007341353397037,1.3251286784652503],"yaw":1.1037437326514628,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93622 / 1","space":"Open Meadow","p":[6.2248929947837714,0.7992914379312084,-15.978273287685425],"s":[0.12390823155290212,0.05888838686763735,0.15229522460140288],"yaw":0.09631022182176821,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93622 / 2","space":"Open Meadow","p":[6.4791947414191835,0.8905849707161474,-16.17858764753036],"s":[0.29105276081446796,0.1383251730973064,0.3577320491429418],"yaw":5.926447683240986,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93622 / 3","space":"Open Meadow","p":[6.303026582590324,1.0597353712464008,-16.7299870809624],"s":[0.4310268660355359,0.22479453894698959,0.42509944256764615],"yaw":5.105854899591534,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93623 / 0","space":"Open Meadow","p":[7.478621802390501,1.1849007762921318,-16.57593871624236],"s":[0.9207434196063199,0.4375907396956016,1.1316828925069422],"yaw":5.405765807762276,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93623 / 1","space":"Open Meadow","p":[6.861155480056135,0.8346899093264445,-15.951341765880017],"s":[0.17412565215025097,0.09081219473389497,0.17173109961015032],"yaw":2.804515895626042,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93623 / 2","space":"Open Meadow","p":[6.82841095044301,0.8345831409112491,-15.870263399265323],"s":[0.2761562109669669,0.13124546758122732,0.3394227457465604],"yaw":2.4942059317952956,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93623 / 3","space":"Open Meadow","p":[7.279005780760468,0.9048853625850936,-15.926545291888099],"s":[0.43680298442486676,0.22780697267803643,0.4307961285540524],"yaw":0.25743142651440576,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93624 / 0","space":"Open Meadow","p":[7.247564087281413,1.0201902028797196,-16.218971607225726],"s":[0.6109243496864009,0.4020799943557686,0.9197600208595397],"yaw":3.42478788287309,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93624 / 1","space":"Open Meadow","p":[8.049016715929808,1.014415024338788,-16.047574080605344],"s":[0.15943094316386888,0.07577084219540148,0.19595607969909906],"yaw":5.512721569430316,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93624 / 2","space":"Open Meadow","p":[8.50776547967116,1.339690127735859,-16.69265964268147],"s":[0.2612596611194659,0.12416576206514826,0.32111344235017897],"yaw":5.3449641803496055,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93624 / 3","space":"Open Meadow","p":[7.91213798278774,0.8402668515012294,-15.27868884842197],"s":[0.29397054061870953,0.1934767755998056,0.4425791028141976],"yaw":1.692007953437278,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93624 / 4","space":"Open Meadow","p":[8.274749874064527,1.2739762482162837,-16.604276976410233],"s":[0.3779271811971256,0.17961294237849004,0.464509130846709],"yaw":5.139124160160543,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93633 / 0","space":"Open Meadow","p":[17.760106620545095,0.8502136368959154,-15.541834304338918],"s":[0.8515809867729293,0.560468212686074,1.2820738714374602],"yaw":0.542450136197498,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93633 / 1","space":"Open Meadow","p":[17.188201658037894,0.8458554547030552,-16.488844279854906],"s":[0.47086890616454186,0.24557345958338664,0.4643935803214674],"yaw":5.079891783558531,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93633 / 2","space":"Open Meadow","p":[16.581380747843163,0.9680606568504896,-15.899382593729456],"s":[0.1518343404587358,0.07918655018809848,0.14974633503776402],"yaw":2.9057116369789004,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93633 / 3","space":"Open Meadow","p":[17.520706174696343,0.7732381415517331,-15.516559152743776],"s":[0.23586265449412167,0.123010050764325,0.23261910300438232],"yaw":0.7483037611234468,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93637 / 0","space":"Open Meadow","p":[21.03942844527695,0.8771979979039617,-16.077208801353972],"s":[1.2743823848478497,0.6646318900697459,1.2568572497571062],"yaw":5.184538436640753,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93637 / 1","space":"Open Meadow","p":[20.795815853571117,0.7577495801899579,-16.04248008535896],"s":[0.17819061635993422,0.09293220586859864,0.17574016297895506],"yaw":3.3467144787756262,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93637 / 2","space":"Open Meadow","p":[20.96827161928615,0.795572670206803,-15.817299352588378],"s":[0.37311714227957415,0.1773269325704635,0.45859712687321],"yaw":1.7427446311961394,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93637 / 3","space":"Open Meadow","p":[21.571002029556105,0.8180320256217789,-15.882104635850128],"s":[0.21069707833040555,0.10013548660247348,0.2589671280514449],"yaw":0.20360986881493592,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93637 / 4","space":"Open Meadow","p":[21.790840094854804,0.8002506579149374,-16.152015875523368],"s":[0.09050529420956,0.0595660791776051,0.13625770741142332],"yaw":6.093280863047345,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93640 / 0","space":"Open Meadow","p":[23.952759130167916,0.9147890472468551,-15.079428394072549],"s":[1.2282334653101863,0.6405637265564408,1.211342963951677],"yaw":1.622068239300279,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 93640 / 1","space":"Open Meadow","p":[24.14146857401684,0.7848814882662155,-16.13704992342059],"s":[0.32212087753228846,0.16799652146068447,0.31769111456520527],"yaw":5.5136506500781985,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 94982 / 0","space":"Open Meadow","p":[18.959032680312315,0.9195436685744502,-13.102492382046945],"s":[0.7691973054316693,0.5062473747939441,1.158043430503458],"yaw":4.332131873986452,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 94982 / 1","space":"Open Meadow","p":[19.019545710937862,0.8685678506005581,-13.015723077258778],"s":[0.44014447974972426,0.22954967124310205,0.4340916720847942],"yaw":5.605751430259785,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 94991 / 0","space":"Open Meadow","p":[28.02586007909081,0.9037048649158348,-12.787328284609634],"s":[0.45190791083810783,0.29742329035073695,0.6803572810813785],"yaw":1.4497941273108592,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 94991 / 1","space":"Open Meadow","p":[28.213590096923472,0.8563810378102336,-13.430527666077046],"s":[0.22255225522401562,0.14647281544804935,0.33505730621516705],"yaw":5.1729216443879995,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 94991 / 2","space":"Open Meadow","p":[28.015195566540154,0.8770391427892413,-13.00193939445815],"s":[0.378117736806469,0.17970350546943387,0.4647433421574532],"yaw":6.156242634491297,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 94991 / 3","space":"Open Meadow","p":[27.336918309939865,0.9768274438856813,-12.904008297039224],"s":[0.2707105598599691,0.17816821417646345,0.40756069112569093],"yaw":2.9978253928611522,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 94991 / 4","space":"Open Meadow","p":[27.920724540510005,0.8697605234347149,-13.11746098809936],"s":[0.2041322502680123,0.10646161225464332,0.20132505102792592],"yaw":4.11870194078167,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 95879 / 0","space":"Open Meadow","p":[17.693382173899884,0.98165341950683,-10.76517821590701],"s":[0.5232755013510023,0.3443938856549499,0.7878027554228901],"yaw":2.4880275160830934,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 95879 / 1","space":"Open Meadow","p":[17.615052391680553,0.949760404001926,-10.433191477489979],"s":[0.38744045186787845,0.20206280538409074,0.38211242290315456],"yaw":2.1673910361716993,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 95879 / 2","space":"Open Meadow","p":[17.87653655425918,0.9392067722700927,-10.896641923559375],"s":[0.22474127589097212,0.10681010481651095,0.27622880788519977],"yaw":2.4446030333109667,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 95879 / 3","space":"Open Meadow","p":[18.022192757754606,0.9359020977251951,-11.060877613588675],"s":[0.12031937627576343,0.07918822380984145,0.18114346250891686],"yaw":5.061964125434169,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 95879 / 4","space":"Open Meadow","p":[17.968469251770372,0.932000684684205,-11.140302629108799],"s":[0.18992752162739635,0.09905338395786911,0.18731566390435694],"yaw":4.49132788991672,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 96328 / 0","space":"Open Meadow","p":[17.853904536418472,1.0143614477484455,-10.473567376603494],"s":[1.0925906157746508,0.5192625063187805,1.3428997504152358],"yaw":4.413152517584852,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 96328 / 1","space":"Open Meadow","p":[18.75806539319251,1.0052636644807018,-10.02647763530344],"s":[0.11753829910117546,0.07735785725916249,0.1769564897660166],"yaw":6.24827159629087,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 96786 / 0","space":"Open Meadow","p":[26.84321477106765,0.9746684603264292,-9.570235819731996],"s":[0.7688846724443298,0.5060416153249536,1.157572754677385],"yaw":4.444071063942044,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 96786 / 1","space":"Open Meadow","p":[27.015950364480823,0.87644471815543,-8.935122025603235],"s":[0.21913905379283652,0.14422641617964882,0.3299186565261334],"yaw":1.3297256799058523,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 96786 / 2","space":"Open Meadow","p":[27.451903280617884,0.8779622205211071,-8.989089019578138],"s":[0.48635139510966835,0.25364808146527335,0.4796631561617595],"yaw":0.024139813584042713,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 96786 / 3","space":"Open Meadow","p":[27.37739809403598,0.8784534215349733,-9.474418083204451],"s":[0.4283679418172687,0.22340782342914278,0.4224770835174754],"yaw":5.384378065682715,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 97200 / 0","space":"Open Meadow","p":[-7.905578935330573,0.41129333998094525,-8.058039891880158],"s":[0.42583980213035133,0.2802665589036099,0.6411111711151898],"yaw":5.732032704584068,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 97200 / 1","space":"Open Meadow","p":[-8.251615117493706,0.35567756767989683,-8.234807112251136],"s":[0.26005279463715847,0.13562599614734133,0.25647658359490866],"yaw":3.892450207206188,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 97200 / 2","space":"Open Meadow","p":[-8.229939117227229,0.35517182370309985,-8.069255920863032],"s":[0.19580213222046886,0.0930565432756125,0.24065979580394928],"yaw":3.4341430587747603,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 97200 / 3","space":"Open Meadow","p":[-7.947902834828229,0.39521977596122504,-8.091486889321972],"s":[0.40332794674672184,0.2103486510418364,0.3977814350900558],"yaw":5.230041922160192,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 97200 / 4","space":"Open Meadow","p":[-7.621133301606283,0.36391570639886966,-8.574593582452245],"s":[0.12549397628183176,0.08259388793552465,0.18893393642269074],"yaw":5.2953192929660435,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 97201 / 0","space":"Open Meadow","p":[-7.119408918181242,0.49854375307285403,-8.083361580155492],"s":[1.2691882994677872,0.6619230054960261,1.2517345927403363],"yaw":3.7510547796948814,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 97201 / 1","space":"Open Meadow","p":[-6.747933465430835,0.40640351549902315,-7.917123076319419],"s":[0.22934173843544217,0.10899651176214767,0.2818832221860066],"yaw":0.3176558810104616,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 97201 / 2","space":"Open Meadow","p":[-6.11613574149701,0.4198990125312041,-7.99831950038242],"s":[0.18090558237296775,0.0859768377595334,0.2223504924075678],"yaw":0.0019013073290698231,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 97201 / 3","space":"Open Meadow","p":[-6.495681298772723,0.44562149752599745,-7.797621656835683],"s":[0.4091040651360527,0.21336108477288324,0.40347812107646214],"yaw":0.38161844908306375,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 97201 / 4","space":"Open Meadow","p":[-6.633031325582745,0.4579716069048557,-7.54849006398778],"s":[0.4028088945569471,0.2100779484316649,0.39726952083615735],"yaw":0.888323901874479,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 97228 / 0","space":"Open Meadow","p":[20.36369478422209,1.073312337287383,-8.558535223379648],"s":[0.9265101557970047,0.4832052006821311,0.9137689127946331],"yaw":5.289577962341021,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 97228 / 1","space":"Open Meadow","p":[20.122073422021806,0.9817334605787902,-8.450786211716007],"s":[0.21819493706350673,0.10369890446600132,0.268182723056525],"yaw":4.976847373505356,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 97235 / 0","space":"Open Meadow","p":[27.69817897922069,0.8660947791679248,-7.939670233026229],"s":[0.710008903393377,0.33743746043736395,0.8726697496697307],"yaw":0.08619606544380076,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 97235 / 1","space":"Open Meadow","p":[27.090107810327183,0.857620706890384,-8.107367649409607],"s":[0.4994346944242716,0.26047144787020926,0.4925665357045208],"yaw":5.410606240025023,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 97235 / 2","space":"Open Meadow","p":[27.344109149585943,0.8322964904425271,-7.974679142664298],"s":[0.23005181822359416,0.15140865447638263,0.34634806295856835],"yaw":0.07345141709712334,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 97235 / 3","space":"Open Meadow","p":[27.191646253241515,0.8229925288703935,-7.283205145651263],"s":[0.2093875489011407,0.10920242153209901,0.2065080795013418],"yaw":1.309541560601676,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 98093 / 0","space":"Open Meadow","p":[-12.896953656362355,0.3580590264440324,-5.883295990724323],"s":[1.3203514250833541,0.6886062406725779,1.3021941299363375],"yaw":0.8474691490978004,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 98093 / 1","space":"Open Meadow","p":[-13.040871191493338,0.20076900910984657,-6.927963683967627],"s":[0.3484187222598121,0.18171170338239748,0.34362731487036013],"yaw":4.668373471318745,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 98100 / 0","space":"Open Meadow","p":[-5.733038294368951,0.5347450409238141,-5.9099116368209845],"s":[0.8662633249679772,0.41169863511594357,1.0647215764969586],"yaw":0.3254581493402366,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 98100 / 1","space":"Open Meadow","p":[-6.045678191419056,0.474877211899366,-5.973812029923028],"s":[0.23332707100557282,0.1535642628111424,0.3512790279276669],"yaw":2.6210259844206742,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 98100 / 2","space":"Open Meadow","p":[-6.353598486726311,0.47893127480655195,-5.9020840075338805],"s":[0.16552224350263117,0.07866578183242516,0.20344287812709808],"yaw":2.871448879527161,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 98100 / 3","space":"Open Meadow","p":[-6.598024499024483,0.5087861375607725,-5.964507796079186],"s":[0.3246854752020489,0.21369181651321217,0.48882111115381127],"yaw":3.0823131085683126,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 98100 / 4","space":"Open Meadow","p":[-5.424223268566944,0.4917462250528949,-5.906375870893574],"s":[0.2151924428003425,0.1416289532918118,0.32397694703191515],"yaw":0.16119412315660156,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 98132 / 0","space":"Open Meadow","p":[26.623359029406007,0.9338094276780288,-5.552569287989955],"s":[1.0920487699937076,0.5695389756473405,1.0770310622418031],"yaw":0.6225552848675289,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 98132 / 1","space":"Open Meadow","p":[25.94344650386855,0.9036354768926584,-5.936393500879159],"s":[0.11811082089176594,0.05613312067131695,0.14516964506823568],"yaw":2.2975649958266877,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 98132 / 2","space":"Open Meadow","p":[25.609826473872303,0.9734453454406706,-6.157149199693484],"s":[0.24181583963948672,0.1591511477440536,0.3640590554708615],"yaw":3.524482492186595,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 98577 / 0","space":"Open Meadow","p":[21.219589526181718,0.9629849327740285,-4.719248471012093],"s":[0.6529019054011482,0.31029689884214845,0.8024797148630023],"yaw":2.7962597001299727,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 98577 / 1","space":"Open Meadow","p":[22.64540745485764,1.00513165815647,-5.639087845721791],"s":[0.1931973749107782,0.09181861134625653,0.23745829664170742],"yaw":5.50270702020661,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 98577 / 2","space":"Open Meadow","p":[22.044722010392448,0.9112259929011904,-4.811371729867062],"s":[0.13363914161125437,0.08795463027843857,0.20119666164740918],"yaw":1.3380039984595498,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 98577 / 3","space":"Open Meadow","p":[21.701490285086745,0.9320101237232667,-4.40025524972959],"s":[0.28300531768343484,0.1862600117268512,0.4260707189515233],"yaw":2.0326246308127884,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 98577 / 4","space":"Open Meadow","p":[21.978946812976375,0.904861988119727,-5.036226608198808],"s":[0.1361215993154544,0.06469288844710537,0.16730663718655706],"yaw":4.185943162671523,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 98581 / 0","space":"Open Meadow","p":[25.29897854166072,0.995470010943693,-5.29162162611467],"s":[0.3616074293229782,0.2379920086927639,0.5444079236779362],"yaw":3.535811577900313,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 98581 / 1","space":"Open Meadow","p":[25.526421293862107,0.9724673126897758,-5.66682263608724],"s":[0.267826705692033,0.17627020492513498,0.40321898536290973],"yaw":4.094848865313455,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 98991 / 0","space":"Open Meadow","p":[-12.918501531241207,0.3171249229126903,-4.216543138166883],"s":[0.86328028999269,0.4502287677699676,0.8514085755974033],"yaw":5.072352632303024,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 98991 / 1","space":"Open Meadow","p":[-12.206335648954314,0.28987750959894887,-4.434973519800603],"s":[0.2083853070797924,0.09903679866181421,0.2561257371492684],"yaw":5.781834856874543,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 98991 / 2","space":"Open Meadow","p":[-13.040456120604793,0.23071919213090405,-4.914377156124621],"s":[0.15603453346618631,0.10269416232565289,0.23491341575980185],"yaw":4.668173360267887,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 98991 / 3","space":"Open Meadow","p":[-12.866102021422225,0.23986029234768613,-4.434871798211548],"s":[0.124426671339671,0.05913477955961752,0.15293243734166026],"yaw":5.01107963001472,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99000 / 0","space":"Open Meadow","p":[-3.8367658124361332,0.6301136148177394,-3.577783859343019],"s":[0.6483319818787276,0.3381262293265055,0.6394162076957451],"yaw":1.2018835940964054,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99000 / 1","space":"Open Meadow","p":[-3.8461715393237643,0.5972160600269213,-3.3159350507690952],"s":[0.36002471196259705,0.17110464941880252,0.4425052612181753],"yaw":1.34960176163516,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99000 / 2","space":"Open Meadow","p":[-4.33212937881952,0.5564924082778314,-3.634762859577534],"s":[0.13524235478479354,0.06427502038923784,0.16622596045024693],"yaw":2.308754700279562,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99000 / 3","space":"Open Meadow","p":[-3.9091699748150672,0.5739680785965241,-3.8770361424537536],"s":[0.15809516229580262,0.075136001559366,0.19431427556090058],"yaw":0.9345842949764338,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99000 / 4","space":"Open Meadow","p":[-3.8766710442903705,0.6013254861074371,-3.537748478632008],"s":[0.3048909093188533,0.20066401864809896,0.4590199576411397],"yaw":1.3100689533471597,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99027 / 0","space":"Open Meadow","p":[22.969110774608655,0.9873665323343009,-3.986897044566166],"s":[0.932110257794869,0.4429929212643324,1.145653838207945],"yaw":2.740406776742544,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99027 / 1","space":"Open Meadow","p":[23.869054039163217,1.021150872051609,-4.24463209296886],"s":[0.34887791059066164,0.16580704212265615,0.4288047620886937],"yaw":6.008793254130055,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99030 / 0","space":"Open Meadow","p":[26.591176749854824,0.9020557918183945,-4.636435440316269],"s":[0.8945632432843669,0.4251483996493561,1.0995049186702817],"yaw":5.460936579402071,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99030 / 1","space":"Open Meadow","p":[25.718010959641123,0.8574305610669186,-3.1545473519405025],"s":[0.1927350232610479,0.10051758743347704,0.19008455715328645],"yaw":1.8927294254326263,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99447 / 0","space":"Open Meadow","p":[-5.513344462381033,0.596399535795549,-3.323419117426878],"s":[0.7749171834532173,0.4041445318216059,0.7642606266099763],"yaw":5.696632159580477,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99447 / 1","space":"Open Meadow","p":[-6.3645276587645085,0.5684310302311382,-3.2217733291835016],"s":[0.16146388960500382,0.07673701639550398,0.1984547678893432],"yaw":3.68815513362363,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99447 / 2","space":"Open Meadow","p":[-5.449353293863727,0.5427810375923086,-3.2724007972341553],"s":[0.2821136045819337,0.1340767669672667,0.34674495983403175],"yaw":5.8237927036611365,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99448 / 0","space":"Open Meadow","p":[-5.519875238940304,0.5591680649853573,-3.336210482977649],"s":[0.45805526557238513,0.21769446103561313,0.5629943118058145],"yaw":3.71565423469129,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99448 / 1","space":"Open Meadow","p":[-4.654359649404851,0.5525660046838238,-2.960649224881493],"s":[0.14631815551501412,0.09629932605210895,0.2202851954381913],"yaw":0.11336080742790364,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99448 / 2","space":"Open Meadow","p":[-5.23271464771674,0.538612067433041,-2.7831857305036793],"s":[0.26721705473443264,0.1269970614511876,0.3284356564376503],"yaw":2.391550952215446,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99449 / 0","space":"Open Meadow","p":[-4.106684369680445,0.662250479333941,-2.354847420529604],"s":[0.7911352184331851,0.5206858170337316,1.191071440158412],"yaw":1.7346763098021039,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99449 / 1","space":"Open Meadow","p":[-4.25539616559883,0.5675515523322525,-2.915356998136631],"s":[0.1969866012159706,0.09361947172326812,0.2421156229870394],"yaw":2.8215664812321775,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99449 / 2","space":"Open Meadow","p":[-3.988987360403355,0.5859678814601891,-3.0187990003946323],"s":[0.20599258095094589,0.13557406220361395,0.3101263530412689],"yaw":5.242309200769756,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99449 / 3","space":"Open Meadow","p":[-3.779162191613372,0.6106566090449376,-2.2582385189925285],"s":[0.36593710992950945,0.19084811271002294,0.36090479202988895],"yaw":1.2814318672395313,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99476 / 0","space":"Open Meadow","p":[23.02061063904163,0.9302322353928174,-3.015012444019787],"s":[0.3972130663325907,0.26142586647762284,0.5980129918921739],"yaw":5.6536630697753285,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99476 / 1","space":"Open Meadow","p":[23.033180762840264,0.9060245166863948,-2.305194318939146],"s":[0.20381908182090003,0.1341435732758282,0.30685410238336774],"yaw":1.5230771236168221,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99476 / 2","space":"Open Meadow","p":[22.701628558121847,0.9095416733636146,-3.539940789380113],"s":[0.12108029832991406,0.07968902482619497,0.1822890473669395],"yaw":4.207551570657641,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99476 / 3","space":"Open Meadow","p":[23.015185789836803,0.9036225774045541,-3.725434659849445],"s":[0.10234161674556033,0.048638679158284494,0.12578776496928185],"yaw":4.733319290298038,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99479 / 0","space":"Open Meadow","p":[26.12448132811781,0.8938635078809551,-3.037073085468986],"s":[0.5328679363772615,0.35070714886535587,0.802244376949966],"yaw":5.993729295107769,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99479 / 1","space":"Open Meadow","p":[25.552230719091465,0.8818655675201748,-3.101589122355109],"s":[0.372345385029912,0.19419023674022598,0.3672249413933318],"yaw":3.364694145029644,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99479 / 2","space":"Open Meadow","p":[26.655557100318454,0.8294061563558845,-2.871320291044692],"s":[0.08459600128406473,0.0556768767463231,0.12736113717779518],"yaw":0.1938263163205702,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99479 / 3","space":"Open Meadow","p":[25.851882139204655,0.8449959164379834,-2.939540278400374],"s":[0.14311612013727426,0.07463971454505147,0.14114800650914355],"yaw":2.7540488710666544,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99479 / 4","space":"Open Meadow","p":[25.373395385255158,0.8818938803138752,-2.7799209866296826],"s":[0.3500995640642941,0.1825883170885376,0.34528504196450094],"yaw":2.803827210678952,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99890 / 0","space":"Open Meadow","p":[-12.027888032327391,0.33376360580118275,-1.6335637977207083],"s":[0.5360143381146192,0.25474513931721887,0.6588135670218617],"yaw":1.6467560019483791,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99890 / 1","space":"Open Meadow","p":[-12.158790908481421,0.3126051382609625,-1.3260998087149065],"s":[0.2162183965266355,0.14230418496114847,0.3255215428909287],"yaw":1.8022049602847547,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99890 / 2","space":"Open Meadow","p":[-11.87618948208325,0.32336296859745584,-1.6214202224930727],"s":[0.143475690184846,0.09442855687340926,0.21600580147933213],"yaw":1.254720932465978,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99896 / 0","space":"Open Meadow","p":[-6.395368174020731,0.584557708686241,-1.5807518114527428],"s":[0.8683418922627315,0.4126864909948458,1.0672763371374459],"yaw":2.326888452613261,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99896 / 1","space":"Open Meadow","p":[-5.846747645976794,0.530284173105995,-2.157084633581396],"s":[0.37141425077352846,0.176517619641493,0.45650410818401727],"yaw":5.485439003110398,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99896 / 2","space":"Open Meadow","p":[-5.55823851222411,0.5545748574714231,-2.235582044509031],"s":[0.4861499811010435,0.2535430375045042,0.4794645119714813],"yaw":5.793270423791837,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99896 / 3","space":"Open Meadow","p":[-6.261546394659506,0.5394485803253517,-2.1834392190324823],"s":[0.2673061936954037,0.1394088798271775,0.2636302348852357],"yaw":3.753233451037202,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 99896 / 4","space":"Open Meadow","p":[-5.673334001630047,0.5260465074992132,-2.689534508272919],"s":[0.16211066293132897,0.10669316826199109,0.2440611620666459],"yaw":5.1548157803020445,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 100339 / 0","space":"Open Meadow","p":[-12.208525289798109,0.3712249398758701,-1.533091551111831],"s":[0.9680034539579437,0.4600514523649453,1.1897700547240675],"yaw":4.339524494911312,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 100339 / 1","space":"Open Meadow","p":[-12.141213890427096,0.31164103892635076,-1.2025991548766761],"s":[0.23881051327101888,0.12454745505823463,0.23552642322400835],"yaw":4.103671705415239,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 100344 / 0","space":"Open Meadow","p":[-7.5365961726566715,0.6119450326906202,-0.9766464474494545],"s":[0.7197753918915988,0.3753862928635196,0.7098771375466919],"yaw":3.098098447792465,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 100344 / 1","space":"Open Meadow","p":[-6.950420837482751,0.5631153927403112,-1.059872392263793],"s":[0.42640162954106925,0.22238232758100782,0.4205378117031347],"yaw":5.404019224326359,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 100344 / 2","space":"Open Meadow","p":[-6.951768766038185,0.5351875404991193,-0.9202144191402308],"s":[0.20327877067029476,0.10601649486687066,0.20048330836680217],"yaw":1.02706676556007,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 100344 / 3","space":"Open Meadow","p":[-7.223687887685754,0.5738504061398053,-1.2918342849401172],"s":[0.35441956128237895,0.16844075632976943,0.4356159878335893],"yaw":4.058417906315299,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 101237 / 0","space":"Open Meadow","p":[-12.653356143538058,0.4189761647469866,1.1645253612646609],"s":[0.9740698174905356,0.4629345405836201,1.1972262034006418],"yaw":2.894905789445853,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 101237 / 1","space":"Open Meadow","p":[-12.09597658539227,0.3643804644164861,0.9401954407058691],"s":[0.2863758914638311,0.14935434786062177,0.2824376887357426],"yaw":3.6988361350211783,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 101241 / 0","space":"Open Meadow","p":[-8.531793018766697,0.5456400657423063,0.7143878454166624],"s":[0.6238065207506281,0.41055839805903127,0.9391544122155756],"yaw":3.6344576672161932,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 101241 / 1","space":"Open Meadow","p":[-8.014957308703611,0.48003153386626357,1.017047515859002],"s":[0.36786080599528104,0.1748288163376957,0.4521365801850334],"yaw":2.290977980128024,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 101241 / 2","space":"Open Meadow","p":[-8.039192932990776,0.47213422694727003,0.8357890770846522],"s":[0.22098976318258792,0.1152533538884758,0.21795074169304607],"yaw":4.478097840649542,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 102136 / 0","space":"Open Meadow","p":[-10.301591503110638,0.5422965247964441,2.5899681805858865],"s":[0.9927594804298132,0.5177563796454253,0.9791071856288097],"yaw":5.752309159091208,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 102136 / 1","space":"Open Meadow","p":[-10.192560993277645,0.46395670021737856,2.766961273609491],"s":[0.28945780770660445,0.1375671587630327,0.3557716972054914],"yaw":6.00220623843139,"mesh":"basin-rock-1","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 102136 / 2","space":"Open Meadow","p":[-10.779208130618708,0.447520771461841,2.575172904042353],"s":[0.18585895278075365,0.1223231104201607,0.2798147338116541],"yaw":5.191689198989887,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 102136 / 3","space":"Open Meadow","p":[-11.469555649041652,0.4482752990680486,3.731855532420085],"s":[0.43909488335717467,0.22900227256395767,0.43305650960061387],"yaw":2.1412409983682448,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 102136 / 4","space":"Open Meadow","p":[-10.848847017847557,0.44034777928605484,2.4199490871960685],"s":[0.15613203471992165,0.08142793761915189,0.15398492798571647],"yaw":4.96730558888847,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 102138 / 0","space":"Open Meadow","p":[-9.191545640491235,0.4928291500085397,3.858355152984051],"s":[0.37788471666996126,0.24870490892003708,0.568913737135008],"yaw":1.7903533093128354,"mesh":"basin-rock-0","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}},
+{"id":"Growth / Skirt 102138 / 1","space":"Open Meadow","p":[-8.719584839029743,0.4835289540133638,2.3774785881920564],"s":[0.3994325523031875,0.2083170760590399,0.3939396095867912],"yaw":5.135617586039938,"mesh":"basin-rock-2","color":"#676356","kind":"detail","finish":{"id":"basin-rock","tint":0,"roughness":0}}
+  ]
+}

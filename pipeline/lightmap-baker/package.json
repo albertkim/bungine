@@ -1,0 +1,9 @@
+{
+  "name": "@bungine/lightmap-baker",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "engines": {
+    "node": ">=24"
+  }
+}

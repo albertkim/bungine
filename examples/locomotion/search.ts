@@ -1,0 +1,148 @@
+import {copyPose,createAnimator,createPose} from '@bungine/renderer/animation'
+import {loadMotionDatabase} from '@bungine/renderer/animation/matching'
+import {createContactPhase,createCrossfade,inPhaseWindow} from '@bungine/renderer/animation/transitions'
+import {rig,horizons} from './rig.ts'
+import {dt,forecast,stairs,type Motor,type MotorInput} from './motor.ts'
+import {isLoop,type Stride} from './library.ts'
+
+export function createSearch(library:Stride[],table:Uint8Array){
+  const loops=library.filter(isLoop)
+  const clips=loops.map(s=>s.clip)
+  const byClip=new Map(loops.map(s=>[s.clip,s]))
+  const linear=loadMotionDatabase(table,rig,clips)
+  let indexed:typeof linear|undefined
+  const player=createAnimator(rig),candidate=createPose(rig)
+  const contactPhase=createContactPhase(rig,[{curve:'leftPlant',phase:0},{curve:'rightPlant',phase:.5}])
+  const ready=loops[0]
+  const forward=(s:Stride)=>s.z>0&&s.x===0
+  const cycling=(s:Stride)=>s!==ready&&isLoop(s)
+  // Moving loops share a left strike at phase zero.
+  const fade=createCrossfade(player,ready,{loop:isLoop,synchronized:cycling})
+  const {current}=fade
+  const previous=copyPose(current,createPose(rig))
+  let lastSpeed=0,driving=false,ticks=0,score=0,searchMs=0,cuts=0
+  const path:Motor[]=[]
+  function reset(){
+    ticks=score=searchMs=cuts=lastSpeed=0
+    path.length=0
+    driving=false
+    fade.reset()
+    copyPose(current,previous)
+  }
+
+  // Match both sides within the part of each take that fits the motor's
+  // acceleration. Penalize skipping ahead into a planted braking foot.
+  function transfer(name:string,frame:number){
+    let best=Infinity,winner=ready,at=0
+    for(const s of library){
+      if(!s.clip.name.startsWith(name+' '))continue
+      for(let i=frame-3;i<=frame+3;i++){
+        player.sample(s.clip,i/30,candidate,{loop:false})
+        let cost=.018*(i-frame)**2
+        for(const foot of [0,1])cost+=.18*(current.curves[foot]-candidate.curves[foot])**2
+        for(const bone of [11,17,22,23,24,26,27,28]){
+          let dot=0
+          for(let k=bone*4;k<bone*4+4;k++)dot+=current.rotations[k]*candidate.rotations[k]
+          cost+=1-dot*dot
+        }
+        if(cost<best){best=cost;winner=s;at=i/30}
+      }
+    }
+    if(winner!==ready){
+      fade.cut(winner,at)
+      cuts++
+    }
+  }
+
+  function advance(m:Motor,input:MotorInput,index:boolean,resume=false,walkLanding=false){
+    const speed=Math.hypot(m.vx,m.vz)
+    const strafe=input.strafe||m.shuffle
+    const drive=!!(input.x||input.z)
+    const free=m.grounded&&!m.windup&&m.runningJump<0&&!m.handling&&!m.carrying&&!m.crouched
+    function rate(gait:Stride){
+      if(!cycling(gait)||input.walk&&stairs(m.x,m.z))return 1
+      return Math.max(.42,Math.min(1.18,speed/Math.hypot(gait.x,gait.z)))
+    }
+    fade.advance(dt,rate)
+    const active=fade.entry
+    if(free&&!drive&&driving&&lastSpeed>1.9&&(forward(active)||active.clip.name.startsWith('Start')))
+      transfer(lastSpeed>4.25?'Sprint stop':'Jog stop',10)
+    else if(free&&drive&&!driving&&!input.walk&&!strafe&&lastSpeed<.1&&active===ready&&
+      input.x*Math.sin(m.yaw)+input.z*Math.cos(m.yaw)>.7)
+      transfer('Start',12)
+    lastSpeed=speed
+    driving=drive
+    const {entry:stride,time}=fade
+    const once=!isLoop(stride)
+    const starting=stride.clip.name.startsWith('Start')
+    const handoff=once&&(starting&&(strafe||input.walk||speed<.03)||starting!==drive||!free||time>=stride.clip.duration-.19)
+    if(((ticks++%4===0&&!once&&fade.progress===1)||resume||handoff)&&m.grounded&&!m.windup){
+      // Predict held controls with the actual collision and acceleration rules.
+      const held={...input,jump:false,interact:false,vault:false}
+      const c=Math.cos(m.yaw),s=Math.sin(m.yaw)
+      const trajectory=horizons.map((horizon,i)=>{
+        const f=path[i]=forecast(m,held,Math.round(horizon/dt))
+        const x=f.x-m.x,z=f.z-m.z,turn=f.yaw-m.yaw
+        return {horizon,position:[c*x-s*z,0,s*x+c*z],facing:[Math.sin(turn),Math.cos(turn)]}
+      })
+      const db=index?(indexed??=loadMotionDatabase(table,rig,clips,{indexed:true})):linear
+      const start=performance.now()
+      const blocked=speed<.03&&path[0].x===m.x&&path[0].z===m.z
+      const rest=!drive&&speed<.65||!!m.handling&&speed<.1||blocked
+      const coast=!drive&&!m.handling&&cycling(stride)
+      // A side tap can reverse again before the longest prediction. Use
+      // near-term displacement to reject clips that move the wrong way.
+      const [across,,ahead]=trajectory[0].position
+      const lateral=m.shuffle||strafe&&Math.abs(across)>=Math.abs(ahead)
+      const shifting=lateral&&Math.abs(across)<.08
+      // A wall in the forecast should not trigger a walk while still sprinting.
+      const minimum=strafe?0:speed>4.8?4:speed>2.7?2:0
+      // A landing is already a strike. Resume on that side of the cycle,
+      // so the other leg swings through instead of repeating the step.
+      const strike=contactPhase(current)
+      const matchPhase=!resume&&cycling(stride)
+      const phase=time/stride.clip.duration
+      const result=db.search({pose:current,previous,dt,trajectory},{
+        continuation:resume||once?undefined:{clipId:stride.clip.name,time},transitionCost:.15,
+        weights:{positions:.32,velocities:.16,curves:.12,trajectory:2.6,facing:0},
+        eligible:(clip,at)=>{
+          if(rest||clip===ready.clip)return rest&&clip===ready.clip
+          if(coast&&clip!==stride.clip)return false
+          const gait=byClip.get(clip)!
+          const candidatePhase=at/clip.duration
+          if(walkLanding&&forward(gait)){
+            if(input.walk&&!coast&&gait.z>2)return false
+            if(!inPhaseWindow(candidatePhase,strike,.001,.07))return false
+          }
+          if(coast)return true
+          if(matchPhase&&!inPhaseWindow(candidatePhase,phase,.08))return false
+          if(lateral)return shifting?Math.abs(gait.x)>.1:gait.x*across>0
+          if(strafe&&ahead<0)return gait.z<0
+          return forward(gait)&&gait.z>minimum
+        }
+      })
+      searchMs+=.2*(performance.now()-start-searchMs)
+      if(result){
+        score=result.cost
+        if(resume||result.clip!==stride.clip){
+          fade.cut(byClip.get(result.clip)!,result.time,resume)
+          cuts++
+        }
+      }
+    }
+    copyPose(current,previous)
+    // Keep the outgoing swing through the first braking contact.
+    fade.sample(dt,once&&!starting?.21:.16)
+  }
+  function seed(pose:typeof current,prior=current){
+    copyPose(prior,previous)
+    copyPose(pose,current)
+  }
+  return {current,path,advance,reset,seed,
+    status(){
+      const {entry:stride,time}=fade
+      const phase=time/stride.clip.duration
+      return {clip:stride.clip.name,phase,frame:Math.floor(phase*(stride.frames-1))}
+    },
+    stats:()=>({'Poses':linear.size,'Search ms':searchMs.toFixed(3),'Match cost':score.toFixed(2),'Cuts':cuts})}
+}

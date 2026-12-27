@@ -1,0 +1,95 @@
+import {solveTwoBoneIK,type Vec3,type Bone} from './rig.ts'
+import {createPose,interpolateRotation,type Pose,type Skeleton} from './core.ts'
+import {multiply} from './math.ts'
+
+export {pivotContact} from './pivot.ts'
+
+/** Sample a world height field under a contact. Return the vertical offset
+ * from the ground at the body and a unit normal in the body's yaw frame.
+ * At a discontinuity the normal stays upright. Slew rates are metres/second. */
+export function sampleGround(heightAt:(x:number,z:number)=>number,x:number,z:number,{
+  baseHeight,yaw,radius,maxOffset,maxDifference,slew
+}:{
+  baseHeight:number,yaw:number,radius:number,maxOffset:number,maxDifference:number
+  slew?:{previous:number,origin:number,rise:number,drop:number,snap:number,dt:number}
+}){
+  if(!(radius>0&&Number.isFinite(radius)&&maxOffset>=0&&maxDifference>=0))throw new RangeError('Invalid ground probe')
+  const floor=heightAt(x,z)
+  let height=Math.max(-maxOffset,Math.min(maxOffset,floor-baseHeight))
+  let level=floor
+  if(slew){
+    const {previous,origin,rise,drop,snap,dt}=slew
+    if(!(rise>=0&&drop>=0&&snap>=0&&dt>=0&&Number.isFinite(rise)&&Number.isFinite(drop)&&Number.isFinite(dt))){
+      throw new RangeError('Invalid ground slew')
+    }
+    const goal=origin+height,delta=goal-previous
+    level=Math.abs(delta)>snap?goal:previous+Math.max(-drop*dt,Math.min(rise*dt,delta))
+    height=level-origin
+  }
+  const dx=heightAt(x-radius,z)-heightAt(x+radius,z)
+  const dz=heightAt(x,z-radius)-heightAt(x,z+radius)
+  const uneven=height!==0||dx!==0||dz!==0
+  let normal:Vec3=[0,1,0]
+  if(Math.abs(dx)+Math.abs(dz)<=maxDifference){
+    const c=Math.cos(yaw),s=Math.sin(yaw)
+    const nx=c*dx-s*dz,ny=2*radius,nz=s*dx+c*dz
+    const scale=1/Math.sqrt(nx*nx+ny*ny+nz*nz)
+    normal=[nx*scale,ny*scale,nz*scale]
+  }
+  return {height,level,normal,uneven}
+}
+
+export type LegSupport={hip:Vec3,target:Vec3,reach:number,weight:number}
+
+/** Lowest weighted reach limit across supporting legs. Supply hips before
+ * lowering and scaled lengths in model space. Response is in inverse seconds. */
+export function pelvisOffset(supports:readonly LegSupport[],previous:number,dt:number,{
+  maxDrop,response
+}:{maxDrop:number,response:number}){
+  if(!(maxDrop>=0&&response>=0&&dt>=0&&Number.isFinite(response)&&Number.isFinite(dt))){
+    throw new RangeError('Invalid pelvis response')
+  }
+  let lower=0
+  for(const {hip,target,reach,weight} of supports){
+    if(!(reach>=0&&weight>=0&&weight<=1))throw new RangeError('Invalid support')
+    if(!weight)continue
+    const span=(target[0]-hip[0])**2+(target[2]-hip[2])**2
+    const vertical=Math.sqrt(Math.max(0,reach**2-span))
+    lower=Math.min(lower,weight*(target[1]+vertical-hip[1]))
+  }
+  return previous+(1-Math.exp(-response*dt))*(Math.max(-maxDrop,lower)-previous)
+}
+
+/** Ease the target toward maximum extension over the last softZone metres. */
+export function softenReach(origin:Vec3,target:Vec3,maxReach:number,softZone:number):Vec3{
+  if(!(maxReach>=softZone&&softZone>0&&Number.isFinite(maxReach)))throw new RangeError('Invalid reach limits')
+  const x=origin[0]-target[0],y=origin[1]-target[1],z=origin[2]-target[2]
+  const distance=Math.sqrt(x*x+y*y+z*z),start=maxReach-softZone
+  if(distance<=start)return target
+  const soft=start+softZone*(1-Math.exp((start-distance)/softZone))
+  const t=1-soft/distance
+  return [target[0]+x*t,target[1]+y*t,target[2]+z*t]
+}
+
+/** Model-space target and XYZW orientation. Omit orientation to align with the middle bone. */
+export function createLimbSolver(rig:Skeleton){
+  const model=createPose(rig),local=new Float32Array(4)
+  return function solve(pose:Pose,chain:readonly [Bone,Bone,Bone],target:Vec3,
+    {pole,weight=1,orientation}:{pole?:Vec3,weight?:number,orientation?:readonly [number,number,number,number]}={}){
+    solveTwoBoneIK(pose,chain,target,{pole,weight,scratch:model})
+    const end=typeof chain[2]==='number'?chain[2]:rig.index(chain[2])
+    const mid=rig.parents[end],root=rig.parents[mid],parent=rig.parents[root]
+    const q=pose.rotations,r=model.rotations
+    if(orientation){
+      // The scratch chain stores the full solve. Recompose just the two
+      // weighted joints to orient the tip without another skeleton traversal.
+      if(parent<0)r.set(q.subarray(4*root,4*root+4),4*root)
+      else multiply(r,4*root,r,4*parent,q,4*root)
+      multiply(r,4*mid,r,4*root,q,4*mid)
+      local.set(orientation)
+      multiply(local,0,r,4*mid,local,0,true)
+    }else local.set([0,0,0,1])
+    interpolateRotation(q,4*end,q,4*end,local,0,weight)
+    return pose
+  }
+}

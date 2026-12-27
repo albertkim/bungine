@@ -1,0 +1,134 @@
+# Bungine animation
+
+Games supply time in seconds and decide which actions to play. The runtime evaluates poses without a renderer, DOM, GPU or built-in clock.
+
+For a standalone install, run `npm ci` and `npm pack ./runtime/animation` in the Bungine checkout. Install the resulting tarball in the game. To use the local package directory directly, first run `npx tsc -p runtime/animation` in Bungine. Games already bundling the pinned Git renderer can import the same source from `@bungine/renderer/animation`. Choose one import path per game.
+
+## Sample and combine poses
+
+```ts
+import { createAnimator, createPose, createSkeleton, boneMask, layer } from '@bungine/animation'
+import type { Clip } from '@bungine/animation'
+
+const rig = createSkeleton([
+  { name: 'root', parent: -1 },
+  { name: 'spine', parent: 0, translation: [0, 1, 0] },
+  { name: 'head', parent: 1, translation: [0, 0.5, 0] }
+], ['blink'])
+
+function character(walk: Clip, wave: Clip) {
+  const animator = createAnimator(rig)
+  const stride = animator.bind(walk)
+  const upperBody = boneMask(rig, { spine: 1 })
+  const output = createPose(rig)
+  const action = createPose(rig)
+  return (previous: number, now: number, waveTime: number, weight: number) => {
+    stride.sample(now, output, { loop: true, inPlace: 'root' })
+    animator.sample(wave, waveTime, action)
+    layer(output, action, { mask: upperBody, weight }, output)
+    return {
+      pose: output,
+      movement: stride.rootMotion('root', previous, now, true),
+      markers: stride.eventsBetween(previous, now, true)
+    }
+  }
+}
+```
+
+The output pose is reused on the next update. Copy it with `copyPose` to keep a snapshot. Share a skeleton and animator across characters using the same clips. Keep separate pose buffers per character. Treat rig data, rest poses and bound clips as immutable.
+
+- Supply parent-first local transforms in metres, right-handed, Y up, +Z forward. Quaternions use XYZW. Angles are radians. Roots have parent −1.
+- A clip has a name, positive duration, tracks and optional events. Each track names a joint or scalar curve and supplies increasing key times, flat values and optional `step` or `linear` interpolation. Translation and scale use three components per key, rotation four and curves one. Rotation uses shortest-arc spherical interpolation. Missing tracks use rest values.
+- `blend(a, b, weight, out)` crossfades full poses. A mask inherits down each selected branch. Masked layers preserve scalar curves unless `curves: true`. For additive layers pass `additiveFrom` with the reference pose. Translation uses differences, rotation uses relative quaternions and scale uses ratios.
+- Pass continuous times across loops. Events exclude the starting instant and include the ending instant in either direction. Use one marker at a seam unless two are intended. Root motion returns translation and rotation relative to the starting root, including turns across loops. The game applies movement and resolves collisions. In-place sampling restores the selected root's rest translation and rotation.
+
+## Rig operations and motion matching
+
+`forwardKinematics(pose)` returns model-space transforms. `solveTwoBoneIK(pose, ['hip', 'knee', 'foot'], target, { pole })` and `lookAt(pose, 'head', target, { maxAngle: 0.6 })` edit the local pose in place. Targets and poles use model space. Rig operations require positive uniform scale per joint.
+
+Build `createRetargeter(source, target, { mapping: { pelvis: 'hips' }, rootScale: 1.1 })` once and call the result with a pose and optional output buffer. Names match by default. The mapping runs from source to target. Target bone lengths and scales stay fixed. Root displacement transfers between mapped roots. Choose a scale from character proportions. Matching curves transfer by name.
+
+```ts
+const database = createMotionDatabase(samples, { bones: ['hips', 'leftFoot', 'rightFoot'] })
+const match = database.search({ pose, trajectory, velocity }, { trajectory: 2 })
+animator.sample(match.clip, match.time, candidate)
+blend(pose, candidate, transitionWeight, output)
+```
+
+Give samples and queries local poses from the same skeleton. The matcher composes parent transforms before comparing selected joint positions in model space. A knee bend now moves a tracked foot even if the foot's own transform stays fixed. Use positive uniform scale per joint. Keep world placement outside the pose and sample in place if root travel belongs in the trajectory.
+
+Positions drive the pose comparison by default. Set `rotationWeight` when building the database to include model-space orientations. A value of 1 gives position and rotation equal weight after normalizing each group by its variance. The search weight `pose` scales both together. Supply trajectory and velocity arrays in the same frame, units and order for all samples and queries.
+
+Search scans the database. Pick relevant joints and a search cadence that fits the game. The game controls continuation, transitions and foot placement.
+
+## Offline motion matching
+
+Use `@bungine/animation/matching` or the Git package's `@bungine/renderer/animation/matching` for a clip library. Build its feature table in Node 24+ from a Bungine checkout. This example uses three limbs. The names, contact curves and forecast times belong to the game.
+
+```ts
+import { buildMotionDatabase } from './pipeline/motion-database/src/index.ts'
+import { writeFile } from 'node:fs/promises'
+
+const pads = ['front', 'backLeft', 'backRight']
+const bytes = buildMotionDatabase(rig, {
+  root: 'motionRoot',
+  positions: pads,
+  velocities: pads,
+  curves: ['frontPlant', 'leftPlant', 'rightPlant'],
+  horizons: [0.2, 0.4, 0.6],
+  facing: true
+}, [{ clip: walk, loop: true }, { clip: run, loop: true }], 30)
+await writeFile('stride.bmm', bytes)
+```
+
+Use a dedicated parentless travel root. The matcher restores its rest rotation and translation for joint comparisons. It samples displacement and facing from the original root across turns and loop boundaries. For in-place clips omit `root` and supply a `travel(time, horizon)` function per source. Return `{ position, facing }` in the starting actor frame, including travel across loop boundaries. For a turn, integrate the arc or sample the game's path. Never apply travel twice.
+
+The builder samples an integer number of intervals per clip, rounding up to meet the requested rate. Loops store one cycle without a duplicate endpoint. One-shots omit frames without enough previous or future data. The binary file stores features and clip references. Ship the original clips separately. Each clip needs a unique name. Rebuild when the rig, schema, tracks or travel inputs change. Loading checks rig and clip revisions. The game owns versioning of external travel data.
+
+```ts
+import { loadMotionDatabase } from '@bungine/animation/matching'
+
+const db = loadMotionDatabase(bytes, rig, [walk, run])
+const match = db.search({
+  pose, previous, dt,
+  trajectory: [0.2, 0.4, 0.6].map(horizon => ({
+    horizon, position: forecastDisplacement(horizon), facing: forecastForwardXZ(horizon)
+  }))
+}, {
+  weights: { trajectory: 2, curves: 0.5 },
+  continuation: playing && { clipId: playing.clip.name, time: playing.time },
+  transitionCost: 0.15,
+  eligible: (clip, time) => allowed(clip, time),
+  diagnostics: true
+})
+```
+
+Supply two distinct local poses before IK, with `dt` in seconds between samples. Velocity uses the backward difference of joint positions in model space. Provide predicted XYZ offsets in metres and XZ facing vectors relative to the current actor. All horizons must match the baked times. Omit history when there are no velocity features. Omit trajectory when there are no horizons.
+
+The groups `positions`, `velocities`, `trajectory` and `facing` use separate variance normalization with a floor for nearly constant data. Curves use raw squared differences so rare contacts stay bounded for values in [0, 1]. Weights default to one. With diagnostics, `match.costs` shows the winning contribution from each group plus the transition penalty.
+
+Advance the current clip clock before searching. The nearest baked row scores continuation while the returned time keeps its fractional phase. An eligible continuation wins ties. A switch pays the optional transition cost. When no row is eligible the result is `null`. Filters must be pure. Share the database across actors and keep their clocks, prediction and contact handling in the game.
+
+Search is linear by default. Pass `{ indexed: true }` as the fourth load argument to build bounds for groups of 16 and 128 frames. These skip groups that cannot improve the score. Bounds add about 14% of the feature table size on large libraries. Measure with your own clips, especially when consecutive poses differ widely.
+
+## Inertialization
+
+Create one `createInertializer(rig, { duration: 0.2 })` per actor from the main animation package. Feed ordinary playback through `update` so it can measure the displayed velocity. At a switch, start the new clip at the winning sample and carry the outgoing pose and velocity into it.
+
+```ts
+if (match && !match.continued) {
+  const first = animator.sample(match.clip, match.time, target, { inPlace: 'motionRoot' })
+  smoother.transition(first)
+  smoother.update(first, 0, displayed)
+} else {
+  smoother.update(currentTarget, dt, displayed)
+}
+```
+
+Advance the incoming clip normally on subsequent frames. The correction fades to zero over the duration, even when another cut interrupts it. Use positive uniform joint scales. Curves are smoothed too and may overshoot, so use unsmoothed values for hard contact rules. Apply procedural corrections after smoothing. `reset()` forgets history after a teleport. Omitted output buffers are reused.
+
+## Interchange
+
+Install Three.js to use `@bungine/animation/three`. Bind a Three.js skeleton in its rest pose with `bindThreeSkeleton(skeleton, meshes)`. Use the returned skeleton for sampling and call the binding's `apply(pose)` before updating world matrices and skin palettes. Pass meshes for morph weights. Include unique names for joints, intervening nodes and animated meshes.
+
+Use `importThreeClip(clip, meshes)` for absolute Three.js clips, including compatible clips from a glTF loader. Export with `exportThreeClip(clip)`. The adapter handles position, quaternion, scale and indexed morph weights. Bake cubic tracks to linear keys first. Keep events and non-morph curves separately on export. Convert authoring axes and units in the asset pipeline. Native Blender and Unreal project files require export through an interchange format.

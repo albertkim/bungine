@@ -1,0 +1,45 @@
+{
+  "name": "@bungine/renderer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./runtime/renderer/src/index.ts",
+    "./data": {
+      "types": "./runtime/renderer/src/data.ts",
+      "default": "./data.js"
+    },
+    "./programmable": "./runtime/renderer/src/programmable.ts",
+    "./animation": "./runtime/animation/src/index.ts",
+    "./animation/matching": "./runtime/animation/src/matching.ts",
+    "./animation/contacts": "./runtime/animation/src/contacts.ts",
+    "./animation/ik": "./runtime/animation/src/ik.ts",
+    "./animation/transitions": "./runtime/animation/src/transitions.ts",
+    "./animation/three": "./runtime/animation/src/three.ts"
+  },
+  "files": [
+    "runtime/renderer/src",
+    "data.js",
+    "runtime/animation/src"
+  ],
+  "scripts": {
+    "dev": "vite --open /examples/",
+    "check": "tsc --noEmit && tsc -p pipeline/lightmap-baker && tsc -p runtime/animation --noEmit && tsc -p pipeline/motion-database",
+    "build": "npm run check && npm run prepare && vite build",
+    "preview": "vite preview --open /examples/",
+    "bake:lighting": "node pipeline/lightmap-baker/src/cli.ts examples/lighting/bake.ts public/lighting/lab.bgl",
+    "bake:ao": "node pipeline/lightmap-baker/src/cli.ts examples/lighting/ao.ts public/lighting/ao.bgl",
+    "prepare": "esbuild runtime/renderer/src/data.ts --bundle --format=esm --packages=external --outfile=data.js"
+  },
+  "dependencies": {
+    "three": "^0.185.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/three": "^0.185.4",
+    "@webgpu/types": "^0.1.65",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.0",
+    "esbuild": "0.28.2"
+  }
+}

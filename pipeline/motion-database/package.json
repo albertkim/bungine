@@ -1,0 +1,9 @@
+{
+  "name": "@bungine/motion-database",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "engines": {
+    "node": ">=24"
+  }
+}

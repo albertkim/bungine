@@ -1,0 +1,11 @@
+// Shader-free entry point for asset tools and dedicated servers.
+export * from './api'
+export * from './mesh'
+export * from './terrain'
+export * from './view'
+export * from './light'
+export {validateLights,clusterLights,lightAxis,faceSize,changedShadows,type LocalLight,type TransientLight} from './lights'
+export {assetBytes} from './assetBytes'
+export {openMeshes,type Descriptor} from './packedMeshes'
+export {renderSize,defaults as defaultGraphics,type GraphicsSettings,type MaterialResolution} from './graphics'
+export {maxReflectionProbes,maxPortals,type ReflectionLayout} from './reflections'
