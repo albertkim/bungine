@@ -1,6 +1,7 @@
 {
   "name": "@bungine/motion-database",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "exports": "./src/index.ts",
   "engines": {

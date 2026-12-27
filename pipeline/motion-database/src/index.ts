@@ -50,7 +50,7 @@ export function buildMotionDatabase(skeleton:Skeleton,schema:MotionSchema,source
 
   const row=new Float32Array(stride)
   let pose=createPose(skeleton),previous=createPose(skeleton)
-  sources.forEach(({clip,loop,travel},index)=>{
+  sources.forEach(({loop,travel},index)=>{
     const {first,count,step,steps,bound,timeAt}=ranges[index]
     if(schema.velocities?.length)bound.sample(loop?(steps-1)*step:0,previous)
     for(let i=first;i<first+count;i++){

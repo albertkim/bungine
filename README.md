@@ -1,6 +1,8 @@
 # Bungine
 
-A private browser game engine with a WebGPU renderer and a separate headless animation runtime. Games own cameras, controls, content, gameplay, editors and animation decisions. Bungine owns GPU resources, lighting, shadows, motion-vector temporal anti-aliasing and post-processing. The optional Render Lab and example scenes use the same public package as a game.
+A browser game engine with a WebGPU renderer and a separate headless animation runtime. Games own cameras, controls, content, gameplay, editors and animation decisions. Bungine owns GPU resources, lighting, shadows, motion-vector temporal anti-aliasing and post-processing. The optional Render Lab and example scenes use the same public API as games.
+
+The [MIT licence](LICENSE) covers Bungine code and documentation. It excludes the sample assets in `public/`. See the scene manifests for scan licences. Keep the Locomotion Lab motion data private.
 
 ## Public modules
 
@@ -24,13 +26,13 @@ Build motion databases offline with `pipeline/motion-database`. Games predict tr
 
 Use Node 22.12+ and a desktop browser with WebGPU enabled. Run `npm ci` and `npm run dev`. The lab opens at `/examples/` with Lighting Lab, Grasslands and Forest ready to use.
 
-Run `npm run build` then `npm run preview` to preview the scenes and Locomotion Lab in production mode. The build includes the Grasslands and Forest assets from `public/nature/`. The scene manifests identify the [Poly Haven CC0](https://polyhaven.com/license) scans. Keep lab builds and Git history private. Earlier revisions contain restricted assets. The renderer package (runtime sources and the generated data module) excludes the lab and its assets.
+Run `npm run build` then `npm run preview` to preview the scenes and Locomotion Lab in production mode. The build includes the Grasslands and Forest assets from `public/nature/`. The scene manifests identify the [Poly Haven CC0](https://polyhaven.com/license) scans. Keep lab builds private. The renderer package excludes the labs and sample assets.
 
 Open **Locomotion Lab** at `/examples/locomotion/` and press **Demo** to run the course. Drag to orbit. Press **I** to inspect the rig, predicted path and search cost. Use WASD to move, Shift to sprint, Alt to walk, Q to face the camera heading while moving, C to crouch, Space to jump or vault, and E to lift or place the case. P pauses and R resets.
 
 The example owns the motor, controls, camera, rig and contact adjustments. It predicts movement at 0.2, 0.4 and 0.6 seconds and queries the public motion database at 15 Hz. The 60 Hz simulation blends the winning gait into the current pose. Cyclic strides share a left foot strike at phase zero. Starts and stops use separate takes. Jumps select standing, walking, jogging or sprinting motion at takeoff, mirror the lead foot for travel and return to the gait on landing. The hurdle and case use procedural reach targets.
 
-The example includes its cleaned animation data. MotionBricks supplied the forward gaits, starts, stops and four jump takes. Kimodo supplied the standing pose, lateral and backward travel and source poses for MotionBricks. These private sample assets stay out of the runtime package. On Node 24+, run `node examples/locomotion/tools/cook.mjs` to rebuild the search table from the included clips. The optional source directory argument is for replacing the takes with new SOMA30 exports.
+The example includes its cleaned animation data. MotionBricks supplied the forward gaits, starts, stops and four jump takes. Kimodo supplied the standing pose, lateral and backward travel and source poses for MotionBricks. On Node 24+, run `node examples/locomotion/tools/cook.mjs` to rebuild the search table from the included clips. The optional source directory argument is for replacing the takes with new SOMA30 exports.
 
 In Lighting Lab, compare **Placement AO** with the baseline to see contact shading around fixed objects under identical live lighting. The included atlas uses one byte per texel. Regenerate it with `npm run bake:ao` on Node 24+.
 
@@ -42,7 +44,7 @@ The lab fixes the render buffer at 1920 × 1080 and scales the preview to fit. F
 
 ## Use the renderer
 
-Install the private Git dependency pinned to a reviewed commit. The package ships TypeScript and WGSL source. Use Vite or a bundler that supports WGSL imports with `?raw`. For strict TypeScript projects install `@types/three` and `@webgpu/types` as dev dependencies. Include `vite/client` and `@webgpu/types` in the compiler types and use bundler module resolution. Serve over HTTPS or localhost. Give the canvas a CSS size.
+With Git access to the repository, pin the dependency to a reviewed commit with `npm install "github:albertkim/bungine#<commit>"`. The package ships TypeScript and WGSL source. Use Vite or a bundler that supports WGSL imports with `?raw`. For strict TypeScript projects install `@types/three` and `@webgpu/types` as dev dependencies. Include `vite/client` and `@webgpu/types` in the compiler types and use bundler module resolution. Serve over HTTPS or localhost. Give the canvas a CSS size.
 
 ```ts
 import {createRenderer, type Draw} from '@bungine/renderer'
