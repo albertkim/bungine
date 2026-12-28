@@ -60,7 +60,7 @@ p { font-weight:400; margin:6px 0; max-width:85ch }
 <h1>Motion diagnostics</h1>
 <nav id="scenarios" aria-label="Scenarios"></nav>
 <div id="summary"></div>
-<p>Choose a type to jump to its highest peak. Scores are multiples of each threshold. Stage changes are clues to investigate. Gold shading marks the interval. Select a pose or drag across a plot to inspect nearby frames. Each plot has its own scale. Gaps indicate missing samples.</p>
+<p>Choose a type to jump to its highest peak. Scores are threshold multiples. Coordination adds the fraction of expected response missing. Stage changes are clues to investigate. Gold shading marks the interval. Select a pose or drag across a plot to inspect nearby frames. Each plot has its own scale. Gaps indicate missing samples.</p>
 <p>The strip uses the runner mesh and simplified scenery. Ground clearance and speed suggest support. Body overlap and balance are estimates.</p>
 <header>
   <nav>
@@ -83,6 +83,7 @@ p { font-weight:400; margin:6px 0; max-width:85ch }
   <a id="save" hidden>Save PNG</a>
 </section>
 <div id="strip"><canvas id="poses" aria-label="Pose samples around the selected frame"></canvas></div>
+<p>Coordination compares joint excursions with extra time for anticipation and follow-through. A braced hold can intentionally limit the response.</p>
 <p id="notice" role="status"></p>
 <p id="evidence" aria-live="polite"></p>
 <figure><canvas id="timeline" aria-label="Clips, support and contact changes"></canvas></figure>
@@ -125,7 +126,7 @@ function inspectMotion({fps,timeline,columns,incidents=[],scenario,scenarios=[]}
     if(first)location.hash='incident='+first
   }
   incidents.forEach(({frame,kind,bone,score,clip},i)=>{
-    issue.add(new Option(['#'+(i+1),kind,bone,format(score)+'×',clip,'frame '+frame].join(' · '),i+1))
+    issue.add(new Option(['#'+(i+1),kind,bone,format(score)+(kind==='low coordination'?' score':'×'),clip,'frame '+frame].join(' · '),i+1))
   })
 
   let current=0,start=0,end=last,rows=[]
@@ -280,6 +281,21 @@ function inspectMotion({fps,timeline,columns,incidents=[],scenario,scenarios=[]}
     if(!item)return showGroup(0)
     const {start,end,frame,value,unit,limit,stage,stages}=item
     const details=['Incident #'+rank,'Frames '+start+'–'+end,'Peak at '+frame+' · '+format(value)+' '+unit,'Limit '+format(limit)+' '+unit]
+    if(item.coordination){
+      const {first,last,from,to,ratio,evidence}=item.coordination
+      details.splice(2)
+      const [driver,response]=evidence.final
+      details.push('Frame '+frame,format(driver)+'° → '+format(response)+'°')
+      details.push(item.bone,'Driver ≥ '+limit+'° over frames '+first+'–'+last,
+        'Response below '+Math.round(ratio*100)+'% over frames '+from+'–'+to,
+        'Driver → response by stage')
+      let previous=''
+      for(const [name,[a,b]] of Object.entries(evidence)){
+        const pair=format(a)+'° → '+format(b)+'°'
+        if(pair!==previous)details.push(name+' '+pair)
+        previous=pair
+      }
+    }
     if(stage)details.push('Largest increase at '+stage)
     for(const [name,n] of Object.entries(stages??{}))details.push(name+' '+format(n)+' '+unit)
     evidence.textContent=details.join(' · ')

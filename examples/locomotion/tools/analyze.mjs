@@ -11,6 +11,7 @@ import {rig,sides} from '../rig.ts'
 import {sole} from '../feet.ts'
 import {scenarios} from './scenarios.mjs'
 import {createMetrics} from './metrics.mjs'
+import {createCoordination} from './coordination.mjs'
 import {report} from './report.mjs'
 
 const {values:args,positionals}=parseArgs({allowPositionals:true,options:{
@@ -35,12 +36,12 @@ function rank(issues,frames){
   const active=new Map(),incidents=[]
   for(const issue of issues){
     const {kind,bone,frame,value,limit}=issue,key=kind+'/'+bone
-    const score=kind==='invalid'?1:kind==='rapid-cut'?limit/Math.max(dt,value):limit>0?value/limit:1
+    const score=issue.score??(kind==='invalid'?1:kind==='rapid-cut'?limit/Math.max(dt,value):limit>0?value/limit:1)
     const unit=issue.unit??({'joint-speed':'rad/s','joint-limit':'rad','rapid-cut':'s',invalid:''}[kind]??'m')
-    const group=({'estimated overlap':'Estimated overlap','root-acceleration':'Motion',unsupported:'Support',
+    const group=({'low coordination':'Coordination','estimated overlap':'Estimated overlap','root-acceleration':'Motion',unsupported:'Support',
       slide:'Contacts',drift:'Contacts',penetration:'Contacts'})[kind]??bone
     let burst=active.get(key)
-    if(!burst||frame-burst.end>3){
+    if(!burst||frame-burst.end>3||issue.coordination?.from>burst.end){
       burst={start:frame,score:0}
       active.set(key,burst)
       incidents.push(burst)
@@ -91,6 +92,8 @@ function scenarioReplay(name,m){
 function replay(scenario){
   const m=createMotor(),playback=preview?gaitPreview(scenario,m):scenarioReplay(scenario,m)
   const metrics=createMetrics(),frames=[],poses=[],issues=[],monitor=createLabMonitor(issue=>issues.push(issue))
+  const coordination=createCoordination(rig,dt)
+  let cuts=0
   const motion=createMotionAnalysis(rig,{bones:rig.names.slice(0,30),root:'Hips',floor:ground,contacts})
   const dir=folder(scenario)
   mkdirSync(dir,{recursive:true})
@@ -114,6 +117,9 @@ function replay(scenario){
           issues.push({kind:'estimated overlap',bone:key.split(' / ')[1],frame,value,limit:.01})
         }
       }
+      const count=playback.stats().Cuts
+      coordination.add(frame,sample.stages,values,issues,count!==cuts)
+      cuts=count
       const support=sample.contacts.filter(c=>c.supported).map(c=>c.name)
       const crate=playback.crate(m),{translations,rotations}=playback.pose
       // Copy final transforms before the next tick overwrites the pose.
@@ -121,6 +127,8 @@ function replay(scenario){
       frames.push({clip:playback.status().clip,values,support,events:sample.events})
     }
   }finally{if(trace!==null)closeSync(trace)}
+  coordination.flush()
+  issues.sort((a,b)=>a.frame-b.frame)
   const incidents=rank(issues,frames)
   const links=names.map(name=>({name,href:relative(dir,resolve(folder(name),'analysis.html')).replaceAll('\\','/')}))
   const data={fps:1/dt,scenario,scenarios:links,frames,issues,incidents}
