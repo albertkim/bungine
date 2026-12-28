@@ -3,6 +3,8 @@
 body { margin:0; min-height:100dvh; display:grid; grid-template-rows:auto 1fr auto }
 header, footer, h1, .actions { display:flex; align-items:center; gap:10px }
 .actions { flex-wrap:wrap; justify-content:center }
+header { flex-wrap:wrap }
+header a { color:#83e2cc; font-weight:650; white-space:nowrap }
 header, footer { padding:12px clamp(10px,2vw,28px) }
 h1 { font-size:18px; letter-spacing:-.04em; margin:0 12px 0 0 }
 h1 svg { color:#83e2cc; width:26px }

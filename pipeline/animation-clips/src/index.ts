@@ -3,7 +3,9 @@ import {normalizeRotation,type Skeleton} from '../../../runtime/animation/src/co
 import {rigSignature} from '../../../runtime/animation/src/features.ts'
 
 export {readGltfClips} from './gltf.ts'
-export {cookClip,mirrorClip,type CookOptions,type MirrorOptions,type Contact} from './cook.ts'
+export {clipFromPoses,cookClip,mirrorClip,type CookOptions,type MirrorOptions,type Contact,type GroundConstraint,type GroundFoot} from './cook.ts'
+export * from './soma.ts'
+export * from './audit.ts'
 export type {ClipEntry}
 
 export type ClipPackOptions={

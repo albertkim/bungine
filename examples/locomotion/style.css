@@ -1,0 +1,81 @@
+* { box-sizing:border-box }
+:root { color:#15273a; background:#f6f8fa; font:500 14px/1.4 system-ui,sans-serif; --edge:clamp(14px,2.5vw,44px); --line:#cbd4dd; --accent:#1756c2 }
+body { margin:0; display:grid; height:100dvh; grid-template-rows:auto minmax(0,1fr) auto }
+header, h1, nav, section, #guide { display:flex; align-items:center; gap:10px }
+header, footer { padding:16px var(--edge) }
+header { justify-content:space-between; border-bottom:1px solid var(--line) }
+h1 { font-size:clamp(18px,2vw,26px); letter-spacing:-.055em; margin:0; font-weight:650 }
+h1 svg { width:27px; color:var(--accent) }
+h1 span { font-weight:400; color:#526374 }
+nav { gap:2px; padding:3px; background:#e5ebf0; border-radius:10px }
+button { cursor:pointer; color:inherit; border:0; border-radius:7px; background:transparent; font:600 14px system-ui,sans-serif; min-height:36px; padding:0 18px }
+button:hover { background:#dae2eb }
+button[aria-pressed=true], #pause { background:#14293f; color:white }
+#pause { min-width:94px }
+#pause:hover { background:var(--accent) }
+select { background:transparent; color:inherit; font:600 14px system-ui,sans-serif; border-radius:7px; min-height:36px; padding:0 6px; cursor:pointer }
+#reset, select, #touch { border:1px solid var(--line) }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+main { min-height:0; background:#dbe2eb; touch-action:none; cursor:grab }
+main:active { cursor:grabbing }
+figure { margin:0; position:relative; height:100% }
+canvas { position:absolute; width:100%; height:100%; display:block }
+figcaption { position:absolute; inset:18px var(--edge) auto; display:flex; justify-content:space-between; pointer-events:none }
+figcaption div { color:#14293f; padding:6px 10px; background:#f6f9fce8; border-radius:5px }
+strong, output, time { font:12px/1.5 ui-monospace,Consolas,monospace }
+strong { display:block; color:var(--accent); text-transform:uppercase; font-weight:700; letter-spacing:.09em }
+footer { min-width:0; border-top:1px solid var(--line) }
+section { gap:8px }
+time { margin-left:auto; white-space:nowrap }
+input { flex:1; min-width:0; margin:0 14px; cursor:pointer; accent-color:var(--accent) }
+#guide, #touch { margin-top:14px; gap:clamp(10px,2vw,32px); color:#43556a; flex-wrap:wrap; font-size:13px }
+kbd { border:1px solid var(--line); border-radius:4px; padding:2px 5px; background:white; color:#172c42 }
+p { position:fixed; inset:0; margin:auto; display:grid; place-items:center; padding:24px; background:#e2e9f1 }
+.capture { grid-template-rows:1fr }
+output { display:block; font-variant-numeric:tabular-nums }
+output::first-letter { text-transform:uppercase }
+nav kbd { font:500 11px ui-monospace,monospace; margin-right:4px }
+nav [aria-pressed=true] kbd { background:#304961; color:white; border-color:#526a82 }
+#paces [aria-pressed=true] { background:var(--accent) }
+#paces [aria-pressed=true] kbd { background:#ffffff20; border-color:#ffffff60 }
+@media (max-width:960px) {
+  h1 span, nav kbd { display:none }
+  button { padding:0 12px }
+}
+.capture :is(header,footer,figcaption), [hidden] { display:none !important }
+@media (max-width:760px), (max-height:530px) {
+  header, footer { padding:8px 12px }
+  h1 span, h1 svg { display:none }
+  button { padding:0 9px; font-size:13px }
+  #pause { min-width:72px }
+  input { margin:0 3px }
+  figcaption { inset:6px 6px auto }
+  figcaption div { padding:3px 6px }
+  strong, output, time { font-size:10px }
+  #guide { font-size:11px; gap:7px; margin-top:8px }
+}
+@media (max-width:670px) {
+  header { flex-wrap:wrap; gap:6px }
+  #paces { order:1; flex-basis:100% }
+  #paces button { flex:1 }
+  nav kbd { display:inline }
+  h1 { font-size:15px }
+  figcaption div { max-width:48% }
+  section { gap:4px }
+}
+@media (max-width:530px) {
+  section { flex-wrap:wrap }
+  select { font-size:12px; padding:0 3px }
+  #view { margin-left:auto }
+  input { flex-basis:100%; margin-top:4px }
+}
+@media (max-width:430px) {
+  input:not([hidden]) + time { display:none }
+}
+@media (max-width:360px) { h1 { display:none } #modes, #modes button { flex:1 } }
+#touch { display:none }
+@media (pointer:coarse) {
+  #guide { display:none }
+  #touch { display:block; width:100%; margin-top:6px; touch-action:none; user-select:none }
+  #touch:active { color:white; background:var(--accent) }
+}

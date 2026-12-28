@@ -3,6 +3,9 @@ import {createPose,type Skeleton} from '../../../runtime/animation/src/core.ts'
 import {clipSignature,compileFeatures,motionRange,rigSignature,
   type MotionHeader,type MotionSchema,type TrajectoryPoint} from '../../../runtime/animation/src/features.ts'
 import {rotate} from '../../../runtime/animation/src/math.ts'
+import {loadClipPack,type ClipEntry} from '../../../runtime/animation/src/clips.ts'
+import {loadMotionDatabase} from '../../../runtime/animation/src/database.ts'
+import {buildClipPack,type ClipPackOptions} from '../../animation-clips/src/index.ts'
 
 export type MotionSource={
   clip:Clip
@@ -34,7 +37,8 @@ export function buildMotionDatabase(skeleton:Skeleton,schema:MotionSchema,source
     if(root!==undefined&&travel)throw Error('Cannot combine root motion and supplied travel for '+name)
     if(horizons.length&&root===undefined&&!travel)throw Error('Missing trajectory for '+name)
     const bound=animator.bind(clip)
-    const steps=Math.ceil(duration*rate)
+    const ticks=duration*rate,nearest=Math.round(ticks)
+    const steps=Math.max(1,Math.abs(ticks-nearest)<=1e-6?nearest:Math.ceil(ticks-1e-9))
     const range=motionRange(schema,duration,loop,steps)
     clips.push({name,signature:clipSignature(clip),loop,steps})
     return {bound,steps,...range}
@@ -75,4 +79,19 @@ export function buildMotionDatabase(skeleton:Skeleton,schema:MotionSchema,source
     }
   })
   return bytes
+}
+
+/** Build signatures and search rows from the same decoded keys the player uses. */
+export function cookMotionPack(skeleton:Skeleton,entries:readonly (ClipEntry & MotionSource)[],schema:MotionSchema,
+  {rate=30,quantizeRotations,provenance}:ClipPackOptions & {rate?:number,provenance?:Readonly<Record<string,unknown>>}={}){
+  const quantized=new Set(quantizeRotations??skeleton.names)
+  if(schema.root!==undefined)quantized.delete(schema.root)
+  const pack=buildClipPack(skeleton,entries.map(({clip,loop,metadata})=>({
+    clip,metadata:{...metadata,loop,...(provenance&&{provenance})}
+  })),{quantizeRotations:quantized})
+  const clips=loadClipPack(pack,skeleton).map(entry=>entry.clip)
+  const sources=clips.map((clip,i)=>({clip,loop:entries[i].loop,travel:entries[i].travel}))
+  const database=buildMotionDatabase(skeleton,schema,sources,rate)
+  const {size}=loadMotionDatabase(database,skeleton,clips)
+  return {pack,database,clips,size}
 }

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Motion Studio · Bungine</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header>
+    <h1><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m14 2 12 6-12 6L2 8zM2 14l12 6 12-6M2 20l12 6 12-6"/></svg><span>Bungine</span> Motion Studio</h1>
+    <nav id="paces" aria-label="Movement speed">
+      <button id="walk"><kbd>1</kbd> Walk</button><button id="run"><kbd>2</kbd> Run</button><button id="sprint"><kbd>3</kbd> Sprint</button>
+    </nav>
+    <nav id="modes" aria-label="Studio mode">
+      <button id="demo">Demo</button><button id="male">Male</button><button id="female">Female</button>
+    </nav>
+  </header>
+  <main>
+    <figure>
+      <canvas aria-label="Male and female characters side by side"></canvas>
+      <figcaption>
+        <div><strong>Male · Trainers</strong><output></output></div>
+        <div><strong>Female · Heels</strong><output></output></div>
+      </figcaption>
+    </figure>
+  </main>
+  <footer>
+    <section>
+      <button id="pause" title="Pause or resume (Space)">Pause</button>
+      <button id="reset" title="Reset (R)">Reset</button>
+      <select id="view" aria-label="Camera view">
+        <option value="audience">Audience</option>
+        <option value="rear">Rear</option>
+        <option value="side">Side</option>
+        <option value="front">Front</option>
+      </select>
+      <select id="speed" aria-label="Demo playback speed" title="Demo playback speed">
+        <option value="1">1×</option>
+        <option value="0.5">½×</option>
+        <option value="0.25">¼×</option>
+      </select>
+      <input type="range" min="0" value="0" aria-label="Demo frame">
+      <time></time>
+    </section>
+    <div id="guide"><span><kbd>WASD</kbd> / arrows / left stick</span><span><kbd>Alt</kbd> Walk</span><span><kbd>Shift</kbd> Sprint</span><span>Drag to orbit</span><span><kbd>Space</kbd> Pause</span><span><kbd>R</kbd> Reset</span></div>
+    <button id="touch" hidden>Hold to move forward</button>
+  </footer>
+  <p role="status">Loading motion library…</p>
+  <script type="module" src="./main.ts"></script>
+</body>
+</html>

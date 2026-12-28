@@ -71,7 +71,7 @@ export function createContactLock({confidence,engageRate,releaseRate,reach,turn,
       state.swivelDelta=Math.atan2(Math.sin(delta),Math.cos(delta))
     }
     const distance=Math.hypot(anchor[0]-origin[0],anchor[1]-origin[1],anchor[2]-origin[2])
-    state.release=Math.max(ramp(distance,reach),ramp(Math.abs(state.headingDelta),turn))
+    state.release=Math.max(ramp(distance,reach),ramp(Math.abs(compliance&&lever?state.swivelDelta:state.headingDelta),turn))
     state.weight=state.lock*(1-state.release)
     return view
   }

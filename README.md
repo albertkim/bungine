@@ -28,11 +28,17 @@ The renderer does not load animation. For standalone animation, pack `runtime/an
 
 On Node 24+, run `node pipeline/animation-clips/src/cli.ts input.glb output.bin` for a clip pack and JSON diagnostics. Direct glTF imports include every node. For a different runtime rig, use a TypeScript recipe exporting a default `{skeleton, entries, pack?, diagnostics?}` and retarget with `cookClip`. Decode with `loadClipPack(bytes, rig)` before building search tables in `pipeline/motion-database`.
 
+Use the [MotionBricks pipeline](pipeline/motion-bricks/README.md) to generate SOMA motion offline, retarget it to a rig and audit the decoded clip pack.
+
 ## Run the lab
 
 Use Node 22.12+ and a desktop browser with WebGPU enabled. Run `npm ci` and `npm run dev`. The lab opens at `/examples/` with Lighting Lab, Grasslands and Forest ready to use.
 
-Run `npm run build` then `npm run preview` to preview the scenes in production mode. The build includes the Grasslands and Forest assets from `public/nature/`. The scene manifests identify the [Poly Haven CC0](https://polyhaven.com/license) scans. The renderer package excludes the lab and sample assets.
+Open **Motion Studio** at `/examples/locomotion/` to compare the same movement in trainers and heels. Move in any direction with WASD, the arrow keys or the left stick. Choose Walk (1), Run (2) or Sprint (3). Hold Alt to walk or Shift to sprint. Drag to orbit, press Space to pause or R to reset.
+
+The example uses one athletic performance generated offline with [NVIDIA MotionBricks SOMA](https://huggingface.co/nvidia/MotionBricks/blob/main/soma/README.md). On Node 24+, run `npm run cook:motion` to retarget the saved motion for each rig and shoe, rebuild both clip packs in `public/locomotion/` and inspect the decoded clips. Only generating new source motion requires the model.
+
+Run `npm run build` then `npm run preview` to preview the scenes in production mode. The build includes the Grasslands and Forest assets from `public/nature/`. The scene manifests identify the [Poly Haven CC0](https://polyhaven.com/license) scans. The renderer package excludes the labs and sample assets.
 
 Use `bake(snapshot)` and `encodeBakedLighting` from `@bungine/renderer/baker` offline. Set `options.sourceRevision` to identify authored inputs. A contributor can use a coarser mesh LOD when it receives probes instead of a UV chart. The renderer applies material and mesh occlusion at half strength to probe irradiance only. An occlusion-only snapshot can include a directional R8 probe grid for meshes without UV2. Keep light volumes inside the grid with room for falloff.
 
