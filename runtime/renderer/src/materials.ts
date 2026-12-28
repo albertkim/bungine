@@ -37,6 +37,8 @@ export type Material={
   metres?:number
   /** Optional high-resolution albedo + normal detail maps (4096 when true, or 2048). */
   fineMaps?:boolean|2048
+  /** Projected-size multiplier for streaming. Zero skips demand, default 1. */
+  fineMapPriority?:number
   /** Optional physical repeat for packed detail tiles (detail-mask, detail-normals, detail-finish). */
   detailMetres?:number
   /** Enable hex-grid stochastic tiling to break visible repetition on large surfaces. */
@@ -90,6 +92,8 @@ export function validateMaterials(entries:readonly Material[]):readonly Readonly
     if(m.foliage&&!m.alphaCutoff)throw Error('Foliage material requires alphaCutoff on '+m.id)
     if(m.alphaCutoff!==undefined&&(!(m.alphaCutoff>0&&m.alphaCutoff<1)||m.stochastic))
       throw Error('Invalid alphaCutoff on '+m.id)
+    if(m.fineMapPriority!==undefined&&(!Number.isFinite(m.fineMapPriority)||m.fineMapPriority<0))
+      throw Error('Invalid fine map priority on '+m.id)
     if(m.fineMaps&&m.alphaCutoff)throw Error('Fine maps require opaque materials on '+m.id)
     const c=m.calibration
     if(c&&(c.gain.length!==3||![...c.gain,c.roughness,c.normal].every(v=>Number.isFinite(v)&&v>0&&v<=4)))

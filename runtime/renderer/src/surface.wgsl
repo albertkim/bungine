@@ -125,6 +125,9 @@ fn scanAppearance(layer:i32,uv:vec2f,dx:vec2f,dy:vec2f,orm:vec4f)->Scan {
     var coord=uv;
     var scale=1.;
     var slice=fine;
+    // Streamed layers store an 8-bit fade above the 16-bit slice index.
+    // @stream slice=fine&65535;
+    // @stream weight*=f32(fine>>16u)/255.;
     if(fine< -1){
       let tile=-2-fine;
       slice=tile/4;

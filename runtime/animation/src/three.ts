@@ -1,3 +1,4 @@
+import type {JointProfile} from './joint.ts'
 import {
   AnimationClip,InterpolateDiscrete,InterpolateLinear,NormalAnimationBlendMode,NumberKeyframeTrack,
   PropertyBinding,QuaternionKeyframeTrack,VectorKeyframeTrack,type Mesh,type Object3D,type Skeleton
@@ -59,7 +60,7 @@ export function exportThreeClip(clip:Clip):AnimationClip{
 }
 
 /** Bind once in the rest pose. The caller owns world matrix and skin palette updates. */
-export function bindThreeSkeleton(source:Skeleton,meshes:readonly Mesh[]=[]){
+export function bindThreeSkeleton(source:Skeleton,meshes:readonly Mesh[]=[],profile:JointProfile={}){
   const members=new Set<Object3D>(source.bones)
   // Keep spacer nodes between joints, but leave scene and character placement outside the rig.
   for(const bone of source.bones){
@@ -84,9 +85,9 @@ export function bindThreeSkeleton(source:Skeleton,meshes:readonly Mesh[]=[]){
     name:morphName(mesh.name||mesh.uuid,index),weights,index
   })))
   const skeleton=createSkeleton(bones.map(bone=>({
-    name:bone.name||bone.uuid,parent:bone.parent?indices.get(bone.parent)??-1:-1,
+    name:bone.name||bone.uuid,limit:bone.userData.bungineLimit,parent:bone.parent?indices.get(bone.parent)??-1:-1,
     translation:bone.position.toArray(),rotation:bone.quaternion.toArray(),scale:bone.scale.toArray()
-  })),morphs.map(morph=>morph.name))
+  })),morphs.map(morph=>morph.name),profile)
   morphs.forEach(({weights,index},i)=>{skeleton.rest.curves[i]=weights[index]})
   function apply(pose:Pose){
     if(pose.skeleton!==skeleton)throw new Error('Pose belongs to a different skeleton')

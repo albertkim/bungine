@@ -1,0 +1,13 @@
+{
+  "name": "@bungine/animation-clips",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@gltf-transform/core": "^4.5.1"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

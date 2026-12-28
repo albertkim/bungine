@@ -16,6 +16,10 @@
     "./animation/contacts": "./runtime/animation/src/contacts.ts",
     "./animation/ik": "./runtime/animation/src/ik.ts",
     "./animation/transitions": "./runtime/animation/src/transitions.ts",
+    "./animation/clips": "./runtime/animation/src/clips.ts",
+    "./animation/limits": "./runtime/animation/src/limits.ts",
+    "./animation/interactions": "./runtime/animation/src/interactions.ts",
+    "./animation/diagnostics": "./runtime/animation/src/diagnostics.ts",
     "./animation/three": "./runtime/animation/src/three.ts"
   },
   "files": [
@@ -25,7 +29,7 @@
   ],
   "scripts": {
     "dev": "vite --open /examples/",
-    "check": "tsc --noEmit && tsc -p pipeline/lightmap-baker && tsc -p runtime/animation --noEmit && tsc -p pipeline/motion-database",
+    "check": "tsc --noEmit && tsc -p pipeline/lightmap-baker && tsc -p runtime/animation --noEmit && tsc -p pipeline/motion-database && tsc -p pipeline/animation-clips",
     "build": "npm run check && npm run prepare && vite build",
     "preview": "vite preview --open /examples/",
     "bake:lighting": "node pipeline/lightmap-baker/src/cli.ts examples/lighting/bake.ts public/lighting/lab.bgl",
@@ -36,11 +40,12 @@
     "three": "^0.185.1"
   },
   "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
     "@types/node": "^24.19.5",
     "@types/three": "^0.185.4",
     "@webgpu/types": "^0.1.65",
+    "esbuild": "0.28.2",
     "typescript": "^5.9.3",
-    "vite": "^7.3.0",
-    "esbuild": "0.28.2"
+    "vite": "^7.3.0"
   }
 }

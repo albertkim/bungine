@@ -1,3 +1,4 @@
+import {applyJointLimits} from './limits.ts'
 import {solveTwoBoneIK,type Vec3,type Bone} from './rig.ts'
 import {createPose,interpolateRotation,type Pose,type Skeleton} from './core.ts'
 import {multiply} from './math.ts'
@@ -75,8 +76,8 @@ export function softenReach(origin:Vec3,target:Vec3,maxReach:number,softZone:num
 export function createLimbSolver(rig:Skeleton){
   const model=createPose(rig),local=new Float32Array(4)
   return function solve(pose:Pose,chain:readonly [Bone,Bone,Bone],target:Vec3,
-    {pole,weight=1,orientation}:{pole?:Vec3,weight?:number,orientation?:readonly [number,number,number,number]}={}){
-    solveTwoBoneIK(pose,chain,target,{pole,weight,scratch:model})
+    {pole,weight=1,orientation,limits}:{pole?:Vec3,weight?:number,limits?:boolean,orientation?:readonly [number,number,number,number]}={}){
+    solveTwoBoneIK(pose,chain,target,{pole,weight,scratch:model,limits})
     const end=typeof chain[2]==='number'?chain[2]:rig.index(chain[2])
     const mid=rig.parents[end],root=rig.parents[mid],parent=rig.parents[root]
     const q=pose.rotations,r=model.rotations
@@ -90,6 +91,7 @@ export function createLimbSolver(rig:Skeleton){
       multiply(local,0,r,4*mid,local,0,true)
     }else local.set([0,0,0,1])
     interpolateRotation(q,4*end,q,4*end,local,0,weight)
+    if(limits)applyJointLimits(pose,{bones:[end],soft:false})
     return pose
   }
 }

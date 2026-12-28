@@ -83,7 +83,7 @@ export function sampledMap(map:GPUTexture,channel:number,level?:number){
 
 const pipelines=new WeakMap<GPUDevice,Promise<GPUComputePipeline>>()
 const finePipelines=new WeakMap<GPUDevice,Promise<GPUComputePipeline>>()
-export async function buildMips(device:GPUDevice,maps:GPUTexture[],masked:boolean[],linearOrm:readonly boolean[]=[]){
+export async function buildMips(device:GPUDevice,maps:GPUTexture[],masked:boolean[],linearOrm:readonly boolean[]=[],signal?:AbortSignal){
  const {mipLevelCount,width,depthOrArrayLayers}=maps[0]
  if(mipLevelCount===1)return
  const fine=maps.length===2,cache=fine?finePipelines:pipelines
@@ -94,6 +94,7 @@ export async function buildMips(device:GPUDevice,maps:GPUTexture[],masked:boolea
   cache.set(device,pending)
  }
  const pipeline=await pending
+ signal?.throwIfAborted()
  const encoder=device.createCommandEncoder({label:'PBR mips'})
  const flags=fine?undefined:device.createBuffer({size:depthOrArrayLayers*4,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST})
  if(flags)device.queue.writeBuffer(flags,0,Uint32Array.from(masked,(cut,i)=>Number(cut)|(linearOrm[i]?2:0)))
@@ -109,7 +110,7 @@ export async function buildMips(device:GPUDevice,maps:GPUTexture[],masked:boolea
   if(flags)entries.push({binding:6,resource:{buffer:flags}})
   pass.setBindGroup(0,device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries}))
   const groups=Math.ceil((width>>level)/8)
-  pass.dispatchWorkgroups(groups,groups,depthOrArrayLayers)
+  pass.dispatchWorkgroups(groups,Math.ceil((maps[0].height>>level)/8),depthOrArrayLayers)
  }
  pass.end()
  device.queue.submit([encoder.finish()])

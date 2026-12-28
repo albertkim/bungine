@@ -99,6 +99,7 @@ export async function createRenderer(
     let waterY=terrainSurface?.water?.level??0
     const mapOptions={
       compression:graphics.textureCompression,
+      fineMapSlots:graphics.fineMapSlots,
       maxMaterialSize:graphics.maxMaterialSize,
       budgetBytes:graphics.materialBudgetMiB*1048576
     }
@@ -432,7 +433,9 @@ export async function createRenderer(
       }
 
       const first=changed||objects!==previousBuffer?0:persistent
+      const stream=maps.stream
       upload(first,first?[dynamic,visible]:plans)
+      stream?.update()
       function upload(startIndex:number,list:Plan[]){
         let cursor=startIndex
         if(!startIndex)captureRows.clear()
@@ -462,6 +465,18 @@ export async function createRenderer(
               if(capture&&reusable)rows.set(d,cursor*stride)
             }
             if(b.standard&&data[cursor*stride+18]<=0)b.standard=false
+            if(stream&&isVis){
+              const layer=data[cursor*stride+18]-1
+              if(layer>=0&&registry.textures[layer].fineMaps){
+                const index=registry.resolve(surfaceFor(d,b.slot)!.material)
+                stream.score(layer,d,camera.p,parents[index].fineMapPriority)
+              }else if(d.terrain==='ground'&&terrainSurface){
+                for(const {id} of terrainSurface.layers){
+                  const index=registry.resolve(registry.handle(id))
+                  if(parents[index].fineMaps)stream.score(registry.layers[index],d,camera.p,parents[index].fineMapPriority)
+                }
+              }
+            }
             cursor++
           }
         }
@@ -524,6 +539,7 @@ export async function createRenderer(
       get compressedMaterials(){return maps.compressed},
       get materialBaseSize(){return maps.baseSize},
       get materialFineSize(){return maps.fineSize},
+      get fineMapStats(){return maps.stream?.stats(layer=>registry.textures[layer].id)},
       get materialTextureBytes(){return maps.textureBytes},
       get memory(){return getMemory()},
       draw,

@@ -24,6 +24,8 @@ export type GraphicsSettings={
   maxMaterialSize:MaterialResolution
   /** Soft VRAM ceiling for material texture arrays in MiB; downscales fine/base tiers automatically if exceeded. */
   materialBudgetMiB:number
+  /** Maximum streamed fine-map pairs. Zero or omitted loads fine maps eagerly. */
+  fineMapSlots?:number
   /** Soft VRAM ceiling for cached GPU mesh vertex/index buffers in MiB; evicts LRU inactive meshes when exceeded. */
   geometryBudgetMiB:number
 }

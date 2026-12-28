@@ -1,3 +1,4 @@
+import {fineMapStream} from './fineMaps'
 import type {Material} from './materials'
 import type {MaterialResolution} from './graphics'
 import {compressMipChain,compressedTextureBytes} from './compress'
@@ -15,6 +16,7 @@ export type MaterialMapOptions={
   compression:'auto'|'none'
   maxMaterialSize:MaterialResolution
   budgetBytes:number
+  fineMapSlots?:number
 }
 
 // Match the full-resolution cutout area at four points in the mip chain.
@@ -56,12 +58,27 @@ function estimateBytes(baseLayers:number,baseSize:number,fineSlices:number,fineS
 
 // Plan base & fine texture array dimensions so material VRAM respects budgetBytes & maxMaterialSize.
 function planBudget(parents:readonly TextureLayer[],tiledCount:number,compressed:boolean,options:MaterialMapOptions){
+  const slots=options.fineMapSlots??0
+  if(!Number.isSafeInteger(slots)||slots<0)throw Error('Invalid fine map slot limit')
   const baseLayers=parents.length+tiledCount
   if(!baseLayers)return {baseSize:1,fineSize:0,useFine:false}
   const maxSize=options.maxMaterialSize
   const details=parents.filter(m=>m.fineMaps)
   let baseSize=Math.min(1024,maxSize)
   let fineSize=details.length&&maxSize>=2048?(details.some(m=>m.fineMaps===true)&&maxSize>=4096?4096:2048):0
+
+  if(slots){
+    // Each streamed pair owns a whole slice. Mixed palettes share the smaller tier.
+    if(details.some(m=>m.fineMaps===2048))fineSize=Math.min(fineSize,2048)
+    const free=options.budgetBytes-estimateBytes(baseLayers,baseSize,0,0,compressed)
+    while(fineSize){
+      const bytes=estimateBytes(0,1,1,fineSize,compressed)
+      const staging=estimateBytes(0,1,1,fineSize,false)*stripeHeight(fineSize)/fineSize
+      const capacity=Math.min(slots,details.length,Math.floor((free-staging)/bytes))
+      if(capacity>0)return {baseSize,fineSize,useFine:true,capacity}
+      fineSize=fineSize===4096?2048:0
+    }
+  }
 
   const fineSliceCount=(fSize:number)=>{
     if(!fSize||!details.length)return 0
@@ -96,8 +113,8 @@ function linearPixels(source:Uint8Array<ArrayBuffer>,size:number){
   return pixels
 }
 
-async function fetchBitmap(url:string,targetWidth:number,revision?:number){
-  const response=await fetch(url,revision===undefined?undefined:{cache:'reload'})
+async function fetchBitmap(url:string,targetWidth:number,revision?:number,signal?:AbortSignal){
+  const response=await fetch(url,{signal,cache:revision===undefined?'default':'reload'})
   if(!response.ok)throw Error('Missing texture '+url)
   const blob=await response.blob()
   const bitmap=await createImageBitmap(blob,{colorSpaceConversion:'none',premultiplyAlpha:'none'})
@@ -145,7 +162,11 @@ async function mapPool<T>(items:readonly T[],concurrency:number,fn:(item:T,index
   await drain(Array.from({length:Math.min(concurrency,items.length)},worker))
 }
 
+// Keep each frame's upload and compression to at most 256K texels per channel.
+const stripeHeight=(size:number)=>262144/size
+
 export type MaterialMapsResult={
+  stream?:ReturnType<typeof fineMapStream>
   entries:GPUBindGroupEntry[]
   coverage:Map<number,Float32Array>
   textureBytes:number
@@ -165,16 +186,16 @@ export async function materialMaps(
 ):Promise<MaterialMapsResult>{
   const useBC=options.compression==='auto'&&device.features.has('texture-compression-bc')&&parents.length>0
   const tiled=parents.flatMap((m,i)=>m.detailMetres?[i]:[])
-  const {baseSize,fineSize,useFine}=planBudget(parents,tiled.length,useBC,options)
+  const {baseSize,fineSize,useFine,capacity=0}=planBudget(parents,tiled.length,useBC,options)
   const totalBaseLayers=Math.max(1,parents.length+tiled.length)
   const levels=baseSize>1?1+Math.log2(baseSize):1
   const coverage=new Map<number,Float32Array>()
   const channels=['albedo','normal','orm'] as const
 
-  const details=useFine?parents.filter(m=>m.fineMaps):[]
+  const details=useFine&&!capacity?parents.filter(m=>m.fineMaps):[]
   const full=details.filter(m=>fineSize===2048||m.fineMaps===true)
   const packed=details.filter(m=>!full.includes(m))
-  const fineSlices=full.length+Math.ceil(packed.length/4)
+  const fineSlices=capacity||full.length+Math.ceil(packed.length/4)
   const fineMips=fineSize===4096?3:fineSize===2048?2:1
 
   // When compressed, normal maps use BC5 (RG) unless packed 4-channel detail tiles are present.
@@ -216,12 +237,18 @@ export async function materialMaps(
   const scales=new Float32Array(lookup.buffer)
   const table=device.createBuffer({label:'Surface layer indices',size:lookup.byteLength,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST})
 
-  const dispose=()=>{for(const map of [...maps,...fine])map.destroy();table.destroy()}
+  let stream:MaterialMapsResult['stream']
+  let stripes:GPUTexture[]=[]
+  const dispose=()=>{
+    stream?.dispose()
+    for(const map of [...maps,...fine,...stripes])map.destroy()
+    table.destroy()
+  }
 
   const stagingUsage=GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST|GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.STORAGE_BINDING
-  const stageAtlas=(size:number,count:number,mips:number)=>Array.from({length:count},(_,i)=>device.createTexture({
-    label:'material-stage-'+i,size:[size,size,1],mipLevelCount:mips,
-    format:'rgba8unorm',viewFormats:i===0?['rgba8unorm-srgb']:[],usage:stagingUsage
+  const stageAtlas=(size:number,count:number,mips:number,height=size)=>Array.from({length:count},(_,i)=>device.createTexture({
+    label:'material-stage-'+i,size:[size,height,1],mipLevelCount:mips,
+    format:'rgba8unorm',viewFormats:i===0?['rgba8unorm-srgb']:[],usage:height===size?stagingUsage:stagingUsage|GPUTextureUsage.COPY_SRC
   }))
 
   let baseStage:GPUTexture[]=[]
@@ -310,7 +337,7 @@ export async function materialMaps(
       }
 
       // Upload high-res detail maps (one slice at a time when compressing to keep peak VRAM low).
-      if(fineSlices){
+      if(fineSlices&&!capacity){
         if(useBC)fineStage=stageAtlas(fineSize,2,fineMips)
         for(const [slice,parent] of full.entries()){
           const layer=parents.indexOf(parent)
@@ -366,6 +393,44 @@ export async function materialMaps(
       }
     }
     device.queue.writeBuffer(table,0,lookup)
+    if(capacity){
+      const height=stripeHeight(fineSize)
+      stripes=stageAtlas(fineSize,2,fineMips,height)
+      const bytes=stripes.reduce((sum,t)=>sum+compressedTextureBytes(t),0)
+      stream=fineMapStream(capacity,bytes,async(layer,slice,nextFrame,signal)=>{
+        const parent=parents[layer],suffix=parent.fineMaps===2048?'-2k':'-4k'
+        const bitmaps=await decodeSet([0,1].map(k=>fetchBitmap(
+          `${parent.maps}/${channels[k]}${suffix}.webp`,fineSize,parent.textureRevision,signal)))
+        try{
+          for(let y=0;y<fineSize;y+=height){
+            await nextFrame()
+            for(const [k,source] of bitmaps.entries()){
+              device.queue.copyExternalImageToTexture({source,origin:[0,y]},{texture:stripes[k]},[fineSize,height])
+            }
+            await buildMips(device,stripes,[],[],signal)
+            signal.throwIfAborted()
+            if(useBC){
+              await drain([
+                compressMipChain(device,stripes[0],fine[0],slice,'bc7','color',y),
+                compressMipChain(device,stripes[1],fine[1],slice,'bc5','color',y)
+              ])
+            }else{
+              const encoder=device.createCommandEncoder()
+              for(let mip=0;mip<fineMips;mip++)for(let k=0;k<2;k++){
+                encoder.copyTextureToTexture({texture:stripes[k],mipLevel:mip},
+                  {texture:fine[k],mipLevel:mip,origin:[0,y>>mip,slice]},[fineSize>>mip,height>>mip])
+              }
+              device.queue.submit([encoder.finish()])
+            }
+          }
+        }finally{
+          for(const bitmap of bitmaps)bitmap.close()
+        }
+      },(layer,value)=>{
+        lookup[3*layer]=value
+        device.queue.writeBuffer(table,12*layer,lookup,3*layer,1)
+      })
+    }
   }catch(error){
     dispose()
     throw error
@@ -385,6 +450,6 @@ export async function materialMaps(
     minFilter:'linear',magFilter:'linear',mipmapFilter:'linear',maxAnisotropy:4
   })})
 
-  const textureBytes=[...maps,...fine].reduce((bytes,tex)=>bytes+compressedTextureBytes(tex),0)+lookup.byteLength
-  return {entries,dispose,coverage,textureBytes,compressed:useBC,baseSize,fineSize}
+  const textureBytes=[...maps,...fine,...stripes].reduce((bytes,tex)=>bytes+compressedTextureBytes(tex),0)+lookup.byteLength
+  return {entries,dispose,coverage,textureBytes,compressed:useBC,baseSize,fineSize,stream}
 }

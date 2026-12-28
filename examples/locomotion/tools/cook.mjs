@@ -4,6 +4,7 @@ import {mkdirSync,writeFileSync,readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {createPose,forwardKinematics} from '@bungine/renderer/animation'
 import {MathUtils,Quaternion,Vector3} from 'three'
+import {buildClipPack,mirrorClip} from '../../../pipeline/animation-clips/src/index.ts'
 import {buildMotionDatabase} from '../../../pipeline/motion-database/src/index.ts'
 import {loadMotionDatabase} from '@bungine/renderer/animation/matching'
 import {rig,schema} from '../rig.ts'
@@ -76,31 +77,50 @@ function cleanLimbs(take,standing=false){
 }
 
 function processTakes(){
-  const rows=[],header=[]
+  const entries=[]
+  const joints=rig.names.slice(0,30)
+  const pairs={
+    bones:joints.filter(n=>n.startsWith('Left')).map(n=>[n,n.replace('Left','Right')]),
+    curves:[['leftPlant','rightPlant']]
+  }
   function append(name,take,speed,angle=0,mirror=false){
     const {frames,rotations,roots,contacts}=take
     const direction=new Quaternion().setFromAxisAngle(new Vector3(0,1,0),angle)
     const duration=(frames-1)/30*(speed?take.speed/speed:1)
-    const sign=mirror?-1:1
-    header.push({name,duration,frames,x:sign*Math.sin(angle)*speed,z:Math.cos(angle)*speed})
-    const joints=rig.names.slice(0,30).map((n,i)=>mirror?rig.index(n.replace(/Left|Right/,side=>side==='Left'?'Right':'Left')):i)
+    const times=Float64Array.from({length:frames},(_,i)=>i===frames-1?duration:i*duration/(frames-1))
+    const tracks=[]
+    function channel(name,path,width){
+      const values=new Float32Array(frames*width)
+      tracks.push({name,path,times,values})
+      return values
+    }
+    const hips=channel('Hips','translation',3)
+    const turns=joints.map(n=>channel(n,'rotation',4))
+    const plants=rig.curves.map(n=>channel(n,'curve',1))
     for(let i=0;i<frames;i++){
       const root=new Vector3().fromArray(roots,i*3).applyQuaternion(direction)
-      rows.push(root.x*sign,root.y+.031,root.z)
-      for(const joint of joints){
+      root.y+=.031
+      root.toArray(hips,i*3)
+      turns.forEach((values,joint)=>{
         const q=new Quaternion().fromArray(rotations,120*i+4*joint)
         if(!joint)q.premultiply(direction)
-        rows.push(q.x,sign*q.y,sign*q.z,q.w)
-      }
-      for(let side=0;side<2;side++){
-        const foot=mirror?1-side:side
+        q.toArray(values,i*4)
+      })
+      plants.forEach((values,foot)=>{
         const sample=d=>{
           const frame=take.loop?(i+d+frames-1)%(frames-1):MathUtils.clamp(i+d,0,frames-1)
           return contacts[frame*2+foot]
         }
-        rows.push(.16*sample(-1)+.68*sample(0)+.16*sample(1))
-      }
+        values[i]=.16*sample(-1)+.68*sample(0)+.16*sample(1)
+      })
     }
+    let clip={name,duration,tracks}
+    if(mirror){
+      const reflected=mirrorClip(rig,clip,pairs)
+      // Keep the same channel order on both sides for reproducible clip signatures.
+      clip.tracks=tracks.map(t=>reflected.tracks.find(r=>r.name===t.name&&r.path===t.path))
+    }
+    entries.push({clip,metadata:{x:(mirror?-1:1)*Math.sin(angle)*speed,z:Math.cos(angle)*speed}})
   }
   function take(id,minSeconds,maxSeconds){
     const stride=extractStride(readKimodo(join(source,id)),{minSeconds,maxSeconds})
@@ -140,13 +160,7 @@ function processTakes(){
     append(name+' L',clip,0)
     append(name+' R',clip,0,0,true)
   }
-  const json=new TextEncoder().encode(JSON.stringify(header))
-  const offset=4+Math.ceil(json.length/4)*4
-  const bytes=new Uint8Array(offset+rows.length*4)
-  new DataView(bytes.buffer).setUint32(0,json.length,true)
-  bytes.set(json,4)
-  new Float32Array(bytes.buffer,offset).set(rows)
-  return bytes
+  return buildClipPack(rig,entries)
 }
 const file=new URL('strides.bin',target)
 const bytes=source?processTakes():new Uint8Array(readFileSync(file))

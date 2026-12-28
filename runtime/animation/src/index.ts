@@ -1,5 +1,5 @@
 export {createSkeleton,createPose,copyPose,boneMask,blend,layer} from './core.ts'
-export type {Skeleton,Pose,BoneSpec,BoneMask,LayerOptions} from './core.ts'
+export type {Skeleton,Pose,JointLimit,JointProfile,BoneSpec,BoneMask,LayerOptions} from './core.ts'
 export {createAnimator} from './clip.ts'
 export type {Clip,Track,ClipEvent,SampleOptions} from './clip.ts'
 export type {RootMotion} from './root.ts'

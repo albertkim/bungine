@@ -60,7 +60,7 @@ export class MaterialRegistry{
     this.textures=Object.freeze(order.map(key=>unique.get(key)!))
     this.layers=Object.freeze(keys.map(key=>layers.get(key)!))
     this.parameterKey=JSON.stringify([this.materials,this.instances],[
-      'id','base','maps','textureRevision','metres','fineMaps','detailMetres','stochastic','macro',
+      'id','base','maps','textureRevision','metres','fineMaps','fineMapPriority','detailMetres','stochastic','macro',
       'detailNormal','worldRepeat','alphaCutoff','foliage','response','bladeResponse','calibration',
       'transmission','twoSided','reflectivity','minRoughness','gain','normal','roughness','ground',
       'effects','params','moss','dry','ripples','colorScale','roughnessOffset'

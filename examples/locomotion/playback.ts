@@ -1,16 +1,22 @@
+import {applyJointLimits} from '@bungine/renderer/animation/limits'
 import {blend,createAnimator,copyPose,createPose,type Pose} from '@bungine/renderer/animation'
+import {relativeTransform,type InteractionTransform} from '@bungine/renderer/animation/interactions'
 import {Quaternion,Vector3,MathUtils} from 'three'
 import {createFeet} from './feet.ts'
 import {createSearch} from './search.ts'
 import {dt,loadTicks,jumpVelocity,hurdle,stairs,type Motor,type MotorInput} from './motor.ts'
 import {fingers,rig} from './rig.ts'
-import {anticipate,bank,hold,lean,placeFoot,reach,settleGaze} from './posture.ts'
+import {anticipate,bank,hold,lean,placeFoot,plantHands,reach,settleGaze} from './posture.ts'
 import type {Stride} from './library.ts'
 
 const {smoothstep}=MathUtils
 const axis=new Vector3(1,0,0)
 const pitch=(angle:number)=>new Quaternion().setFromAxisAngle(axis,angle)
 const signs=[1,-1] as const
+
+function transform({x,y,z,yaw}:{x:number,y:number,z:number,yaw:number}):InteractionTransform{
+  return {position:[x,y,z],rotation:[0,Math.sin(yaw/2),0,Math.cos(yaw/2)]}
+}
 
 function airborne(p:Pose,m:Motor){
   if(m.vault!==null){
@@ -74,10 +80,11 @@ export function createPlayback(library:Stride[],table:Uint8Array){
   let jump=jumps[0][0],jumpFrame=0
   const player=createAnimator(rig),take=createPose(rig)
   const search=createSearch(library,table),feet=createFeet(),pose=createPose(rig)
-  let carryX=0,carryY=0
+  let carryX=0,carryY=0,corrected=0
   let gaze=0,shuffle=0,crouch=0,crouchTime=0,impact=0,action='',bankAngle=0
   let vaultRecovery=false,jumpPhase=0,lift=0,grip=0
   function reset(){
+    corrected=0
     vaultRecovery=false
     carryX=carryY=gaze=bankAngle=0
     search.reset()
@@ -87,6 +94,7 @@ export function createPlayback(library:Stride[],table:Uint8Array){
     action=''
     fingers(pose,.12)
     settleGaze(pose)
+    applyJointLimits(pose)
     copyPose(pose,prior)
   }
   reset()
@@ -190,10 +198,7 @@ export function createPlayback(library:Stride[],table:Uint8Array){
         }
         if(impact>.01)reach(pose,side,[.24*side,.93,.53],vaultRecovery?.35*compression:Math.min(1,impact*1.6))
       }
-      if(grip){
-        const box=crate(m),x=box.x-m.x,z=box.z-m.z,c=Math.cos(m.yaw),s=Math.sin(m.yaw)
-        hold(pose,[x*c-z*s,box.y-m.y,x*s+z*c],grip)
-      }
+      if(grip)hold(pose,relativeTransform(transform(m),transform(crate(m))),grip)
       if(m.handling)action=m.handling>0?'Lift':'Set down'
       else if(m.windup)action='Takeoff'
       else if(impact>.25)action='Land'
@@ -209,17 +214,21 @@ export function createPlayback(library:Stride[],table:Uint8Array){
     settleGaze(pose)
     if(m.vault!==null||impact||!m.grounded&&m.runningJump<0||m.handling)limitMotion(m)
     if(m.grounded||m.vault!==null)feet.clearFloor(pose,m)
-    copyPose(pose,prior)
+    // Keep the rail constraint out of the next tick’s source velocity.
+    if(m.vault!==null)copyPose(pose,prior)
     if(m.vault!==null){
       const bar=(hurdle.z-m.z)*Math.sign(hurdle.z-m.vaultStart)
       // A longer approach lets the shoulders lead the reach. Keep the
       // shorter plant window when starting directly against the rail.
       const approach=smoothstep(Math.abs(m.vaultStart-hurdle.z),.55,1.15)
       const weight=smoothstep(m.vault,0,.14+.08*approach)*(1-smoothstep(m.vault,.35,.57))
-      for(const side of signs)reach(pose,side,[side*.26,hurdle.height+.035-m.y+.32*(1-weight),bar-.07],weight,'rail')
+      plantHands(pose,bar,hurdle.height-m.y,weight)
     }
+    corrected=applyJointLimits(pose)
+    if(corrected&&(m.grounded||m.vault!==null))feet.clearFloor(pose,m)
+    if(m.vault===null)copyPose(pose,prior)
   }
-  return {reset,pose,path:search.path,step,crate,stats:search.stats,
+  return {reset,pose,path:search.path,step,crate,stats:()=>({...search.stats(),Clamped:corrected}),
     status(){
       const status=search.status()
       if(action===jump.name)return {clip:action,phase:jumpPhase,frame:Math.round(jumpFrame)}

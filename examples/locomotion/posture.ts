@@ -1,6 +1,7 @@
 import {Quaternion,Vector3} from 'three'
 import {createPose,forwardKinematics,type Pose,type Vec3} from '@bungine/renderer/animation'
 import {createLimbSolver} from '@bungine/renderer/animation/ik'
+import {createInteraction,type InteractionTransform} from '@bungine/renderer/animation/interactions'
 import {fingers,rig,sides} from './rig.ts'
 import {crateGrip} from './motor.ts'
 
@@ -56,33 +57,33 @@ export function placeFoot(p:Pose,s:1|-1,ankle:Vec3,orientation:Quaternion,weight
   solve(p,[side+'Leg',side+'Shin',side+'Foot'],ankle,{pole,weight,orientation:orientation.toArray()})
 }
 
-export function reach(p:Pose,s:1|-1,target:Vec3,weight:number,grip?:'rail'|'crate',angle=0){
+export function reach(p:Pose,s:1|-1,target:Vec3,weight:number){
   const side=s===1?'Left':'Right'
-  if(grip==='rail'){
-    // Keep a small bend as the wrist reaches the rail. A fully straight
-    // arm otherwise snaps into flexion as soon as the target is reachable.
-    forwardKinematics(p,world)
-    const j=rig.index(side+'Arm')*3,t=world.translations
-    const dx=target[0]-t[j],dy=target[1]-t[j+1],dz=target[2]-t[j+2]
-    const length=Math.hypot(dx,dy,dz)
-    const soft=Math.max(0,.052-Math.abs(.555-length))
-    const scale=(Math.min(.555,length)-soft*soft/.208)/Math.max(length,1e-6)
-    target=[t[j]+dx*scale,t[j+1]+dy*scale,t[j+2]+dz*scale]
-  }
-  const orientation=new Quaternion().setFromAxisAngle(axisZ,-s*Math.PI/2)
-  if(grip==='rail')orientation.setFromAxisAngle(new Vector3(0,1,0),-s*Math.PI/2)
-    .premultiply(new Quaternion().setFromAxisAngle(axisX,.125))
-  else if(grip==='crate')orientation.premultiply(new Quaternion().setFromAxisAngle(axisX,-angle))
-  solve(p,[side+'Arm',side+'ForeArm',side+'Hand'],target,{
-    pole:[.41*s,grip==='crate'?.29:.22,-.24],weight,orientation:grip?orientation.toArray():undefined
-  })
+  solve(p,[side+'Arm',side+'ForeArm',side+'Hand'],target,{pole:[.41*s,.22,-.24],weight})
 }
 
-export function hold(p:Pose,box:Vec3,grip:number){
-  const angle=.63+.92*Math.min(1,box[1]/.76)
-  for(const side of sides){
-    const s=side==='Left'?1:-1
-    reach(p,s,[box[0]+s*(crateGrip.x+.038),box[1]+crateGrip.y+.085*Math.cos(angle),box[2]+crateGrip.z-.085*Math.sin(angle)],grip,'crate',angle)
+const hands=sides.map(side=>{
+  const s=side==='Left'?1:-1
+  const hand=createInteraction(rig,[side+'Arm',side+'ForeArm',side+'Hand'])
+  const rail=q.setFromAxisAngle(axisX,.125).multiply(r.setFromAxisAngle(axisY,-s*Math.PI/2)).toArray()
+  return {s,hand,rail}
+})
+
+export function plantHands(p:Pose,bar:number,height:number,weight:number){
+  const prop:InteractionTransform={position:[0,height,bar],rotation:[0,0,0,1]}
+  for(const {s,hand,rail} of hands){
+    // Keep a small bend as the wrist reaches the rail.
+    hand.solve(p,prop,{position:[s*.26,.035+.32*(1-weight),-.07],rotation:rail},
+      {pole:[.41*s,.22,-.24],weight,maxReach:.555,softZone:.034})
+  }
+}
+
+export function hold(p:Pose,box:InteractionTransform,grip:number){
+  const angle=.63+.92*Math.min(1,box.position[1]/.76)
+  for(const {s,hand} of hands){
+    const rotation=q.setFromAxisAngle(axisX,-angle).multiply(r.setFromAxisAngle(axisZ,-s*Math.PI/2)).toArray()
+    hand.solve(p,box,{position:[s*crateGrip.x,crateGrip.y,crateGrip.z],rotation,palm:[s*.085,-.038,0]},
+      {pole:[.41*s,.29,-.24],weight:grip})
   }
   fingers(p,.16+.84*grip)
 }

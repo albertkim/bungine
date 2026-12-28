@@ -379,14 +379,15 @@ export async function compressMipChain(
   dst:GPUTexture,
   dstLayer:number,
   kind:'bc5'|'bc7',
-  bc7Mode:BC7Mode='color'
+  bc7Mode:BC7Mode='color',
+  dstY=0
 ){
   const {bc5,bc7}=await getPipelines(device)
   const pipeline=kind==='bc5'?bc5:bc7
   const modeVal=bc7Mode==='cutout'?2:bc7Mode==='orm'?1:0
   const mips=dst.mipLevelCount
-  const maxBlocksX=Math.max(1,(dst.width+3)>>2)
-  const maxBlocksY=Math.max(1,(dst.height+3)>>2)
+  const maxBlocksX=Math.max(1,(src.width+3)>>2)
+  const maxBlocksY=Math.max(1,(src.height+3)>>2)
   const maxBytes=alignedRowBlocks(maxBlocksX)*16*maxBlocksY
   const staging=device.createBuffer({
     label:'BCn staging',
@@ -397,8 +398,8 @@ export async function compressMipChain(
   try{
     const encoder=device.createCommandEncoder({label:'Compress '+kind+' layer '+dstLayer})
     for(let mip=0;mip<mips;mip++){
-      const w=Math.max(1,dst.width>>mip)
-      const h=Math.max(1,dst.height>>mip)
+      const w=Math.max(1,src.width>>mip)
+      const h=Math.max(1,src.height>>mip)
       const blocksX=Math.max(1,(w+3)>>2)
       const blocksY=Math.max(1,(h+3)>>2)
       const rowBlocks=alignedRowBlocks(blocksX)
@@ -435,7 +436,7 @@ export async function compressMipChain(
 
       encoder.copyBufferToTexture(
         {buffer:staging,bytesPerRow:rowBlocks*16,rowsPerImage:blocksY},
-        {texture:dst,mipLevel:mip,origin:[0,0,dstLayer]},
+        {texture:dst,mipLevel:mip,origin:[0,dstY>>mip,dstLayer]},
         [blocksX*4,blocksY*4,1]
       )
     }

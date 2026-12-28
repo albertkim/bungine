@@ -91,7 +91,8 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
   const sampling=`const msaaSamples=${samples}; @group(0) @binding(5) var depth: ${depthType};`
   const terrain=options.terrainEffects?terrainCode.replaceAll('// @effects ',''):terrainCode
   const formats=`const worldDepthLimit=${options.foreground?'0.5':'1.0'};`
-  const source=[options.shader,sampling,formats,motionVectors?temporalCode:'',commonCode,ssaoCode,surfaceCode,lightCode,terrain].join('\n')
+  const surface=graphics.fineMapSlots?surfaceCode.replaceAll('// @stream ',''):surfaceCode
+  const source=[options.shader,sampling,formats,motionVectors?temporalCode:'',commonCode,ssaoCode,surface,lightCode,terrain].join('\n')
   const module=device.createShaderModule({label:'Bungine World',code:source})
   const errors=(await module.getCompilationInfo()).messages.filter(m=>m.type==='error')
   if(errors.length){

@@ -10,6 +10,10 @@
     "./contacts": "./dist/contacts.js",
     "./ik": "./dist/ik.js",
     "./transitions": "./dist/transitions.js",
+    "./clips": "./dist/clips.js",
+    "./limits": "./dist/limits.js",
+    "./interactions": "./dist/interactions.js",
+    "./diagnostics": "./dist/diagnostics.js",
     "./three": "./dist/three.js"
   },
   "files": ["dist"],

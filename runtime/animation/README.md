@@ -127,6 +127,14 @@ if (match && !match.continued) {
 
 Advance the incoming clip normally on subsequent frames. The correction fades to zero over the duration, even when another cut interrupts it. Use positive uniform joint scales. Curves are smoothed too and may overshoot, so use unsmoothed values for hard contact rules. Apply procedural corrections after smoothing. `reset()` forgets history after a teleport. Omitted output buffers are reused.
 
+## Joint limits and grips
+
+Declare each bone as `free`, `fixed`, `hinge` or `swingTwist` via `bone.limit` or a name-keyed third argument to `createSkeleton` or `bindThreeSkeleton`. Axes are local at rest and angles use radians. Check `validateRig(rig)` for omissions. Missing limits leave the joint free.
+
+Use `createInteraction(rig, [shoulder, elbow, hand])` once per arm. Each tick call `arm.solve(pose, prop, socket, {pole, limits:true})`. The prop and elbow pole use actor space. The grip uses prop space. Check `residual` in metres when limits prevent a reach.
+
+Inspect the composite pose with `inspectJointLimits` before calling `applyJointLimits(pose)`. Use `{soft:true}` only once on a fresh pose. For clip or playback checks use `analyzeClip(rig, clip, options)` or `createPoseMonitor(rig, emit, options).sample(pose, dt, world)`. Keep one monitor per actor.
+
 ## Interchange
 
 Install Three.js to use `@bungine/animation/three`. Bind a Three.js skeleton in its rest pose with `bindThreeSkeleton(skeleton, meshes)`. Use the returned skeleton for sampling and call the binding's `apply(pose)` before updating world matrices and skin palettes. Pass meshes for morph weights. Include unique names for joints, intervening nodes and animated meshes.

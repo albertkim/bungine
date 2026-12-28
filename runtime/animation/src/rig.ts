@@ -1,5 +1,6 @@
+import {applyJointLimits} from './limits.ts'
 import {multiply, rotate} from './math.ts'
-import {checkOutput, copyPose, createPose, type Pose, type Skeleton} from './core.ts'
+import {checkOutput, copyPose, createPose, interpolateRotation, type JointLimit, type Pose, type Skeleton} from './core.ts'
 
 export type Bone = string | number
 export type Vec3 = readonly [number,number,number]
@@ -101,9 +102,74 @@ export function lookAt(pose:Pose, bone:Bone, target:Vec3, {forward=[0,0,1],weigh
   return pose
 }
 
+// In the hinge rest frame the cosine between links is C + A cos(t) + B sin(t).
+// Solve both branches, including extrema when the desired radius is impossible.
+function hingeRotation(pose:Pose,mid:number,hinge:Extract<JointLimit,{kind:'hinge'}>,upper:Vec3,lower:Vec3,cosine:number){
+  const rest=pose.skeleton.rest.rotations,i=4*mid,k=hinge.axis
+  const q=new Float32Array(4)
+  q.set(unit(upper))
+  rotate(q,0,rest,i,q,0,true)
+  const u:Vec3=[q[0],q[1],q[2]],v=unit(lower)
+  const c=dot(u,k)*dot(v,k),a=dot(u,v)-c,b=dot(u,cross(k,v))
+  const radius=Math.hypot(a,b),phase=Math.atan2(b,a)
+  const {min,max}=hinge
+  multiply(q,0,rest,i,pose.rotations,i,true)
+  const current=2*Math.atan2(q[0]*k[0]+q[1]*k[1]+q[2]*k[2],q[3])
+  const reference=Math.atan2(Math.sin(current),Math.cos(current))
+  let angle=Math.max(min,Math.min(max,reference)),error=Infinity
+  function consider(t:number){
+    const gap=Math.abs(c+a*Math.cos(t)+b*Math.sin(t)-cosine)
+    if(gap<error-1e-10||Math.abs(gap-error)<1e-10&&Math.abs(t-reference)<Math.abs(angle-reference)){
+      angle=t
+      error=gap
+    }
+  }
+  if(radius>1e-8){
+    consider(min)
+    consider(max)
+    const spread=Math.acos(Math.max(-1,Math.min(1,(cosine-c)/radius)))
+    for(const t of [phase-spread,phase+spread]){
+      const wrapped=t+2*Math.PI*Math.ceil((min-t)/(2*Math.PI))
+      if(wrapped<=max)consider(wrapped)
+    }
+  }
+  const s=Math.sin(angle/2)
+  q.set([k[0]*s,k[1]*s,k[2]*s,Math.cos(angle/2)])
+  multiply(q,0,rest,i,q,0)
+  return q
+}
+
+// The hinge fixes the shape of the triangle. Aim the whole triangle at the
+// target, then roll it about the reach axis to put the elbow toward the pole.
+function aimHinge(pose:Pose,model:Pose,root:number,mid:number,upper:Vec3,lower:Vec3,
+  a:number,b:number,axis:Vec3,side:Vec3,hinge:Float32Array,weight:number){
+  const v=new Float32Array(4),q=model.rotations,i=4*root
+  v.set(unit(lower))
+  rotate(v,0,hinge,0,v,0)
+  const offset=addScaled(addScaled([0,0,0],unit(upper),a),[v[0],v[1],v[2]],b)
+  if(Math.hypot(...offset)<1e-7)aim(pose,model,root,upper,side,0)
+  else{
+    aim(pose,model,root,offset,axis,0)
+    v.set(unit(upper))
+    rotate(v,0,q,i,v,0)
+    const arm:Vec3=[v[0],v[1],v[2]]
+    const x=dot(arm,side),y=dot(cross(arm,side),axis)
+    if(Math.hypot(x,y)>1e-6){
+      const half=Math.atan2(y,x)/2,s=Math.sin(half)
+      v.set([axis[0]*s,axis[1]*s,axis[2]*s,Math.cos(half)])
+      multiply(q,i,v,0,q,i)
+    }
+  }
+  const parent=pose.skeleton.parents[root],local=pose.rotations
+  if(parent<0)v.set(q.subarray(i,i+4))
+  else multiply(v,0,q,4*parent,q,i,true)
+  interpolateRotation(local,i,local,i,v,0,weight)
+  interpolateRotation(local,4*mid,local,4*mid,hinge,0,weight)
+}
+
 /** Reach for a model-space target, bending toward a model-space pole point. */
-export function solveTwoBoneIK(pose:Pose, chain:readonly [Bone,Bone,Bone], target:Vec3, {pole,weight=1,scratch}:{
-  pole?:Vec3, weight?:number, scratch?:Pose
+export function solveTwoBoneIK(pose:Pose, chain:readonly [Bone,Bone,Bone], target:Vec3, {pole,weight=1,scratch,limits=false}:{
+  pole?:Vec3, weight?:number, scratch?:Pose, limits?:boolean
 }={}):Pose {
   const [root,mid,end] = chain.map(bone=>index(pose.skeleton,bone))
   const {parents} = pose.skeleton
@@ -122,18 +188,26 @@ export function solveTwoBoneIK(pose:Pose, chain:readonly [Bone,Bone,Bone], targe
   const hint = pole ? addScaled(pole,origin,-1) : current
   const axis = length===0 ? perpendicular(unit(dot(hint,hint) ? hint : current)) : unit(offset)
   const distance = Math.max(Math.abs(a-b),Math.min(a+b,length))
-  const along = distance===0 ? 0 : (a*a-b*b+distance*distance)/(2*distance)
-  const height = Math.sqrt(Math.max(0,a*a-along*along))
 
   let bend = addScaled(hint,axis,-dot(hint,axis))
   if(Math.hypot(...bend)<1e-7) bend = addScaled(current,axis,-dot(current,axis))
   const side = Math.hypot(...bend)<1e-7 ? perpendicular(axis) : unit(bend)
-  const reach = addScaled([0,0,0],axis,distance)
-  const first = addScaled(addScaled([0,0,0],axis,along),side,height)
-  const second = addScaled(reach,first,-1)
-  aim(pose,model,root,upper,first,weight)
-  multiply(model.rotations,4*mid,model.rotations,4*root,pose.rotations,4*mid)
-  aim(pose,model,mid,lower,second,weight)
+  const hinge=limits&&pose.skeleton.limits[mid]
+  if(hinge&&hinge.kind==='hinge'){
+    if(!(weight>=0&&weight<=1))throw new RangeError('Expected weight in [0,1]')
+    const rotation=hingeRotation(pose,mid,hinge,upper,lower,(distance*distance-a*a-b*b)/(2*a*b))
+    aimHinge(pose,model,root,mid,upper,lower,a,b,axis,side,rotation,weight)
+  }else{
+    const along = distance===0 ? 0 : (a*a-b*b+distance*distance)/(2*distance)
+    const height = Math.sqrt(Math.max(0,a*a-along*along))
+    const reach = addScaled([0,0,0],axis,distance)
+    const first = addScaled(addScaled([0,0,0],axis,along),side,height)
+    const second = addScaled(reach,first,-1)
+    aim(pose,model,root,upper,first,weight)
+    multiply(model.rotations,4*mid,model.rotations,4*root,pose.rotations,4*mid)
+    aim(pose,model,mid,lower,second,weight)
+  }
+  if(limits)applyJointLimits(pose,{bones:[root,mid],soft:false})
   return pose
 }
 

@@ -1,7 +1,10 @@
+import {jointLimit,type JointLimit,type JointProfile} from './joint.ts'
+export type {JointLimit,JointProfile} from './joint.ts'
 /** Local transforms, metres, right-handed Y up, +Z forward, XYZW quaternions. */
 export type BoneSpec={
   name:string
   parent:number
+  limit?:JointLimit
   translation?:ArrayLike<number>
   rotation?:ArrayLike<number>
   scale?:ArrayLike<number>
@@ -10,6 +13,8 @@ export type Skeleton={
   readonly names:readonly string[]
   readonly parents:Int32Array
   readonly curves:readonly string[]
+  readonly limits:readonly (JointLimit|undefined)[]
+  readonly missingLimits:readonly string[]
   readonly rest:Pose
   index(name:string):number
 }
@@ -34,12 +39,15 @@ function indices(names:readonly string[]){
   })
   return result
 }
-export function createSkeleton(bones:readonly BoneSpec[],curves:readonly string[]=[]):Skeleton{
+export function createSkeleton(bones:readonly BoneSpec[],curves:readonly string[]=[],profile:JointProfile={}):Skeleton{
   if(!bones.length)throw Error('Expected at least one joint')
   const names=Object.freeze(bones.map(b=>b.name)),lookup=indices(names)
   indices(curves)
   const parents=new Int32Array(bones.length)
-  const skeleton:Skeleton={names,parents,curves:Object.freeze([...curves]),get rest(){return rest},
+  for(const name of Object.keys(profile))if(!lookup.has(name))throw Error('Unknown joint in limit profile: '+name)
+  const limits=Object.freeze(bones.map(b=>jointLimit(b.name,Object.hasOwn(profile,b.name)?profile[b.name]:b.limit)))
+  const missingLimits=Object.freeze(names.filter((_,i)=>limits[i]===undefined))
+  const skeleton:Skeleton={names,parents,limits,missingLimits,curves:Object.freeze([...curves]),get rest(){return rest},
     index(name){
       const i=lookup.get(name)
       if(i===undefined)throw Error('Unknown joint: '+name)

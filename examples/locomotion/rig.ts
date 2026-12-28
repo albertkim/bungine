@@ -1,3 +1,4 @@
+import {runnerLimits} from './limits.ts'
 import {createSkeleton,type BoneSpec,type Pose} from '@bungine/renderer/animation'
 import type {MotionSchema} from '@bungine/renderer/animation/matching'
 
@@ -46,7 +47,7 @@ for(const side of sides){
     }
   }
 }
-export const rig=createSkeleton(joints,['leftPlant','rightPlant'])
+export const rig=createSkeleton(joints,['leftPlant','rightPlant'],runnerLimits())
 export const horizons=[.2,.4,.6]
 export const schema:MotionSchema={
   positions:['LeftFoot','RightFoot','Hips'],velocities:['LeftFoot','RightFoot'],

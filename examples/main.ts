@@ -20,6 +20,7 @@ const lightingVariants=[
   new Option('Bare surfaces','bare')
 ]
 if(id==='lighting')for(const option of lightingVariants)variant.add(option)
+if(id==='redwood')variant.add(new Option('Stream fine maps (1 slot)','streaming'))
 variant.value=url.searchParams.get('variant')??'default'
 if(variant.selectedIndex<0)variant.selectedIndex=0
 variant.onchange=()=>{
@@ -36,6 +37,7 @@ syncMotionUI()
 const options={
   temporal:variant.value!=='temporal-off',
   graphics:{
+    fineMapSlots:variant.value==='streaming'?1:0,
     ssao:variant.value==='ssao',
     msaa:variant.value==='msaa'?4 as const:1 as const,
     reflectionIntensity:variant.value==='reflections-off'?0:35,
@@ -59,7 +61,7 @@ scene.value=id
 scene.onchange=()=>{
   url.searchParams.set('scene',scene.value)
   url.searchParams.delete('shot')
-  if(lightingVariants.some(option=>option.value===variant.value))url.searchParams.delete('variant')
+  if(variant.value==='streaming'||lightingVariants.some(option=>option.value===variant.value))url.searchParams.delete('variant')
   location.assign(url)
 }
 
@@ -168,6 +170,7 @@ async function start(){
         compressedMaterials:renderer.compressedMaterials,
         materialTextureBytes:renderer.materialTextureBytes,
         memory:renderer.memory,
+        fineMapStats:renderer.fineMapStats,
         stats:{...renderer.stats},
         warmupMs:measuredAt-start,durationMs,fps,frame,gpu:timing,frameMs,gpuMs,
       }
@@ -194,6 +197,11 @@ async function start(){
         const {gpuMs,stats,memory}=renderer
         const timing=gpuMs?`${gpuMs.toFixed(2)} ms GPU`:'GPU timing unavailable'
         live.textContent=`${(frames*1000/(now-last)).toFixed(1)} FPS live · ${timing} · ${stats.triangles.toLocaleString()} triangles \u00b7 ${(memory.materials/1048576).toFixed(1)} MiB maps (${(memory.total/1048576).toFixed(1)} MiB VRAM)`
+        const fine=renderer.fineMapStats
+        if(fine){
+          const state=fine.loading?'Loading '+fine.loading:fine.resident.join(', ')||'Base maps'
+          live.textContent+=` · ${state} · ${fine.evictions} evictions`+(fine.failures?' · '+fine.failures+' failed':'')
+        }
         last=now
         frames=0
       }

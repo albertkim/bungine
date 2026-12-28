@@ -16,11 +16,15 @@ The [MIT licence](LICENSE) covers Bungine code and documentation. It excludes th
 | `@bungine/renderer/animation/contacts` | Locking hands, feet or other contact points in world space |
 | `@bungine/renderer/animation/ik` | Terrain adaptation, limb reach, pelvis height and joint pivots |
 | `@bungine/renderer/animation/transitions` | Contact-aware phase selection and synchronized crossfades |
+| `@bungine/renderer/animation/clips` | Decoding rig-specific clip packs |
+| `@bungine/renderer/animation/limits` | Inspecting and enforcing joint rotation limits |
+| `@bungine/renderer/animation/interactions` | Tracking moving grips and measuring reach |
+| `@bungine/renderer/animation/diagnostics` | Checking clips and live poses for slipping, jumps and joint violations |
 | `@bungine/renderer/animation/three` | Three.js skeleton binding and clip import and export |
 
 The renderer does not load animation. For standalone animation, pack `runtime/animation` and replace `@bungine/renderer/animation` with `@bungine/animation` in any import above.
 
-Build motion databases offline with `pipeline/motion-database`. Games predict trajectories and choose eligible clips.
+On Node 24+, run `node pipeline/animation-clips/src/cli.ts input.glb output.bin` for a clip pack and JSON diagnostics. Direct glTF imports include every node. For a different runtime rig, use a TypeScript recipe exporting a default `{skeleton, entries, pack?, diagnostics?}` and retarget with `cookClip`. Decode with `loadClipPack(bytes, rig)` before building search tables in `pipeline/motion-database`.
 
 ## Run the lab
 
@@ -101,6 +105,8 @@ Assign `surface` to a draw or mesh slot. Each instance references one base direc
 A handle remains valid across palette reordering and edits to that ID. Removing an ID retires the handle, even if the name returns. Handles belong to one renderer. Save IDs for serialization. Numeric references still follow the current input array order. Shader `ctx.layer` identifies the shared texture layer. Use `tag` for custom behaviour that differs between instances.
 
 Pass the complete palette to `prepareMaterials` and await each update. Parameter edits refresh scene data without fetching textures. Map directories, texture revisions, alpha coverage thresholds, fine map settings and packed detail scales determine texture sharing. Increment `textureRevision` after replacing files at the same URL. Changes to the set of textures currently rebuild the arrays while the previous set stays live, so allow for temporary memory overhead. Check `renderer.materialTextureSets` and `renderer.materialTextureBytes` for actual usage. Initialize crown foliage up front if the game needs canopy shadows.
+
+Set `graphics.fineMapSlots` above zero to stream high-resolution albedo and normal pairs within the material budget. Base maps stay resident. Mixed 2K/4K palettes stream at 2K. Adjust demand with `material.fineMapPriority` (default 1, zero skips) and check `renderer.fineMapStats`. Zero slots keeps eager loading. Compare both in Forest before trading memory for upload time.
 
 ## Composable surface effects
 
