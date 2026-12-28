@@ -14,7 +14,11 @@ export function validateRig(rig:Skeleton){
   return warnings
 }
 type Report=(bone:string,value:number,limit:number,axis:'fixed'|'twist'|'swing'|'u'|'v')=>void
-type Options={bones?:readonly number[],soft?:boolean}
+type Options={
+  bones?:readonly number[],soft?:boolean
+  /** At least 12 floats, disjoint from all pose and skeleton buffers. */
+  scratch?:Float32Array
+}
 const epsilon=1e-6
 function clamp(x:number,lo:number,hi:number,margin:number){
   if(!margin)return Math.min(hi,Math.max(lo,x))
@@ -24,7 +28,8 @@ function clamp(x:number,lo:number,hi:number,margin:number){
 }
 function project(pose:Pose,write:boolean,options?:Options,report?:Report){
   const {skeleton:rig,rotations:q}=pose,rest=rig.rest.rotations,bones=options?.bones
-  const tmp=new Float32Array(12)
+  const tmp=options?.scratch??new Float32Array(12)
+  if(tmp.length<12)throw Error('Expected 12 floats for joint limit scratch')
   let count=0
   for(let n=0;n<(bones?.length??rig.names.length);n++){
     const j=bones?bones[n]:n,k=j*4

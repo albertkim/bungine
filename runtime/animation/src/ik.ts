@@ -4,6 +4,7 @@ import {createPose,interpolateRotation,type Pose,type Skeleton} from './core.ts'
 import {multiply,rotate} from './math.ts'
 
 export {pivotContact} from './pivot.ts'
+export {createChainSolver} from './chain.ts'
 
 /** Find the first lowest bone-local probe along a model-space normal.
  * Supply the result of forwardKinematics. Distance is signed from the origin. */

@@ -5,7 +5,7 @@ import {checkOutput, copyPose, createPose, interpolateRotation, type JointLimit,
 export type Bone = string | number
 export type Vec3 = readonly [number,number,number]
 
-function index(skeleton:Skeleton, bone:Bone){
+export function index(skeleton:Skeleton, bone:Bone){
   const i = typeof bone === 'string' ? skeleton.index(bone) : bone
   if(!Number.isInteger(i) || i < 0 || i >= skeleton.names.length) throw new RangeError(`Unknown bone ${bone}`)
   return i
@@ -20,20 +20,24 @@ export function validateScale(pose:Pose){
   }
 }
 
+// The parent must already be in model space. Local and model may alias.
+export function composeBone(pose:Pose,out:Pose,bone:number){
+  const parent=pose.skeleton.parents[bone]
+  const {translations:t, rotations:q, scales:s} = out
+  const i = bone*3, p = parent*3, r = parent*4
+  rotate(t,i,q,r,pose.translations,i)
+  for(let k=0;k<3;k++) t[i+k] = t[p+k]+s[p]*t[i+k]
+  s[i] = s[i+1] = s[i+2] = s[p]*pose.scales[i]
+  multiply(q,bone*4,q,r,pose.rotations,bone*4)
+}
+
 /** Compose parent-first local TRS into model space. */
 export function forwardKinematics(pose:Pose, out=createPose(pose.skeleton)):Pose {
   validateScale(pose)
   copyPose(pose,out)
-  const {translations:t, rotations:q, scales:s} = out
   const {parents} = pose.skeleton
   for(let bone=0; bone<parents.length; bone++){
-    const parent = parents[bone]
-    if(parent<0) continue
-    const i = bone*3, p = parent*3, r = parent*4
-    rotate(t,i,q,r,t,i)
-    for(let k=0;k<3;k++) t[i+k] = t[p+k]+s[p]*t[i+k]
-    s[i] = s[i+1] = s[i+2] = s[p]*s[i]
-    multiply(q,bone*4,q,r,q,bone*4)
+    if(parents[bone]>=0) composeBone(out,out,bone)
   }
   return out
 }

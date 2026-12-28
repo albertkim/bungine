@@ -63,6 +63,23 @@ Search scans the database. Pick relevant joints and a search cadence that fits t
 
 ## Stride and contact correction
 
+Use `createGaitClock` from `@bungine/animation/transitions` when a repeating schedule drives movement. Each offset marks a foot strike in cycles. Stance is the fraction of a cycle spent in contact. This example pairs diagonal paws for a trot.
+
+```ts
+const trot = createGaitClock([
+  { name: 'frontLeft', offset: 0, stance: .55 },
+  { name: 'backRight', offset: 0, stance: .55 },
+  { name: 'frontRight', offset: .5, stance: .55 },
+  { name: 'backLeft', offset: .5, stance: .55 }
+])
+trot.advanceDistance(speed * dt, strideLength)
+for (const paw of trot.limbs) updatePaw(paw.name, paw.contact, paw.progress)
+```
+
+Stride length is the positive distance between successive strikes of the same paw. Distance and cycle increments must be nonnegative. Use `advance(cycles)` instead for a turn in place or a time-driven cycle. Both methods accept a final callback `(name, kind, phase)` for strike and lift events. The clock counts whole and fractional cycles. Each limb’s progress restarts at zero on entering stance or swing. Read the reused limb states before advancing again.
+
+Use `reset(phase)` to hand off silently to another schedule. The game chooses the handoff, footholds and how to finish a step on stopping. Treat scheduled contact as a request to the contact lock. For authored clips, use the clip’s own contact curves when available and keep one source of phase.
+
 Call `supportContact(forwardKinematics(pose), probes, normal)` from `@bungine/animation/ik` with one or more `{ bone, offset }` probes. Offsets are bone-local. The result gives the model-space `point` with the smallest signed `distance` from the origin along the normalized model-space normal (default +Y). The first probe wins ties and supplies the zero-based `index`.
 
 Use `warpStride(point, origin, { heading, yaw, maxYaw, scale, scaleRange })` from `@bungine/animation/warping` on a model-space limb target. It clamps the stride multiplier to `[min, max]` along the authored heading, preserves width and height, then turns the offset about the origin by the requested relative yaw up to `maxYaw`.
@@ -71,7 +88,9 @@ Create one `createContactLock(options)` from `@bungine/animation/contacts` per e
 
 Set `compliance: { maxCorrection, maxTwist }` and pass a pivot offset in the effector's yaw frame as `lever`. The anchor swivels about that pivot beyond `maxTwist`, then slides to stay within `maxCorrection` horizontal metres of the animated point. Use `[0, 0, 0]` to swivel in place. Omit the lever for a rigid update.
 
-Before solving IK, call `transportPole(root, mid, end, target, fallback)` from `@bungine/animation/ik` with the authored joint positions and corrected target in model space. Pass its result as `pole`. Choose a fallback pole point off the reach axis to guide nearly straight limbs.
+Use `createLimbSolver` for two segments. For other lengths, pass consecutive bones from root through tip to `createChainSolver(rig, bones)` from `@bungine/animation/ik`. Call `solve(pose, target, options)` with a model-space target. The solver starts from the supplied pose, rotates the chain in place and reports `iterations` and the remaining tip distance (`residual`) after weighting. The defaults are `iterations: 24`, `tolerance: .001`, `weight: 1` and `limits: true`. The solver can stop above tolerance, so check the residual before assuming contact. A model-space `pole` guides ambiguous bends.
+
+Before solving two-bone IK, call `transportPole(root, mid, end, target, fallback)` from `@bungine/animation/ik` with the authored joint positions and corrected target in model space. Pass its result as `pole`. Choose a fallback pole point off the reach axis to guide nearly straight limbs.
 
 ## Offline motion matching
 
