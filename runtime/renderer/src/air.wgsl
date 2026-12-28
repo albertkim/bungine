@@ -199,6 +199,12 @@ fn aerial(ray:vec3f,dist:f32) -> vec4f {
   let view=frame.forward.xyz+frame.right.xyz*xy.x*frame.lens.x+frame.up.xyz*xy.y*frame.lens.y;
   let ray=normalize(view);
   let dist=linearDepth(pixel,sz)*length(view);
+  var light=vec3f(0.);
+  for(var i=0u;i<4u;i++){
+    if(frame.beams[i]>0.){light+=spotScatter(localEmitters[u32(frame.beams[i])-1u],ray,dist);}
+  }
+  let z=min(65000.,dist);
+  if(frame.effects.x<=0.){return vec4f(light,z);}
   let reach=min(68.,dist);
   let origin=canopyClip(frame.eye.xyz).xyz;
   let slope=canopyClip(frame.eye.xyz+ray).xyz-origin;
@@ -222,7 +228,7 @@ fn aerial(ray:vec3f,dist:f32) -> vec4f {
   let mu=clamp(dot(frame.sun.xyz,ray),-1.,1.);
   let phase=(1.-g*g)/(12.56637*pow(1.+g*g-2.*g*mu,1.5));
   let power=lit*(phase/(1.+phase/.95))*frame.coverage.w*frame.sun.w*select(5.1,.78,dist>frame.lens.w*.93);
-  return vec4f(vec3f(1.,.567,.247)*power/(1.+power/.62),reach);
+  return vec4f(light+vec3f(1.,.567,.247)*power/(1.+power/.62),z);
 }
 
 @group(0) @binding(31) var volumeImage:texture_2d<f32>;

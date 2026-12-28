@@ -690,8 +690,8 @@ fn finishSurface(delta:vec3f,dist:f32,ray:vec3f,geometric:vec3f,color:vec3f,emis
   if(frame.beams.x!=0.){
     result+=lensEmission(frame.eye.xyz+delta,geometric,max(.0001,dist*frame.eye.w));
   }
-  if(frame.high.w>=0.&&(groundFogEnabled()||any(frame.beams>vec4f(0.)))){
-    result=localAir(result,ray,dist);
+  if(frame.high.w>=0.&&groundFogEnabled()){
+    result=mix(vec3f(.085,.108,.14),result,fogTransmission(ray.y,dist));
   }
   let scatter=aerial(ray,dist);
   result=result*scatter.a+scatter.rgb;

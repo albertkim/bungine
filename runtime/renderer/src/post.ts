@@ -76,7 +76,8 @@ export async function postPipeline(
   pass:(fragment:string)=>Promise<GPURenderPipeline>,
   getWater:()=>GPUBindGroupEntry[],
   canopy?:GPUTextureView,
-  meterDepth=false
+  meterDepth=false,
+  spots?:{emitters:GPUBindingResource,depth:GPUBindingResource}
 ){
   const hdr='rgba16float'
   const [meter,temporal,bright,down,output]=await Promise.all([
@@ -113,16 +114,17 @@ export async function postPipeline(
       rp.setPipeline(pipeline);rp.setBindGroup(0,bindings);rp.draw(3);rp.end()
     }
     const water=getWater()
-    const volume=target(2,!canopy)
+    let volume=target(2,true)
     const history=[target(1),target(1)],glow=[2,4,8,16,32,64].map(scale=>target(scale))
     const depthBinding:Record<number,GPUBindingResource>=meterDepth?{5:depth}:{}
     const motionBinding:Record<number,GPUBindingResource>=velocity?{33:velocity}:{}
     const meterGroup=group(meter,{0:uniform,4:source,...depthBinding,15:{buffer:exposure}})
-    const volumeGroup=scatter&&canopy?group(scatter,{0:uniform,5:depth,30:canopy,3:water.find(e=>e.binding===3)!.resource}):undefined
-    const temporalGroups=history.map((_,i)=>group(temporal,{
+    let volumeGroup:GPUBindGroup|undefined,atlas:GPUBindingResource|undefined
+    const bindHistory=()=>history.map((_,i)=>group(temporal,{
       0:uniform,4:source,5:depth,9:history[1-i],10:sampler,31:volume,...motionBinding,
       ...Object.fromEntries(water.map(e=>[e.binding,e.resource]))
     }))
+    let temporalGroups=bindHistory()
     const initial=history.map(view=>group(bright,{0:uniform,4:view,10:sampler,16:{buffer:exposure}}))
     const mip=glow.slice(0,-1).map(view=>group(down,{4:view,10:sampler}))
     const outputs=history.map(view=>group(output,{
@@ -139,7 +141,23 @@ export async function postPipeline(
         encoder.clearBuffer(exposure)
         zeroed=true
       }
-      if(shafts&&scatter&&volumeGroup)render(encoder,scatter,volumeGroup,volume)
+      if(shafts&&scatter&&canopy){
+        // Allocate on first use. A resized shadow atlas only changes the volume bindings.
+        if(!volumeGroup){
+          volume=target(2)
+          temporalGroups=bindHistory()
+        }
+        if(!volumeGroup||atlas!==spots?.depth){
+          atlas=spots?.depth
+          const bindings:Record<number,GPUBindingResource>={0:uniform,5:depth,30:canopy,3:water.find(e=>e.binding===3)!.resource}
+          if(spots&&atlas){
+            bindings[22]=spots.emitters
+            bindings[24]=atlas
+          }
+          volumeGroup=group(scatter,bindings)
+        }
+        render(encoder,scatter,volumeGroup,volume)
+      }
       render(encoder,temporal,temporalGroups[index],history[index])
       if(bloom>0){
         render(encoder,bright,initial[index],glow[0])

@@ -70,6 +70,8 @@ Positions and sizes use metres. Camera angles use radians and FOV is vertical. K
 
 ### Temporary lights
 
+Spotlights light surfaces by default. Set `scattering` from 0 to 1 for visible beams. Bungine renders them at half width and height, then filters against scene depth. `graphics.volumetrics: false` disables beams.
+
 Pass muzzle flashes and moving spotlights in `Frame.transientLights`. Omit the list to clear them. Persistent emitters take priority, then active temporary emitters fill the remaining slots in array order up to 256 total. Temporary lights default to no shadows. Enable `shadow: true` for a light that needs its own depth map. They contribute to direct lighting and visible beams without entering reflection captures or invalidating probes.
 
 ### Package entry points

@@ -16,7 +16,7 @@ export type LocalLight={
   width?:number
   height?:number
   shadow?:boolean
-  scattering?:number // Fraction of spotlight scattering visible in the air.
+  scattering?:number // Fraction of spotlight scattering visible in the air. Omit for direct light only.
   lens?:V // Width, height and surface depth behind a spotlight in metres.
 }
 
@@ -248,6 +248,7 @@ export async function createLights(device:GPUDevice,ltc:boolean,liveLights?:(lig
   }
   return {
     entries,
+    volume:{emitters:entries[1].resource,get depth(){return entries[3].resource}},
     areaTable:{binding:46,resource:lookup.createView({dimension:'2d-array'})},
     get bufferBytes(){return bufferBytes},
     get shadowBytes(){return atlasBytes},

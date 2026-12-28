@@ -25,6 +25,7 @@ type WorldOptions={
   frameBytes:number
   /** Reserve the upper half of reverse Z for a camera-local pass, even when empty. */
   foreground?:boolean
+  postSpotlights?:boolean
   terrainEffects?:boolean
   motionVectors:boolean
   constants:Record<string,Record<string,number>>
@@ -453,7 +454,8 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
     const skyBindings=[{binding:2,resource:sunLayers},{binding:3,resource:sampler}]
     const skyGroup=group(sky,skyBindings)
     const makePost=await postPipeline(device,module,frame,fragment=>pass('screen',fragment),
-      ()=>[...skyBindings,...probe.entries,ground],canopyPass?canopyDepth:undefined,!!options.foreground)
+      ()=>[...skyBindings,...probe.entries,ground],canopyPass||options.postSpotlights?canopyDepth:undefined,!!options.foreground,
+      options.postSpotlights?locals.volume:undefined)
 
     function capture(encoder:GPUCommandEncoder,uniforms:Float32Array,origin:number[],plan:Plan,first:number,
       resources:GPUBindGroupEntry[],background?:{pipeline:GPURenderPipeline,bind:(buffer:GPUBuffer)=>GPUBindGroup}){

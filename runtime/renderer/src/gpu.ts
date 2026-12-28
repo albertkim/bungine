@@ -88,7 +88,7 @@ export async function createRenderer(
   }
 
   return createWorldRenderer({
-    canvas,limit:renderLimit,graphics,frameBytes,motionVectors:true,terrainEffects:!!effects.shader,constants:passConstants,
+    canvas,limit:renderLimit,graphics,frameBytes,postSpotlights:true,motionVectors:true,terrainEffects:!!effects.shader,constants:passConstants,
     shader:[worldSource,surfaceShader??defaultSurface].join('\n')
   },async renderer=>{
     const {device,samples,frame,cache,stats,timer,group,occlusion,
@@ -270,12 +270,14 @@ export async function createRenderer(
         lens*w/h,lens,camera.near??.025,farClip,
       ]
 
+      let scatter=canopyShafts
       function lightingEffects(uniforms:Float32Array,emitters:readonly LocalLight[],sunActive:boolean){
         let count=0
         for(let i=0;i<emitters.length&&count<4;i++){
           const l=emitters[i]
           if(l.kind!=='spot')continue
-          const beam=graphics.volumetrics&&l.scattering!==0&&beamInView(camera,w/h,l.p,l.direction!,l.range,l.outer!*Math.PI/180)
+          const beam=graphics.volumetrics&&(l.scattering??0)>0&&beamInView(camera,w/h,l.p,l.direction!,l.range,l.outer!*Math.PI/180)
+          if(beam)scatter=true
           if(beam||l.lens)uniforms[80+count++]=beam?i+1:-(i+1)
         }
         const contact=graphics.contact&&sunActive
@@ -508,7 +510,7 @@ export async function createRenderer(
       renderer.draw(encoder,{visible,first:base,geometryGroup,meshGroup,standard:standardPass,primeGroup,
         background:{pipeline:sky,group:skyGroup},timestampWrites:takeStart()})
       ao?.(encoder,imageView,depthView)
-      renderer.present(encoder,post,canopyShafts,settings.bloom,settings.adaptation)
+      renderer.present(encoder,post,scatter,settings.bloom,settings.adaptation)
       lastGeometry=geometry;lastScenery=scenery;lastSun=sunKey
     }
 

@@ -155,8 +155,9 @@ fn spotScatter(light:LocalEmitter,ray:vec3f,distanceToSurface:f32)->vec3f{
   if(magnitude<=light.axisOuter.w||r*r*light.centerInvRange2.w>=1.){return vec3f(0.);}
   let angle=atan2(projection.y,projection.x);
   let halfAngle=acos(light.axisOuter.w/magnitude);
-  let start=max(angle-halfAngle,atan2(-along,r));
-  let end=min(angle+halfAngle,atan2(distanceToSurface-along,r));
+  let rangeHalf=acos(min(1.,r*sqrt(light.centerInvRange2.w)));
+  let start=max(max(angle-halfAngle,-rangeHalf),atan2(-along,r));
+  let end=min(min(angle+halfAngle,rangeHalf),atan2(distanceToSurface-along,r));
   if(end<=start){return vec3f(0.);}
   let step=(end-start)/12.;
   var integral=0.;
@@ -343,9 +344,12 @@ fn canopyClip(p:vec3f)->vec4f {
 }
 
 fn filteredVolume(uv:vec2f,dist:f32)->vec3f {
+  return filteredVolumeAtDepth(uv,min(68.,dist));
+}
+
+fn filteredVolumeAtDepth(uv:vec2f,z:f32)->vec3f {
   let size=vec2i(textureDimensions(volumeImage));
   let p=uv*vec2f(size)-.5;
-  let z=min(68.,dist);
   var sum=vec3f(0.);
   var weight=0.;
   for(var y=-1;y<=1;y++){for(var x=-1;x<=1;x++){

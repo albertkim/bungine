@@ -61,8 +61,8 @@ fn meter(@builtin(local_invocation_id) id:vec3u,@builtin(local_invocation_index)
   }
 
   var shafts=vec3f(0.);
-  if(canopyShafts()&&groundData.blend.w==0.){
-    shafts=filteredVolume(uv,z*length(ray));
+  if((canopyShafts()&&groundData.blend.w==0.)||any(frame.beams>vec4f(0.))){
+    shafts=filteredVolumeAtDepth(uv,min(65000.,z*length(ray)));
     now+=shafts;
   }
 
