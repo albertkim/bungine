@@ -28,7 +28,7 @@ fn probeLobe(face:u32,uv:vec2f,dv:f32,f:f32)->vec3f {
 }
 
 // RGB is irradiance. Alpha is ambient visibility, neutral for lit probes and legacy charts.
-fn bakedSample(v:Vert,n:vec3f)->vec4f {
+fn bakedSample(v:Vert,n:vec3f,visibility:f32)->vec4f {
   let chart=objects[v.index].vegetation.z;
   if(chart==0.){return vec4f(0.,0.,0.,1.);}
   if(chart>0.){
@@ -50,5 +50,6 @@ fn bakedSample(v:Vert,n:vec3f)->vec4f {
   let w=n*n;
   let value=w.x*probeLobe(face.x,uv,dv,f)+w.y*probeLobe(face.y,uv,dv,f)+w.z*probeLobe(face.z,uv,dv,f);
   if(bake.origin.w==1.){return vec4f(0.,0.,0.,value.r);}
-  return vec4f(value,1.);
+  // Probes miss fine cavities but already capture broad shadowing.
+  return vec4f(value*mix(1.,visibility,.5),1.);
 }
