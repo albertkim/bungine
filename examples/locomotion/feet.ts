@@ -379,9 +379,11 @@ export function createFeet(shoe=footwear.trainers){
         a.z+=gather;a.x+=widen
         wx+=s*gather+c*widen;wz+=c*gather-s*widen
       }
-      // A stale shoe position cannot drag the knee across the opposite leg.
-      if(!steps&&a.x*f.sign<.042){
-        const correction=.042*f.sign-a.x
+      // A stale lock can drag a knee across the opposite leg. Preserve
+      // deliberate crossover already present in the authored stride.
+      const edge=stride.style?Math.min(.042,world.translations[3*f.joint]*f.sign):.042
+      if(!steps&&a.x*f.sign<edge){
+        const correction=edge*f.sign-a.x
         a.x+=correction;wx+=c*correction;wz-=s*correction
         f.fitGround=1
       }
