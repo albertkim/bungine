@@ -41,10 +41,19 @@
         <option value="msaa">4× MSAA</option>
         <option value="compression-off">Uncompressed maps</option>
       </select>
+      <button id="textures" popovertarget="maps" hidden>Textures</button>
       <button id="save" hidden>Export JSON</button>
       <button id="run" disabled>Run benchmark</button>
     </div>
   </footer>
+  <section popover id="maps" aria-labelledby="map-title">
+    <header><h2 id="map-title">Material textures</h2><button popovertarget="maps" popovertargetaction="hide">Close</button></header>
+    <p></p>
+    <table>
+      <thead><tr><th>Material</th><th>Requested</th><th>Allocated</th><th>Resident</th><th>Status</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
   <script type="module" src="./main.ts"></script>
 </body>
 </html>

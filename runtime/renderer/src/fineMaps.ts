@@ -91,5 +91,11 @@ export function fineMapStream(slots:number,stagingBytes:number,upload:Upload,pub
       resident:residents.flatMap(item=>item?[id(item.layer)]:[]),
       loading:transfer?id(transfer.layer):undefined}
   }
-  return {score,update,stats,dispose:cancel}
+  function inspect(layer:number){
+    const item=residents.find(r=>r?.layer===layer)
+    if(item)return {state:item.fade===1?'resident':'fading',fade:item.fade}
+    const loading=transfer?.layer===layer&&!transfer.controller.signal.aborted
+    return {state:failed.has(layer)?'failed':loading?'loading':'base-only',fade:0}
+  }
+  return {score,update,stats,inspect,dispose:cancel}
 }

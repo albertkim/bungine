@@ -111,7 +111,7 @@ A handle remains valid across palette reordering and edits to that ID. Removing 
 
 Pass the complete palette to `prepareMaterials` and await each update. Parameter edits refresh scene data without fetching textures. Map directories, texture revisions, alpha coverage thresholds, fine map settings and packed detail scales determine texture sharing. Increment `textureRevision` after replacing files at the same URL. Changes to the set of textures currently rebuild the arrays while the previous set stays live, so allow for temporary memory overhead. Check `renderer.materialTextureSets` and `renderer.materialTextureBytes` for actual usage. Initialize crown foliage up front if the game needs canopy shadows.
 
-Set `graphics.fineMapSlots` above zero to stream high-resolution albedo and normal pairs within the material budget. Base maps stay resident. Mixed 2K/4K palettes stream at 2K. Adjust demand with `material.fineMapPriority` (default 1, zero skips) and check `renderer.fineMapStats`. Zero slots keeps eager loading. Compare both in Forest before trading memory for upload time.
+Set `graphics.fineMapSlots` above zero to stream high-resolution albedo and normal pairs within the material budget. Base maps stay resident. Mixed 2K/4K palettes stream at 2K. Adjust demand with `material.fineMapPriority` (default 1, zero skips) and check `renderer.fineMapStats`. Zero slots keeps eager loading. Render Lab’s **Textures** panel and benchmark JSON use `renderer.inspectMaterials()` to show requested, allocated and resident albedo and normal widths, plus reasons for reductions. ORM stays at base resolution. These widths describe available textures, not the mip sampled at a pixel.
 
 ## Composable surface effects
 

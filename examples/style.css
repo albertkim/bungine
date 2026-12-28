@@ -35,3 +35,14 @@ footer { flex-wrap:wrap; justify-content:space-between; font-size:13px; font-var
 .lab-link { color:#83e2cc; font-weight:650; text-decoration:none; white-space:nowrap }
 .lab-link:hover { text-decoration:underline }
 @media(max-width:800px){header{flex-wrap:wrap}}
+
+#maps { width:min(720px,96vw); max-height:84dvh; padding:16px; border:1px solid #41505f; border-radius:12px; background:#101922; color:inherit; font-size:13px }
+#maps::backdrop { background:#070b0f88 }
+#maps header { padding:0; justify-content:space-between }
+#maps h2 { font-size:17px; margin:0 }
+#maps p { color:#bdcbd8 }
+#maps table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums }
+#maps :is(th,td) { text-align:right; border-bottom:1px solid #27333e; padding:6px }
+#maps tr > :is(:first-child,:last-child) { text-align:left }
+#maps th { color:#83e2cc }
+#maps .reduced { color:#ffab62 }

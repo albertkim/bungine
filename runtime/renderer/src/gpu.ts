@@ -9,7 +9,7 @@ import {createBakedGpu} from './bakedGpu'
 import type {BakedLighting} from './bakedLighting'
 import bakedCode from './baked.wgsl?raw'
 import localCode from './lights.wgsl?raw'
-import {materialMaps} from './maps'
+import {inspectMaterials,materialMaps} from './maps'
 import {effectLibrary,uploadEffects,type SurfaceEffectDefinition} from './surfaceEffects'
 import {MaterialRegistry,type MaterialEntry} from './materialRegistry'
 import {createWorldRenderer} from './world'
@@ -539,6 +539,7 @@ export async function createRenderer(
       adapterInfo:renderer.adapterInfo,
       samples,
       get compressedMaterials(){return maps.compressed},
+      inspectMaterials:()=>inspectMaterials(registry,maps,mapOptions),
       get materialBaseSize(){return maps.baseSize},
       get materialFineSize(){return maps.fineSize},
       get fineMapStats(){return maps.stream?.stats(layer=>registry.textures[layer].id)},

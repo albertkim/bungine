@@ -1,4 +1,5 @@
 import {fineMapStream} from './fineMaps'
+import type {MaterialRegistry} from './materialRegistry'
 import type {Material} from './materials'
 import type {MaterialResolution} from './graphics'
 import {compressMipChain,compressedTextureBytes} from './compress'
@@ -67,15 +68,17 @@ function planBudget(parents:readonly TextureLayer[],tiledCount:number,compressed
   let baseSize=Math.min(1024,maxSize)
   let fineSize=details.length&&maxSize>=2048?(details.some(m=>m.fineMaps===true)&&maxSize>=4096?4096:2048):0
 
+  const mixedTier=slots>0&&fineSize===4096&&details.some(m=>m.fineMaps===2048)
+  const wantedSlots=Math.min(slots,details.length)
   if(slots){
     // Each streamed pair owns a whole slice. Mixed palettes share the smaller tier.
-    if(details.some(m=>m.fineMaps===2048))fineSize=Math.min(fineSize,2048)
+    if(mixedTier)fineSize=2048
     const free=options.budgetBytes-estimateBytes(baseLayers,baseSize,0,0,compressed)
     while(fineSize){
       const bytes=estimateBytes(0,1,1,fineSize,compressed)
       const staging=estimateBytes(0,1,1,fineSize,false)*stripeHeight(fineSize)/fineSize
-      const capacity=Math.min(slots,details.length,Math.floor((free-staging)/bytes))
-      if(capacity>0)return {baseSize,fineSize,useFine:true,capacity}
+      const capacity=Math.min(wantedSlots,Math.floor((free-staging)/bytes))
+      if(capacity>0)return {baseSize,fineSize,useFine:true,capacity,mixedTier,wantedSlots}
       fineSize=fineSize===4096?2048:0
     }
   }
@@ -93,7 +96,7 @@ function planBudget(parents:readonly TextureLayer[],tiledCount:number,compressed
   if(baseSize>512&&estimateBytes(baseLayers,baseSize,0,0,compressed)>options.budgetBytes){
     baseSize=512
   }
-  return {baseSize,fineSize,useFine:fineSize>0}
+  return {baseSize,fineSize,useFine:fineSize>0,mixedTier,wantedSlots}
 }
 
 // Filter procedural linear channels just like the first mip level, preserving
@@ -166,6 +169,7 @@ async function mapPool<T>(items:readonly T[],concurrency:number,fn:(item:T,index
 const stripeHeight=(size:number)=>262144/size
 
 export type MaterialMapsResult={
+  plan:ReturnType<typeof planBudget>
   stream?:ReturnType<typeof fineMapStream>
   entries:GPUBindGroupEntry[]
   coverage:Map<number,Float32Array>
@@ -186,7 +190,8 @@ export async function materialMaps(
 ):Promise<MaterialMapsResult>{
   const useBC=options.compression==='auto'&&device.features.has('texture-compression-bc')&&parents.length>0
   const tiled=parents.flatMap((m,i)=>m.detailMetres?[i]:[])
-  const {baseSize,fineSize,useFine,capacity=0}=planBudget(parents,tiled.length,useBC,options)
+  const plan=planBudget(parents,tiled.length,useBC,options)
+  const {baseSize,fineSize,useFine,capacity=0}=plan
   const totalBaseLayers=Math.max(1,parents.length+tiled.length)
   const levels=baseSize>1?1+Math.log2(baseSize):1
   const coverage=new Map<number,Float32Array>()
@@ -451,5 +456,29 @@ export async function materialMaps(
   })})
 
   const textureBytes=[...maps,...fine,...stripes].reduce((bytes,tex)=>bytes+compressedTextureBytes(tex),0)+lookup.byteLength
-  return {entries,dispose,coverage,textureBytes,compressed:useBC,baseSize,fineSize,stream}
+  return {plan,entries,dispose,coverage,textureBytes,compressed:useBC,baseSize,fineSize,stream}
+}
+
+/** Texture availability, independent of per-pixel mip selection and shader blending. */
+export function inspectMaterials(registry:MaterialRegistry,maps:MaterialMapsResult,options:MaterialMapOptions){
+  const {baseSize,fineSize,mixedTier,wantedSlots=0,capacity=0}=maps.plan
+  const {maxMaterialSize,fineMapSlots=0}=options
+  const materials=registry.materials.map((m,i)=>{
+    const layer=registry.layers[i],requested=m.fineMaps===true?4096:m.fineMaps||1024
+    const allocated=m.fineMaps&&fineSize?Math.min(requested,fineSize):baseSize
+    const reasons:string[]=[]
+    if(requested>maxMaterialSize)reasons.push('max-material-size')
+    if(mixedTier&&requested===4096)reasons.push('mixed-streaming-tier')
+    if(allocated<Math.min(requested,maxMaterialSize,mixedTier?2048:4096))reasons.push('material-budget')
+    const fine=allocated>baseSize
+    const {state,fade}=fine&&maps.stream?maps.stream.inspect(layer):
+      {state:fine?'eager':'base-only',fade:fine?1:0}
+    if(fine&&maps.stream&&m.fineMapPriority===0)reasons.push('priority-zero')
+    if(state==='failed')reasons.push('stream-failed')
+    return {id:m.id,base:registry.instances[i]?.base,layer,requested,allocated,
+      resident:state==='resident'||state==='eager'||state==='fading'?allocated:baseSize,
+      packed:fine&&allocated<fineSize,state,fade,reasons}
+  })
+  return {baseSize,fineSliceSize:fineSize,compressed:maps.compressed,textureBytes:maps.textureBytes,
+    requestedSlots:fineMapSlots,capacity,slotsBudgetLimited:capacity<wantedSlots&&maxMaterialSize>=2048,materials}
 }

@@ -103,6 +103,23 @@ async function start(){
     :'Untextured'
   hardware.textContent=`${gpu} · ${canvas.width} × ${canvas.height} · ${samples===1?'MSAA off':'4\u00d7 MSAA'} · ${texMode}`
 
+  const panel=document.querySelector<HTMLElement>('#maps')!
+  document.querySelector<HTMLButtonElement>('#textures')!.hidden=!renderer.materialTextureSets
+  function showMaps(){
+    const {baseSize,requestedSlots,capacity,slotsBudgetLimited,materials}=renderer.inspectMaterials()
+    panel.querySelector('p')!.textContent='Albedo and normal map widths in pixels. Base and ORM maps use '+baseSize+' px.'+
+      (requestedSlots?' Streaming slots '+capacity+' of '+requestedSlots+(slotsBudgetLimited?' (memory budget)':''):'')
+    const body=panel.querySelector('tbody')!
+    body.replaceChildren()
+    for(const m of materials){
+      const row=body.insertRow()
+      if(m.reasons.length)row.className='reduced'
+      const status=[m.state,...m.packed?['packed']:[],...m.reasons].join(' · ').replaceAll('-',' ')
+      for(const value of [m.id,m.requested,m.allocated,m.resident,status])row.insertCell().textContent=String(value)
+    }
+  }
+  panel.ontoggle=()=>{if(panel.matches(':popover-open'))showMaps()}
+
   let benchmark:((now:number)=>void)|undefined
   function idle(message:string){
     benchmark=undefined
@@ -169,6 +186,7 @@ async function start(){
         timestamp:new Date().toISOString(),browser:navigator.userAgent,
         adapter:{vendor,architecture,device,description},width,height,samples,
         compressedMaterials:renderer.compressedMaterials,
+        textures:renderer.inspectMaterials(),
         materialTextureBytes:renderer.materialTextureBytes,
         memory:renderer.memory,
         fineMapStats:renderer.fineMapStats,
@@ -200,6 +218,7 @@ async function start(){
         live.textContent=`${(frames*1000/(now-last)).toFixed(1)} FPS live · ${timing} · ${stats.triangles.toLocaleString()} triangles \u00b7 ${(memory.materials/1048576).toFixed(1)} MiB maps (${(memory.total/1048576).toFixed(1)} MiB VRAM)`
         const fine=renderer.fineMapStats
         if(fine){
+          if(panel.matches(':popover-open'))showMaps()
           const state=fine.loading?'Loading '+fine.loading:fine.resident.join(', ')||'Base maps'
           live.textContent+=` · ${state} · ${fine.evictions} evictions`+(fine.failures?' · '+fine.failures+' failed':'')
         }
