@@ -1,3 +1,4 @@
+import {wall as coverWall} from './equipment.ts'
 import type {Draw,MeshSource,V} from '@bungine/renderer'
 import {Box3,ExtrudeGeometry,PlaneGeometry,Shape,ShapeGeometry,Vector2,Vector3,type BufferGeometry} from 'three'
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js'
@@ -242,6 +243,14 @@ export function createArena(){
   }
   for(let i=0;i<4;i++)box(pearl,b.x,b.height-.035,b.z+(i-1.5)*b.depth/4,b.width,.07,b.depth/4-.009,.012)
 
+  const {x:wx,z:wz,width:w,height:wh,depth:d}=coverWall
+  box(stone,wx,wh/2,wz,w,wh,d,.035)
+  box(graphite,wx,.07,wz,w+.04,.14,d+.04,.018)
+  box(pearl,wx,wh-.036,wz,w+.01,.072,d+.016,.015)
+  for(const side of [-1,1]){
+    box(coral,wx,wh-.13,wz+side*d/2,w-.08,.065,.008)
+    for(const end of [-1,1])box(graphite,wx+end*(w/2-.14),.54,wz+side*d/2,.06,.8,.01)
+  }
   const start=geometry.length,c=crateSize,g=crateGrip
   box(pearl,0,.244,0,.398,.402,c-.038,.033)
   box(graphite,0,.039,0,c-.022,.062,c-.022,.024)

@@ -16,6 +16,10 @@
         Bungine
       </a>
       <h1>Locomotion Lab</h1>
+      <div class="performance" role="group" aria-label="Character">
+        <button data-style="athletic" aria-pressed="true" aria-keyshortcuts="1" title="Athletic male (1)"><kbd>1</kbd> Athletic</button>
+        <button data-style="heels" aria-pressed="false" aria-keyshortcuts="2" title="Female runway model (2)"><kbd>2</kbd> Runway</button>
+      </div>
     </div>
     <nav aria-label="Simulation">
       <button id="demo" aria-pressed="false" title="Toggle demo">
@@ -55,18 +59,22 @@
       </div>
     </section>
     <div class="guide">
-      <span><kbd>WASD</kbd> Move</span><span><kbd>Shift</kbd> Sprint</span><span><kbd>Alt</kbd> Walk</span>
+      <span><kbd>WASD</kbd> Move</span><span><kbd>Shift</kbd> Sprint</span><span><kbd>Alt</kbd> Jog</span>
       <span><kbd>C</kbd> Crouch</span><span><kbd>Q</kbd> Strafe</span>
-      <span><kbd>Space</kbd> Jump / vault</span><span><kbd>E</kbd> Pick up / drop</span>
+      <span><kbd>Space</kbd> Jump / vault / climb</span><span><kbd>E</kbd> Pick up / return</span>
+      <span><kbd>F</kbd> Toggle cover</span>
+      <span>Hold <kbd>RMB</kbd> or <kbd>T</kbd> Aim / guard</span>
       <span><kbd>Drag</kbd> Orbit</span><span><kbd>Scroll</kbd> Zoom</span>
     </div>
     <div class="touch">
       <div id="stick" aria-label="Move"><div id="thumb"></div></div>
       <div class="actions">
-        <button id="sprint" aria-pressed="false">Sprint</button>
+        <button id="pace" title="Cycle walk, jog and sprint">Walk</button>
         <button id="crouch" aria-pressed="false">Crouch</button>
+        <button id="aim" aria-pressed="false">Aim / guard</button>
+        <button id="cover">Cover</button>
         <button id="interact">Pick / drop</button>
-        <button id="jump">Jump / vault</button>
+        <button id="jump">Jump / vault / climb</button>
       </div>
     </div>
   </footer>

@@ -1,13 +1,13 @@
 import {createPoseMonitor,type Diagnostic} from '@bungine/renderer/animation/diagnostics'
 import type {Vec3} from '@bungine/renderer/animation'
-import {dt,ground,type Motor} from './motor.ts'
+import {dt,ground,type Motor,type Style} from './motor.ts'
 import {rig,sides} from './rig.ts'
 import type {createPlayback} from './playback.ts'
 import type {ObserveReach} from './posture.ts'
-import {sole} from './feet.ts'
+import {sole,heelSole} from './feet.ts'
 
 // Both the live inspector and the offline replay observe the final, constrained pose.
-export function createLabMonitor(emit?:(issue:Diagnostic)=>void){
+export function createLabMonitor(emit?:((issue:Diagnostic)=>void),style:Style='athletic'){
   const planted=new Set<string>(),targets=new Map<string,Vec3>()
   let previousCuts:number|undefined
   let spikes=0,rapid=0,invalid=0,limits=0
@@ -27,7 +27,7 @@ export function createLabMonitor(emit?:(issue:Diagnostic)=>void){
   },{
     floor:ground,
     contacts:sides.flatMap(side=>[
-      ...sole.map(([toe,y,z])=>({bone:side+(toe?'ToeBase':'Foot'),offset:[0,y,z] as Vec3})),
+      ...(style==='heels'?heelSole:sole).map(([toe,y,z])=>({bone:side+(toe?'ToeBase':'Foot'),offset:[0,y,z] as Vec3})),
       {bone:side+'Hand'}
     ]),
     measure(kind,bone,value){if(kind!=='joint-speed')record(kind,bone,value)}

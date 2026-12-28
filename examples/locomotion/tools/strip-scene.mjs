@@ -1,3 +1,5 @@
+import {racks,wall} from '../equipment.ts'
+import {weaponDraws,standDraws,equipmentSources} from '../equipment-models.ts'
 import {
   BoxGeometry,BufferGeometry,Color,DirectionalLight,ExtrudeGeometry,Float32BufferAttribute,GridHelper,Group,
   HemisphereLight,Mesh,MeshStandardMaterial,PlaneGeometry,Scene,Shape,Vector2
@@ -7,14 +9,14 @@ import {bench,crateSize,ground,hurdle,platform,uneven} from '../motor.ts'
 import {rig} from '../rig.ts'
 import {createRunner} from '../runner.ts'
 
-export function createStripScene(){
+export function createStripScene(style){
   const scene=new Scene()
   scene.background=new Color('#112035')
   const key=new DirectionalLight('#fff5e9',2.1)
   key.position.set(4,6,3)
   scene.add(key,new HemisphereLight('#e1efff','#b0adc2',1.9))
 
-  const runner=createRunner()
+  const runner=createRunner(style==='heels'?'heels':'trainers')
   const slots=runner.draw(createPose(rig),0,0,0,0)[0].slotColors
   const materials=Object.entries(slots).map(([name,{color,roughness,metallic=0}])=>
     new MeshStandardMaterial({name,color,roughness,metalness:metallic}))
@@ -70,7 +72,38 @@ export function createStripScene(){
   const b=bench,seat=box(scene,b.x,b.height/2,b.z,b.width,b.height,b.depth)
   const load=box(scene,0,0,0,crateSize,crateSize,crateSize,accent)
 
-  function setPose(pose,m,crate){
+  const barrier=box(scene,wall.x,wall.height/2,wall.z,wall.width,wall.height,wall.depth)
+  const shapes=new Map(equipmentSources.map(source=>{
+    const geometry=new BufferGeometry()
+    geometry.setAttribute('position',new Float32BufferAttribute(source.positions,3))
+    if(source.indices)geometry.setIndex(Array.from(source.indices))
+    geometry.center()
+    geometry.computeVertexNormals()
+    return [source.id,geometry]
+  }))
+  const props=new Map()
+  function show(draws){
+    for(const d of draws){
+      let part=props.get(d.id)
+      if(!part){
+        part=new Mesh(d.mesh?shapes.get(d.mesh):new BoxGeometry(...d.s),new MeshStandardMaterial({color:d.color}))
+        props.set(d.id,part)
+        scene.add(part)
+      }
+      part.visible=true
+      part.position.fromArray(d.p)
+      if(d.rotation)part.quaternion.fromArray(d.rotation)
+    }
+  }
+  function setPose(pose,m,crate,prop){
+    barrier.visible=Math.abs(m.z-wall.z)<2&&Math.abs(m.x-wall.x)<wall.width/2+.8
+    for(const part of props.values())part.visible=false
+    for(const {kind,x,z,dock} of racks){
+      if(Math.hypot(m.x-x,m.z-z)>1.3)continue
+      show(standDraws(kind,x,z))
+      if(kind!==prop?.kind)show(weaponDraws(kind,dock))
+    }
+    if(prop)show(weaponDraws(prop.kind,prop))
     for(const {mesh,p,rotation} of runner.draw(pose,m.x,m.y,m.z,m.yaw)){
       const part=parts.get(mesh)
       part.position.fromArray(p)

@@ -16,6 +16,7 @@ const slotColors={
   lens:{color:'#191c22',roughness:.095,metallic:.44},
   trim:{color:'#df503c',roughness:.35,metallic:.08},
   sole:{color:'#dc503a',roughness:.66},
+  leather:{color:'#17171a',roughness:.28},
   boot:{color:'#bab8b3',roughness:.53},
   lace:{color:'#f7f6f1',roughness:.76}
 } satisfies Record<string,SlotColor>
@@ -23,8 +24,7 @@ type Finish=keyof typeof slotColors
 type Shape={power?:number,steps?:number,seams?:number[],band?:[level:number,finish:Finish],warp?:(point:V,u:number,v:number)=>void}
 const signedPower=(x:number,power:number)=>Math.sign(x)*Math.pow(Math.abs(x),power)
 
-function part(name:string){
-  const id='athlete-'+name.toLowerCase()
+function part(id:string){
   const positions:number[]=[],indices:number[]=[],ranges:MeshRange[]=[]
   function loft(slot:Finish,axis:Axis,sections:Section[],{power=1,steps=32,seams,band,warp}:Shape={}){
     const startSlot=slot
@@ -125,11 +125,24 @@ function part(name:string){
 
 type Loft=ReturnType<typeof part>['loft']
 
-export function createRunner(){
+const bodies={
+  trainers:{
+    prefix:'athlete-',helmet,neck,chest,waist,pelvis,arm,forearm,hand,thigh,shin,
+    fingerScale:1,shoe,toe
+  },
+  heels:{
+    prefix:'runway-',helmet:runwayHelmet,neck:runwayNeck,chest:runwayChest,waist:runwayWaist,pelvis:runwayPelvis,
+    arm:runwayArm,forearm:runwayForearm,hand:runwayHand,thigh:runwayThigh,shin:runwayShin,
+    fingerScale:.84,shoe:pump,toe:pumpToe
+  }
+}
+
+export function createRunner(footwear:'trainers'|'heels'='trainers'){
+  const body=bodies[footwear],head=rig.index('Head')
   const sources:MeshSource[]=[]
   const parts:{id:string,bone:number,offset:Vector3,size:V}[]=[]
   function attach(name:string,build:(loft:Loft)=>void){
-    const {loft,source}=part(name)
+    const {loft,source}=part(body.prefix+name.toLowerCase())
     build(loft)
     const {positions,id}=source
     for(let i=0;i<positions.length;i++)positions[i]*=.001
@@ -139,25 +152,26 @@ export function createRunner(){
     parts.push({id,bone:rig.index(name),offset:bounds.getCenter(new Vector3()),size:bounds.getSize(new Vector3()).toArray()})
     sources.push(source)
   }
-  attach('Head',helmet)
-  attach('Neck1',neck)
-  attach('Chest',chest)
-  attach('Spine2',waist)
-  attach('Hips',pelvis)
+  attach('Head',body.helmet)
+  attach('Neck1',body.neck)
+  attach('Chest',body.chest)
+  attach('Spine2',body.waist)
+  attach('Hips',body.pelvis)
   for(const side of sides){
     const s=side==='Left'?1:-1
-    attach(side+'Arm',loft=>arm(loft,s))
-    attach(side+'ForeArm',loft=>forearm(loft,s))
-    attach(side+'Hand',loft=>hand(loft,s))
+    attach(side+'Arm',loft=>body.arm(loft,s))
+    attach(side+'ForeArm',loft=>body.forearm(loft,s))
+    attach(side+'Hand',loft=>body.hand(loft,s))
     for(const [d,digit] of digits.entries()){
       for(const [i,length] of fingerLengths[d].entries()){
-        attach(side+digit+(i+1),loft=>finger(loft,s,length*1000,[11.7,9.7,9.8,9.5,8.1][d]-i*.7,i===2))
+        const radius=([11.7,9.7,9.8,9.5,8.1][d]-i*.7)*body.fingerScale
+        attach(side+digit+(i+1),loft=>finger(loft,s,length*1000,radius,i===2))
       }
     }
-    attach(side+'Leg',loft=>thigh(loft,s))
-    attach(side+'Shin',loft=>shin(loft,s))
-    attach(side+'Foot',shoe)
-    attach(side+'ToeBase',toe)
+    attach(side+'Leg',loft=>body.thigh(loft,s))
+    attach(side+'Shin',loft=>body.shin(loft,s))
+    attach(side+'Foot',body.shoe)
+    attach(side+'ToeBase',body.toe)
   }
   const model=createPose(rig),turn=new Quaternion(),rotation=new Quaternion(),p=new Vector3()
   function draw(pose:Pose,x:number,y:number,z:number,yaw:number):Draw[]{
@@ -170,7 +184,7 @@ export function createRunner(){
       p.y+=model.translations[3*bone+1]
       p.z+=model.translations[3*bone+2]
       p.applyQuaternion(turn)
-      return {id,mesh:id,p:[x+p.x,y+p.y,z+p.z],rotation:rotation.premultiply(turn).toArray(),s:size,color:slotColors.shell.color,slotColors,tag:id==='athlete-head'?5:0}
+      return {id,mesh:id,p:[x+p.x,y+p.y,z+p.z],rotation:rotation.premultiply(turn).toArray(),s:size,color:slotColors.shell.color,slotColors,tag:bone===head?5:0}
     })
   }
   return {sources,draw}
@@ -205,6 +219,50 @@ function hand(loft:Loft,s:1|-1){
   ],{steps:16})
 }
 
+
+function pump(loft:Loft){
+  // Draw the profile in the planted pose, then undo the ankle pitch.
+  // Forward lofts store length before height until the final axis swap.
+  const pitch=25*Math.PI/180,c=Math.cos(pitch),s=Math.sin(pitch)
+  function profile(p:V){
+    const y=p[2]-124.4,z=p[1]
+    p[1]=z*c-y*s
+    p[2]=y*c+z*s
+  }
+  loft('seal','up',[
+    [0,5,3,-39],[1,7,6,-40],[6,7,6,-41],[32,8,8,-42],
+    [51,11,12,-41],[62,18,19,-38],[69,28,28,-32],[77,31,30,-29]
+  ],{power:.77,band:[5,'leather'],warp:p=>{
+    const y=p[1]-124.4,z=p[2]
+    p[1]=y*c+z*s
+    p[2]=z*c-y*s
+  }})
+  loft('sole','forward',[
+    [-62,11,1,75],[-55,27,2,73],[-34,34,2,72],[-9,31,2,70],
+    [19,29,2,59],[59,36,2,21],[78,42,2,6],[90,44,2,3],[99,44,1,3]
+  ],{power:.57,warp:profile})
+  loft('leather','forward',[
+    [-70,9,11,109],[-67,24,31,109],[-56,34,38,109],[-38,40,35,106],
+    [-12,40,25,95],[16,36,17,78],[52,38,14,43],[76,44,16,23],
+    [91,47,18,22],[103,46,16,22],[110,36,12,23]
+  ],{power:.78,warp:profile})
+  // The exposed instep continues the shin shell down into the vamp.
+  loft('shell','forward',[
+    [-53,17,14,121],[-38,31,29,120],[-6,36,34,113],[22,34,30,95],
+    [45,33,22,68],[70,38,17,42],[91,40,12,27],[96,32,8,24]
+  ],{warp:profile})
+}
+
+function pumpToe(loft:Loft){
+  loft('sole','forward',[
+    [-15,36,1,-19],[-10,43,2,-20],[0,45,2,-20],[37,39,2,-16.5],
+    [65,24,2,-14],[75,11,2,-13],[76,6,2,-13]
+  ],{power:.58})
+  loft('leather','forward',[
+    [-19,31,10,2],[-10,46,18,1],[3,48,20,1],[33,44,18,2],
+    [58,33,16,2],[73,20,13,0],[77,14,11,-2],[81,8,7,-3],[82,3,3,-4]
+  ],{power:.77})
+}
 
 function shoe(loft:Loft){
   loft('sole','forward',[
@@ -459,5 +517,237 @@ function shin(loft:Loft,s:1|-1){
   }})
   loft('seal','up',[
     [-441,21,24,-35],[-423,33,36,-35],[-392,34,37,-35],[-371,30,34,-35]
+  ])
+}
+
+function runwayHand(loft:Loft,s:1|-1){
+  loft('seal',s,[
+    [-22,11,12],[-12,19,21],[5,20,23],[46,16,33,0,-2.5],
+    [76,12.5,36,-1,-1],[89,9.5,33,0,0,4],[93,5,24,2,0,3]
+  ],{power:.78,steps:24})
+  loft('shell',s,[
+    [5,11,16,0,3.5],[8,16.5,22,0,3.5],[31,18,30,1,2.5],
+    [66,14,36,0,3.5],[83,11.5,34,0,3.5,4],[89,7.5,31,1,3.5,4],[90,4.2,26,2,4.2,4]
+  ],{power:.77,steps:24,warp:(p,_u,v)=>{p[0]-=3.2*v*v}})
+  loft('graphite',s,[
+    [13,7.5,7,15,-9.5],[29,12.5,13.5,17.5,-8.5],[53,10,14.5,16.5,-9.5],[67,3.5,7.5,13.5,-8.5]
+  ],{steps:16})
+}
+
+function runwayHelmet(loft:Loft){
+  loft('shell','up',[
+    [-112,24,14,72],[-110,34,21,66],[-95,43,33,53],[-76,53,48,39],[-52,64,74,13],
+    [-35,72,97,-6],[-17,79,110,-17],[19,86,115,-17],[64,84,111,-16],
+    [94,76,100,-15],[122,57,79,-15],[139,30,43,-14],[143,8,12,-14]
+  ],{steps:56,power:.92})
+  const dome:Shape={steps:80,power:.74,warp:p=>{
+    const y=p[2]
+    p[0]*=.66+.34/(1+Math.exp(-(y+28)/13))
+    const x=p[0]
+    p[1]-=.0064*x*x+.0000007*x**4+.00145*(y-21)**2+.0033*Math.max(0,y-26)**2
+  }}
+  loft('seal','forward',[
+    [76,65,91,20],[96,83,109,20],[109,85,114,20],
+    [111,84,114,20],[111,82,111,20],[106,80,109,20],
+    [105,77,105,20],[103,51,68,20],[102,22,30,20],[102,5,6,20]
+  ],dome)
+  loft('lens','forward',[
+    [91,73,103,20],[109,80,109,20],[113,80,109,20],[116,77,108,20],
+    [116,68,93,20],[116,55,74,20],[116,40,54,20],[116,26,34,20],
+    [116,12,16,20],[116,3,4,20]
+  ],dome)
+  for(const s of [1,-1] as const){
+    loft('shell','forward',[
+      [-25,7,5,-19,s*62],[-6,11,15,-24,s*60],[33,12,18,-43,s*52],
+      [55,11,16,-65,s*40],[70,10,13,-87,s*29],[80,5,5,-101,s*16],[81,3,3,-103,s*12]
+    ],{steps:24,power:.72,warp:p=>{p[0]+=s*.32*(p[1]+20+p[2]*.78)}})
+    loft('seal',s,[
+      [72,34,34,-35,21],[81,38,38,-35,21],[87,37,37,-35,21],
+      [89,34,34,-35,21],[89,29,29,-35,21],[85,27,27,-35,21]
+    ],{steps:40})
+    loft('graphite',s,[
+      [84,26,26,-35,21],[89,28,28,-35,21],[91,27,27,-35,21],[92,22,22,-35,21]
+    ],{steps:40})
+  }
+}
+
+function runwayNeck(loft:Loft){
+  loft('seal','up',[
+    [-40,66,68],[-8,62,62],[36,51,53,4],[81,48,54,12],[116,52,58,18],[148,48,51,25]
+  ],{steps:56})
+  for(const s of [1,-1] as const){
+    loft('graphite','up',[
+      [-10,11,14,38,39*s],[3,14,15,35,38*s],[84,11,14,8,41*s],[122,10,13,4,39*s]
+    ],{steps:32})
+  }
+}
+
+function runwayChest(loft:Loft){
+  loft('graphite','up',[
+    [72,7,4,-84],[90,10,8,-91],[127,10,8,-100],[198,10,9,-101],
+    [237,11,8,-97],[268,16,8,-84]
+  ],{power:.82,steps:24})
+  const arch:Shape={steps:80,power:.97,warp:(p,u,v)=>{
+    p[1]+=Math.max(0,1-p[1]/125)*Math.max(0,1-u*u*1.3)**2*44
+    if(v<0)p[2]+=Math.exp(-110*u*u)*8*Math.sin(Math.PI*p[1]/290)
+  }}
+  loft('seal','up',[
+    [-16,94,67],[-11,114,76],[4,120,81],[35,125,82],[78,122,80]
+  ],arch)
+  loft('shell','up',[
+    [0,106,72],[4,119,81],[16,124,84],[54,134,92,-1],[88,141,97,-1],[134,146,104,-2],
+    [182,143,103,-5],[218,142,98,-7],[242,135,93,-8],[254,121,89,-7,0,-3],
+    [266,102,84,-5,0,-6],[276,86,80,-3,0,-8],[279,82,78,-2,0,-9],[281,78,74,-2,0,-9]
+  ],arch)
+  loft('trim','up',[
+    [255,80,74,-3,0,-9],[271,84,78,-3,0,-9],[276,86,80,-3,0,-9],
+    [279,85,81,-2,0,-9],[294,65,65,0,0,-9],[295,56,56,0,0,-9]
+  ],{steps:80,power:.97})
+  for(const s of [1,-1] as const){
+    loft('shell','up',[
+      [118,24,6,94,50*s,-4,-3*s],[128,43,13,97,53*s,-4,-3*s],
+      [150,56,20,100,55*s,-3,-2*s],[176,58,22,100,56*s,-2,-1*s],
+      [202,56,18,95,57*s],[224,52,14,89,58*s],[240,44,10,83,58*s],
+      [254,32,7,76,57*s],[264,18,4,66,55*s]
+    ],{power:.94,steps:56,warp:(p)=>{p[2]-=p[0]*p[0]*.0024}})
+    loft('shell','up',[
+      [104,16,8,-108,61*s,0,5*s],[122,38,13,-111,61*s,0,8*s],
+      [156,54,18,-111,60*s,0,7*s],[196,55,18,-108,60*s,0,4*s],
+      [234,52,15,-103,60*s,0,7*s],[250,43,11,-98,58*s,0,6*s],
+      [263,30,6,-91,55*s,0,4*s],[271,15,4,-83,50*s]
+    ],{power:.78,steps:44,warp:(p)=>{p[2]+=p[0]*p[0]*.00215}})
+  }
+}
+
+function runwayWaist(loft:Loft){
+  loft('seal','up',[
+    [-112,107,71],[-65,97,71,-1],[-25,87,69,-2],[20,85,68,-2],
+    [68,93,70,-2],[108,103,70,2],[144,105,61,12],[168,97,50,22]
+  ],{power:.94,steps:48})
+  for(const [y,w,z] of [[-64,56,64],[0,64,63],[64,80,66]]){
+    loft('shell','up',[
+      [y,w*.7,6,z-3],[y+3,w*.9,10,z],[y+26,w,11.5,z],[y+65,w+8,11.5,z],[y+73,w+7,7.5,z]
+    ],{power:.78,steps:56,warp:(p,u)=>{
+      p[1]+=21*u*u
+      p[2]-=.0025*p[0]*p[0]+4*u**6+(p[1]-y)*.03
+    }})
+  }
+  for(const y of [-62,-15,32]){
+    loft('graphite','up',[
+      [y,48,6,-67],[y+3,65,9.5,-67],[y+34,74,10.5,-69],[y+46,70,8,-66],[y+52,56,4.5,-59]
+    ],{power:.76,warp:(p,u)=>{p[1]+=22*u*u;p[2]+=.0022*p[0]*p[0]+5*Math.exp(-100*u*u)}})
+  }
+  for(const s of [1,-1] as const){
+    loft('shell','up',[
+      [-80,19,38,-8,88*s],[-46,22,54,-7,78*s],[10,20,51,-8,74*s],
+      [60,22,49,-10,80*s],[92,19,43,-12,88*s],[104,10,28,-10,94*s]
+    ],{power:.86,warp:(p,u,v)=>{p[0]-=s*16*v*v;p[1]+=12*s*u}})
+  }
+}
+
+function runwayPelvis(loft:Loft){
+  loft('seal','up',[
+    [-152,38,44,7],[-124,84,82,-1],[-76,141,102,-9],[-28,147,100,-9],[18,124,84,-5],[36,104,72,-1]
+  ],{power:.94,steps:48})
+  loft('shell','up',[
+    [-152,24,35,28],[-140,39,69,22],[-100,58,93,12],[-60,82,104,5],
+    [-22,126,106,0],[-2,155,103,-3],[16,149,95,-4],[38,130,83,-5],[50,114,74,-4]
+  ],{power:.92,steps:56,warp:(p,u,v)=>{p[1]+=24*u*u;p[2]-=Math.max(-v,0)*9}})
+  loft('shell','up',[
+    [-152,44,24,-62],[-130,94,50,-74],[-84,132,58,-82],
+    [-34,152,50,-84],[12,138,34,-79],[38,112,18,-74]
+  ],{power:.9,steps:56,warp:(p,u)=>{p[1]+=24*u*u;p[2]+=u*u*48}})
+  for(const s of [1,-1] as const){
+    loft('graphite','up',[
+      [-150,42,46,15,82*s],[-122,58,78,13,82*s],[-62,67,87,10,83*s],
+      [-32,66,84,9,83*s],[-18,58,77,9,83*s],[4,36,52,2,82*s]
+    ],{power:.94,warp:(p,u)=>{p[1]+=u*36*s}})
+  }
+}
+
+function runwayArm(loft:Loft,s:1|-1){
+  loft('seal',s,[
+    [-70,18,28],[-46,48,51],[-18,50,54],[18,46,50],[62,40,44],[118,34,37]
+  ],{power:.94,steps:36,band:[-22,'shell']})
+  loft('shell',s,[
+    [56,29,34,0,1],[72,37,42,1,2],[126,38,44,3,3],
+    [178,36,42,4,3],[220,32,37,2,2],[249,29,33,1,2,14],[258,24,28,0,1,16]
+  ],{power:.95,steps:36})
+  loft('shell',s,[
+    [-40,15,24,-1,14],[-18,29,42,-2,19],[14,32,51,-3,19],
+    [48,30,52,-3,20],[82,23,44,-1,25,1,8],[108,14,33,1,31,3,8],
+    [122,7,21,3,33,3,5],[126,4,13,3,34,2,3]
+  ],{power:.96,steps:40,warp:(p,_u,v)=>{p[1]-=12*v*v}})
+}
+
+function runwayForearm(loft:Loft,s:1|-1){
+  loft('seal',s,[
+    [-56,14,16],[-42,29,31],[-8,34,37],[27,33,35],[61,30,30],[86,23,23]
+  ],{power:.92,warp:(p,u,v)=>{p[2]+=Math.max(-v,0)**6*9*Math.exp(-12*u*u)}})
+  loft('graphite','up',[
+    [25,16,16],[34,23,23],[39,21,21],[40,17,17],[38,15,15]
+  ])
+  loft('seal','up',[[36,12,12],[39,14,14],[41,11,11]])
+  for(const x of [-28,-11,6,23]){
+    const z=-35+.007*x*x
+    loft('graphite',s,[
+      [x-7,10,3,z],[x-5,14,4.5,z],[x+5,14,4.5,z],[x+7,10,3,z]
+    ],{steps:20,power:.74,warp:(p,u)=>{p[2]+=7*u*u}})
+  }
+  loft('shell',s,[
+    [32,24,24,-4,2,-9,-6],[38,35,34,-4,2,-11,-7],[70,38,39,-3,3],
+    [104,35,36,-1,3],[168,28,29,0,1],[218,24,24],[246,24,25],[251,22,24]
+  ],{power:.94,seams:[4,12],warp:(p,u)=>{p[1]+=Math.max(0,65-p[1])*u*u*.28}})
+  loft('trim',s,[
+    [227,23,23],[229,26,26],[248,27,27],[251,26,26],[252,21,22]
+  ])
+  loft('seal',s,[
+    [240,17,18],[249,22,23],[265,21,21],[274,19,18],[283,11,13]
+  ],{steps:24})
+}
+
+function runwayThigh(loft:Loft,s:1|-1){
+  loft('shell','up',[
+    [-394,40,46,-6,0,4,-9*s],[-390,49,55,-6,0,5,-9*s],
+    [-344,52,58,-7,0,5,-5*s],[-274,64,73,-4,2*s],
+    [-175,77,85,-1,3*s],[-95,84,91,-4,5*s,0,13*s],
+    [-35,81,88,-6,6*s,0,26*s],[1,71,77,-6,7*s,0,36*s],
+    [12,51,54,-5,7*s,0,30*s]
+  ],{steps:52,power:.95,seams:[6*s,19*s],warp:(p,u,v)=>{
+    p[1]+=Math.max(0,-320-p[1])*.36*Math.pow(Math.abs(v),10)
+    p[2]+=Math.max(0,v)*3*Math.sin(-p[1]*Math.PI/400)*Math.cos((u*s+p[1]*.002)*3)
+  }})
+}
+
+function runwayShin(loft:Loft,s:1|-1){
+  loft('seal','up',[
+    [-92,28,31,-5],[-61,40,44,-4],[-12,44,53,0],[36,44,51,0],[69,41,43],[94,25,27]
+  ],{power:.9,warp:(p,u,v)=>{p[2]+=Math.max(-v,0)**6*11*Math.exp(-12*u*u)}})
+  loft('graphite',s,[
+    [34,22,25],[41,30,30],[47,27,27],[49,22,23],[47,19,19]
+  ])
+  loft('seal',s,[[45,14,14],[48,17,17],[50,15,15]])
+  for(const y of [-56,-32,-8,16,40,64]){
+    const z=-50+.0018*y*y
+    loft('graphite','up',[
+      [y-10,13,2.5,z],[y-8,17,4,z],[y+8,17,4,z],[y+10,13,2.5,z]
+    ],{steps:24,power:.76,warp:(p,u)=>{p[2]+=6*u*u}})
+  }
+  loft('shell','up',[
+    [-64,12,9,39],[-60,18,14,42],[-52,21,16,43],[-22,27,21,45],
+    [-12,29,22,46],[0,30,22,46],[12,28,21,45],[35,24,17,43],
+    [45,20,15,41],[50,14,11,39]
+  ],{power:.62,steps:36,warp:(p,u)=>{p[2]-=Math.max(0,Math.abs(u)-.52)*18}})
+  loft('shell','up',[
+    [-403,31,34,-35,0,3],[-400,36,39,-35,0,3],
+    [-365,34,38,-35],[-309,35,40,-36],[-240,42,54,-38,-1.5*s],
+    [-173,55,70,-38,-3*s],[-121,57,69,-26,-3*s],[-78,51,57,-11],
+    [-45,46,50,-3],[-37,37,40,-3]
+  ],{steps:52,power:.95,seams:[7*s,18*s],warp:(p,_u,v)=>{
+    p[1]-=Math.max(0,p[1]+106)*.48*Math.pow(Math.abs(v),7)
+    p[2]+=Math.pow(Math.max(0,v),14)*5
+  }})
+  loft('seal','up',[
+    [-441,20,23,-35],[-423,31,34,-35],[-392,31,34,-35],[-371,28,31,-35]
   ])
 }

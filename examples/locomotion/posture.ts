@@ -23,7 +23,8 @@ export function bank(p:Pose,angle:number){
 // The eyes lead a change of direction, then the chest follows the hips.
 const axisY=new Vector3(0,1,0)
 export function anticipate(p:Pose,turn:number,lookDown:number){
-  rotate(p,'Spine2',turn*.12,axisY)
+  rotate(p,'Spine1',turn*.085,axisY)
+  rotate(p,'Spine2',turn*.16,axisY)
   rotate(p,'Chest',turn*.22,axisY)
   rotate(p,'Neck1',turn*.16,axisY)
   rotate(p,'Neck2',turn*.24,axisY)
@@ -33,13 +34,13 @@ export function anticipate(p:Pose,turn:number,lookDown:number){
 }
 
 const forward=new Vector3()
-export function settleGaze(p:Pose){
+export function settleGaze(p:Pose,weight=1){
   forwardKinematics(p,world)
   q.fromArray(world.rotations,4*rig.index('Head'))
   forward.copy(axisZ).applyQuaternion(q)
   // Leave downward looks alone and retain a little of the original head bob.
   const elevation=Math.asin(Math.max(-1,Math.min(1,forward.y)))
-  const down=Math.min(.49,.88*Math.max(0,elevation+.105))
+  const down=weight*Math.min(.49,.88*Math.max(0,elevation+.105))
   rotate(p,'Neck1',.2*down)
   rotate(p,'Neck2',.4*down)
   rotate(p,'Head',.4*down)
@@ -57,6 +58,22 @@ export function placeFoot(p:Pose,s:1|-1,ankle:Vec3,orientation:Quaternion,weight
   solve(p,[side+'Leg',side+'Shin',side+'Foot'],ankle,{pole,weight,orientation:orientation.toArray()})
 }
 
+// Keep the unloaded arms folded relative to the chest. A footstep must
+// not redirect the elbows or swing a hand into the knee.
+export function tuckArm(p:Pose,s:1|-1,weight:number){
+  const side=s===1?'Left':'Right'
+  function bend(joint:string,y:number,z:number,x=0){
+    const j=rig.index(side+joint)*4
+    const target=r.setFromAxisAngle(axisY,-s*y).multiply(q.setFromAxisAngle(axisZ,-s*z))
+    target.premultiply(q.setFromAxisAngle(axisX,x))
+    q.fromArray(p.rotations,j).slerp(target,weight).toArray(p.rotations,j)
+  }
+  bend('Shoulder',.36,.04)
+  bend('Arm',.46,.85,-.98)
+  bend('ForeArm',1.62,0,-.72)
+  bend('Hand',0,0)
+}
+
 export function reach(p:Pose,s:1|-1,target:Vec3,weight:number){
   const side=s===1?'Left':'Right'
   solve(p,[side+'Arm',side+'ForeArm',side+'Hand'],target,{pole:[.41*s,.22,-.24],weight})
@@ -65,7 +82,7 @@ export function reach(p:Pose,s:1|-1,target:Vec3,weight:number){
 const hands=sides.map(side=>{
   const s=side==='Left'?1:-1
   const hand=createInteraction(rig,[side+'Arm',side+'ForeArm',side+'Hand'])
-  const rail=q.setFromAxisAngle(axisY,-s*Math.PI/2).toArray()
+  const rail=q.setFromAxisAngle(axisY,-s*2.12).toArray()
   return {s,hand,rail}
 })
 
@@ -75,16 +92,20 @@ export function plantHand(p:Pose,bar:number,height:number,weight:number,side:1|-
   const prop:InteractionTransform={position:[0,height,bar],rotation:[0,0,0,1]}
   const {s,hand,rail}=hands[side===1?1:0]
   const result=hand.solve(p,prop,{position:[s*.39,.028+.35*(1-weight)+.52*release*weight,-.066-.09*release],rotation:rail},
-    {pole:[.68*s,.22,-.24],weight,maxReach:.555,softZone:.074})
+    {pole:[.68*s,.22,-.24],weight,maxReach:.555,softZone:.05})
   if(weight===1&&!release)observe?.(s===1?'LeftHand':'RightHand',result)
   // As pressure comes off the palm, let the wrist follow the forearm.
   const i=4*rig.index(s===1?'LeftHand':'RightHand')
   q.fromArray(p.rotations,i).slerp(r.identity(),MathUtils.smoothstep(release,0,.52)*weight).toArray(p.rotations,i)
 }
 
-export function hold(p:Pose,box:InteractionTransform,grip:number,observe?:ObserveReach){
+export function hold(p:Pose,box:InteractionTransform,grip:number,lift:number,observe?:ObserveReach){
   const angle=.63+.92*Math.min(1,box.position[1]/.76)
   for(const {s,hand} of hands){
+    // Reach down around the case, then draw the shoulders back as it rises.
+    const shoulder=s===1?'LeftShoulder':'RightShoulder'
+    rotate(p,shoulder,-s*grip*(.18-.125*lift),axisY)
+    rotate(p,shoulder,s*grip*(.12*lift-.067),axisZ)
     const rotation=q.setFromAxisAngle(axisX,-angle).multiply(r.setFromAxisAngle(axisZ,-s*Math.PI/2)).toArray()
     const result=hand.solve(p,box,{position:[s*crateGrip.x,crateGrip.y,crateGrip.z],rotation,palm:[s*.085,-.038,0]},
       {pole:[.41*s,.29,-.24],weight:grip})

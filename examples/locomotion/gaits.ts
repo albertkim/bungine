@@ -8,7 +8,6 @@ export const gaits:Gait[]=[
 // Original SOMA captures are only needed to regenerate the included base pack.
 type Capture={name:string,take:string,seconds:[number,number],speed:number,angle?:number,mirror?:boolean,clean?:boolean}
 export const captures:Capture[]=[
-  {name:'Walk',take:'mb-walk',seconds:[.85,1.32],speed:1.6},
   {name:'Jog',take:'mb-jog',seconds:[.58,.94],speed:3.15,clean:true},
   {name:'Sprint',take:'mb-sprint/252',seconds:[.4,.85],speed:5.55,clean:true},
   {name:'Step left',take:'shuffle',seconds:[.5,1.2],speed:1.75,angle:Math.PI/2},

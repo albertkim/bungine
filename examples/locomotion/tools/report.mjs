@@ -6,13 +6,13 @@ import {gzipSync} from 'node:zlib'
 const viewer=buildSync({entryPoints:[fileURLToPath(new URL('./strip.mjs',import.meta.url))],
   bundle:true,write:false,minify:true,format:'iife',globalName:'poseStrip'}).outputFiles[0].text
 
-export function report({fps,frames,incidents,scenario,scenarios},poses){
+export function report({style,fps,frames,incidents,scenario,scenarios},poses){
   // Store each metric once with its samples, including holes in sparse captures.
   const keys=new Set()
   for(const {values} of frames)for(const key of Object.keys(values))keys.add(key)
   const columns=Array.from(keys,key=>[key,frames.map(frame=>frame.values[key])])
-  const timeline=frames.map(({clip,support,events})=>({clip,support,events}))
-  const data=JSON.stringify({fps,timeline,columns,incidents,scenario,scenarios}).replaceAll('<','\\u003c')
+  const timeline=frames.map(({clip,support,events,prop})=>({clip,support,events,prop}))
+  const data=JSON.stringify({style,fps,timeline,columns,incidents,scenario,scenarios}).replaceAll('<','\\u003c')
   return `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -56,7 +56,7 @@ p { font-weight:400; margin:6px 0; max-width:85ch }
 #angles span { color:#67dfda }
 #angles b { color:#ff927e }
 </style>
-<small>Bungine · Locomotion Lab</small>
+<small>Bungine · Locomotion Lab · ${style==='heels'?'Runway':'Athletic'}</small>
 <h1>Motion diagnostics</h1>
 <nav id="scenarios" aria-label="Scenarios"></nav>
 <div id="summary"></div>
@@ -80,9 +80,11 @@ p { font-weight:400; margin:6px 0; max-width:85ch }
   <label>Spacing <select id="spacing"><option value="1">1 frame</option><option value="3" selected>3 frames</option><option value="6">6 frames</option></select></label>
   <label><input id="bones" type="checkbox" checked> Skeleton</label>
   <span>Left</span><b>Right</b>
+  <label><input id="balance" type="checkbox" checked> Balance</label>
   <a id="save" hidden>Save PNG</a>
 </section>
 <div id="strip"><canvas id="poses" aria-label="Pose samples around the selected frame"></canvas></div>
+<p>Gold marks the estimated centre of mass including the carried load. The dotted line drops to the support plane. The white ring shows where momentum carries the centre in a simple pendulum model. Select Balance for velocities and margins. A negative margin during a step can be normal.</p>
 <p>Coordination compares joint excursions with extra time for anticipation and follow-through. A braced hold can intentionally limit the response.</p>
 <p id="notice" role="status"></p>
 <p id="evidence" aria-live="polite"></p>
@@ -94,7 +96,7 @@ p { font-weight:400; margin:6px 0; max-width:85ch }
 </html>`
 }
 
-function inspectMotion({fps,timeline,columns,incidents=[],scenario,scenarios=[]},poses){
+function inspectMotion({style,fps,timeline,columns,incidents=[],scenario,scenarios=[]},poses){
   const el=id=>document.getElementById(id)
   const group=el('group'),issue=el('issue'),zoom=el('zoom'),plots=el('plots')
   const scrub=el('scrub'),frame=el('frame'),last=timeline.length-1
@@ -131,7 +133,7 @@ function inspectMotion({fps,timeline,columns,incidents=[],scenario,scenarios=[]}
 
   let current=0,start=0,end=last,rows=[]
   let updateStrip
-  poseStrip.create(poses,timeline,scenario,i=>select(i)).then(update=>{
+  poseStrip.create(poses,timeline,scenario,i=>select(i),new Map(columns),style).then(update=>{
     updateStrip=update
     update(current)
   }).catch(error=>{el('notice').textContent='Could not draw poses. '+error.message})

@@ -4,18 +4,18 @@ import {parseArgs} from 'node:util'
 import {createAnimator,createPose} from '@bungine/renderer/animation'
 import {createMotionAnalysis} from '@bungine/renderer/animation/diagnostics'
 import {unpack} from '../library.ts'
-import {course,createMotor,dt,ground,stepMotor} from '../motor.ts'
+import {course,createMotor,walkSpeed,dt,ground,stepMotor} from '../motor.ts'
 import {createPlayback} from '../playback.ts'
 import {createLabMonitor} from '../monitor.ts'
 import {rig,sides} from '../rig.ts'
-import {sole} from '../feet.ts'
+import {sole,heelSole} from '../feet.ts'
 import {scenarios} from './scenarios.mjs'
 import {createMetrics} from './metrics.mjs'
 import {createCoordination} from './coordination.mjs'
 import {report} from './report.mjs'
 
 const {values:args,positionals}=parseArgs({allowPositionals:true,options:{
-  stress:{type:'boolean'},scenario:{type:'string'},gait:{type:'string'},trace:{type:'boolean'},chains:{type:'string'}
+  style:{type:'string',default:'athletic'},stress:{type:'boolean'},scenario:{type:'string'},gait:{type:'string'},trace:{type:'boolean'},chains:{type:'string'}
 }})
 const rules=args.chains===undefined?undefined:JSON.parse(readFileSync(args.chains,'utf8').replace(/^\uFEFF/,''))
 const preview=args.gait!==undefined
@@ -26,9 +26,13 @@ if(positionals.length>1||[args.stress,args.scenario,args.gait].filter(v=>v!==und
 }
 const output=resolve(positionals[0]??'.artifacts/locomotion')
 const folder=name=>resolve(output,names.length===1||name==='course'?'.':name)
-const read=ext=>readFileSync(new URL('../../../public/locomotion/strides.'+ext,import.meta.url))
-const library=unpack(read('bin')),database=preview?null:read('bmm')
-const contacts=sides.map(name=>({name,probes:sole.map(([toe,y,z])=>({
+const style=args.style
+if(!Object.hasOwn(walkSpeed,style))throw Error('Choose --style athletic or heels')
+const pack=style==='athletic'?'strides':style
+const read=file=>readFileSync(new URL('../../../public/locomotion/'+file,import.meta.url))
+const library=unpack(read(pack+'.bin'))
+const database=preview?null:read(pack+'.bmm')
+const contacts=sides.map(name=>({name,probes:(style==='heels'?heelSole:sole).map(([toe,y,z])=>({
   bone:name+(toe?'ToeBase':'Foot'),offset:[0,y,z]
 }))}))
 
@@ -91,8 +95,9 @@ function scenarioReplay(name,m){
 }
 
 function replay(scenario){
-  const m=createMotor(),playback=preview?gaitPreview(scenario,m):scenarioReplay(scenario,m)
-  const metrics=createMetrics(),frames=[],poses=[],issues=[],monitor=createLabMonitor(issue=>issues.push(issue))
+  const m=createMotor(style),playback=preview?gaitPreview(scenario,m):scenarioReplay(scenario,m)
+  const frames=[],poses=[],issues=[],monitor=createLabMonitor(issue=>issues.push(issue),style)
+  const metrics=createMetrics(issue=>issues.push({...issue,frame:frames.length}))
   const coordination=createCoordination(rig,dt,frames,issues,rules)
   let cuts=0
   const motion=createMotionAnalysis(rig,{bones:[...rig.names.slice(0,30),...coordination.bones],root:'Hips',floor:ground,contacts})
@@ -108,7 +113,8 @@ function replay(scenario){
       const sample=motion.sample(playback.pose,dt,{position:[x,y,z],rotation:[0,Math.sin(yaw/2),0,Math.cos(yaw/2)],
         expectSupport:walking,planted:new Set(sides.filter((_,i)=>m.grounded&&playback.planted(i)&&playback.pose.curves[i]>=.8))})
       if(trace!==null)writeFileSync(trace,JSON.stringify({frame,...sample})+'\n')
-      const values={...metrics(playback.pose,m,sample),...monitor.sample(playback,m)}
+      const prop=playback.equipped?.(),crate=playback.crate(m)
+      const values={...metrics(playback.pose,m,sample,prop,crate),...monitor.sample(playback,m)}
       for(const issue of sample.issues)issues.push({...issue,frame})
       for(const [key,value] of Object.entries(values)){
         if(value===null)continue
@@ -122,17 +128,17 @@ function replay(scenario){
       coordination.add(frame,sample.stages,count!==cuts)
       cuts=count
       const support=sample.contacts.filter(c=>c.supported).map(c=>c.name)
-      const crate=playback.crate(m),{translations,rotations}=playback.pose
+      const {translations,rotations}=playback.pose
       // Copy final transforms before the next tick overwrites the pose.
       poses.push(Buffer.from(new Float32Array([x,y,z,yaw,crate.x,crate.y,crate.z,crate.yaw,...translations,...rotations]).buffer))
-      frames.push({clip:playback.status().clip,values,support,events:sample.events})
+      frames.push({clip:playback.status().clip,values,support,events:sample.events,prop})
     }
   }finally{if(trace!==null)closeSync(trace)}
   coordination.flush()
   issues.sort((a,b)=>a.frame-b.frame)
   const incidents=rank(issues,frames)
   const links=names.map(name=>({name,href:relative(dir,resolve(folder(name),'analysis.html')).replaceAll('\\','/')}))
-  const data={fps:1/dt,scenario,scenarios:links,frames,issues,incidents}
+  const data={style,fps:1/dt,scenario,scenarios:links,frames,issues,incidents}
   writeFileSync(resolve(dir,'analysis.json'),JSON.stringify(data))
   writeFileSync(resolve(dir,'analysis.html'),report(data,Buffer.concat(poses)))
   const href=relative(output,resolve(dir,'analysis.html')).replaceAll('\\','/')

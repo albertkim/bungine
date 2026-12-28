@@ -1,10 +1,12 @@
+import {blocked,emptyEquipment,movementInput,updateEquipment,wall,type Equipment} from './equipment.ts'
+import {advanceClamber,startClamber,type Clamber} from './clamber.ts'
 import {createMotionWarp} from '@bungine/renderer/animation/warping'
 
 export const dt=1/60
 const gravity=17
-export const loadTicks=18
+export const loadTicks=11
 export const recoveryTicks=17
-export const jumpVelocity=(speed:number)=>speed>1?4.95:6
+export const jumpVelocity=(speed:number)=>speed>1?6.18:6
 export const course={halfWidth:12,halfDepth:15}
 export const platform={left:4,right:8,start:-6,top:0,end:4,height:1.5,steps:10,tread:0.5}
 export const uneven={left:-9,right:-3,start:-10,end:10}
@@ -14,9 +16,10 @@ export const crateSize=0.55
 export const crateGrip={x:.255,y:.325,z:-.04}
 const radius=0.3,stepHeight=0.2
 
+export const stairTop=platform.end-.45,stairBottom=platform.end+platform.steps*platform.tread
+
 export function stairs(x:number,z:number){
-  const p=platform
-  return x>=p.left&&x<=p.right&&z>=p.end-.45&&z<=p.end+p.steps*p.tread
+  return x>=platform.left&&x<=platform.right&&z>=stairTop&&z<=stairBottom
 }
 
 export function ground(x:number,z:number){
@@ -37,22 +40,27 @@ export function ground(x:number,z:number){
 
 /** World-space movement, camera yaw in radians. Jump, vault and interact fire once per press. */
 export type MotorInput={
+  aim?:boolean,pitch?:number,cover?:boolean
   x:number,z:number,yaw:number,strafe:boolean,walk:boolean,sprint:boolean,
   jump:boolean,crouch:boolean,interact:boolean,vault:boolean
 }
 
-export type Motor={
-  x:number,y:number,z:number,vx:number,vy:number,vz:number,yaw:number,yawRate:number,side:number,sideAge:number,shuffle:boolean,ax:number,az:number,
+export const walkSpeed={athletic:1.275,heels:1.46}
+export type Style=keyof typeof walkSpeed
+export type Motor=Equipment & {
+  style:Style
+  x:number,y:number,z:number,vx:number,vy:number,vz:number,yaw:number,yawRate:number,side:number,sideAge:number,shuffle:boolean,diagonal:boolean,ax:number,az:number,
+  clamber:Clamber|null
   grounded:boolean,crouched:boolean,carrying:boolean,landingSpeed:number,
   crateX:number,crateY:number,crateZ:number,crateYaw:number,handling:number,
   /** Negative outside jumps, zero through takeoff and flight, then ticks since landing. */
   runningJump:number,windup:number,vault:number|null,vaultStart:number,vaultTick:number,vaultTicks:number,vaultEnd:number,vaultSpeed:number,vaultTravel?:(phase:number)=>number,jumpSpeed:number
 }
 
-export function createMotor():Motor{
+export function createMotor(style:Style='athletic'):Motor{
   return {
-    x:0,y:0,z:-10,vx:0,vy:0,vz:0,yaw:0,yawRate:0,side:0,sideAge:1,shuffle:false,ax:0,az:0,
-    grounded:true,crouched:false,carrying:false,landingSpeed:0,
+    ...emptyEquipment(),style,x:0,y:0,z:-10,vx:0,vy:0,vz:0,yaw:0,yawRate:0,side:0,sideAge:1,shuffle:false,diagonal:false,ax:0,az:0,
+    clamber:null,grounded:true,crouched:false,carrying:false,landingSpeed:0,
     crateX:-1,crateY:0,crateZ:-8,crateYaw:0,handling:0,
     runningJump:-1,windup:0,vault:null,vaultStart:0,vaultTick:0,vaultTicks:0,vaultEnd:0,vaultSpeed:0,jumpSpeed:0
   }
@@ -76,7 +84,7 @@ function interact(m:Motor){
   }
   const x=m.x+Math.sin(m.yaw)*.59,z=m.z+Math.cos(m.yaw)*.59,r=crateSize/2
   if(Math.abs(x)>course.halfWidth-r||Math.abs(z)>course.halfDepth-r||
-    overlaps(x,z,r,hurdle)||overlaps(x,z,r,bench))return
+    blocked(x,z,r)||overlaps(x,z,r,hurdle)||overlaps(x,z,r,bench))return
   const y=ground(x,z)
   if(Math.abs(y-m.y)>stepHeight)return
   for(const dx of [-r,r])for(const dz of [-r,r])if(Math.abs(ground(x+dx,z+dz)-y)>0.01)return
@@ -100,7 +108,7 @@ function handle(m:Motor){
     if(d>.6){
       const step=Math.min(dt*Math.min(incoming+.17,1.65,Math.sqrt(12*(d-.59))),d-.59)/d
       const nx=m.x+x*step,nz=m.z+z*step
-      if(Math.abs(floor(m,nx,nz)-m.y)>.1){m.handling=0;return}
+      if(blocked(nx,nz,radius)||Math.abs(floor(m,nx,nz)-m.y)>.1){m.handling=0;return}
       m.x=nx;m.z=nz
       m.vx=x*step/dt;m.vz=z*step/dt
       return
@@ -127,10 +135,10 @@ function startVault(m:Motor){
   m.vaultSpeed=Math.max(0,-Math.sign(offset)*m.vz)
   m.vaultEnd=end
   m.vaultTick=0
-  const duration=.78-.07*Math.min(1,m.vaultSpeed/3.15)
-  m.vaultTicks=Math.round(Math.min(duration,Math.max(.34,Math.abs(end-m.z)/m.vaultSpeed))/dt)
+  const duration=.86-.13*Math.min(1,m.vaultSpeed/3.15)
+  m.vaultTicks=Math.round(Math.min(duration,Math.max(.60,Math.abs(end-m.z)/m.vaultSpeed))/dt)
   // Face the rail throughout support. Warp only travel along its normal.
-  const travel=Math.sign(end-m.z)*Math.min(m.vaultSpeed*m.vaultTicks*dt,2*Math.abs(end-m.z))
+  const travel=Math.sign(end-m.z)*Math.min(m.vaultSpeed*m.vaultTicks*dt,1.25*Math.abs(end-m.z))
   const {x,y,z,yaw}=m
   const warp=createMotionWarp(0,1,{x,y,z:z+travel,yaw},{x,y,z:end,yaw})
   m.vaultTravel=t=>warp(t,{x,y,z:z+travel*t,yaw}).z
@@ -170,6 +178,10 @@ function advanceVault(m:Motor){
 
 export function stepMotor(m:Motor,input:MotorInput){
   m.landingSpeed=0
+  updateEquipment(m,input)
+  input=movementInput(m,input)
+  if(input.vault)startClamber(m)
+  if(m.clamber){advanceClamber(m,input.x*m.clamber.direction);return}
   if(m.runningJump>=0){
     if(m.grounded&&!m.windup&&++m.runningJump>=recoveryTicks)m.runningJump=-1
   }
@@ -189,31 +201,45 @@ export function stepMotor(m:Motor,input:MotorInput){
   // Repeated lateral taps are weight transfers. A held direction still turns
   // the runner into travel. Keep this history in the motor for prediction.
   const across=input.x*Math.cos(input.yaw)-input.z*Math.sin(input.yaw)
-  const side=Math.abs(across)>.9?Math.sign(across):0
+  const ahead=input.x*Math.sin(input.yaw)+input.z*Math.cos(input.yaw)
+  const side=Math.abs(across)>.55*Math.max(1,length)?Math.sign(across):0
   m.sideAge+=dt
   if(side&&side!==m.side){
-    m.shuffle=m.side!==0&&m.sideAge<.62&&Math.cos(m.yaw-input.yaw)>-.1
+    const alternating=m.side!==0&&m.sideAge<.48&&Math.cos(m.yaw-input.yaw)>0
+    m.diagonal=alternating&&ahead>.35
+    m.shuffle=alternating&&Math.abs(ahead)<.35
     m.side=side
     m.sideAge=0
   }
-  if(m.sideAge>.63||length&&!side)m.shuffle=false
-  if(!side&&length)m.side=0
-  const strafe=input.strafe||m.shuffle
+  // Keep the forward stride through a gap between A and D.
+  if(m.sideAge>.48||ahead<=.35||!length)m.diagonal=false
+  if(m.sideAge>.48||Math.abs(ahead)>.35)m.shuffle=false
+  const strafe=input.strafe||m.shuffle||m.diagonal
+  const oldYaw=m.yaw
   if(strafe||length>0){
     const target=strafe?input.yaw:Math.atan2(input.x,input.z)
     const turn=Math.atan2(Math.sin(target-m.yaw),Math.cos(target-m.yaw))
     // Carry angular velocity between ticks. Tight turns need a slower stride.
-    const cap=!m.grounded?2.4:strafe?7:5.6-2.2*pace+2*Math.max(0,-Math.cos(turn))
+    const cap=!m.grounded?2.4:strafe?7:5.1-1.8*pace+3.1*(1-pace)*Math.max(0,-Math.cos(turn))
     const response=16-4*pace
     m.yawRate+=(turn*response-2*m.yawRate)*response*dt
     m.yawRate=Math.max(-cap,Math.min(cap,m.yawRate))
     m.yaw+=m.yawRate*dt
   }else m.yawRate=0
-  const lateral=strafe&&Math.abs(across)>.6
+  const lateral=strafe&&Math.abs(across)>Math.max(.6,Math.abs(ahead)*1.2)
   const backward=strafe&&input.x*Math.sin(input.yaw)+input.z*Math.cos(input.yaw)<0
-  const speed=m.crouched?1.25:input.walk?(stairs(m.x,m.z)?.84:1.6):m.carrying?2.25:lateral?1.75:backward?3.1:input.sprint?5.55:3.15
+  const speed=m.crouched?1.25:input.walk?(stairs(m.x,m.z)?.84:m.exchange||m.cover||m.aim||m.carrying||lateral||backward?1.6:walkSpeed[m.style]):m.carrying?2.25:lateral?1.75:backward?3.1:input.sprint?5.55:3.15
   const alignment=length?(input.x*Math.sin(m.yaw)+input.z*Math.cos(m.yaw))/length:1
-  const scale=speed/Math.max(1,length)*(strafe?1:.18+.82*Math.max(0,alignment))
+  const follow=!strafe&&length>0&&m.grounded&&!m.windup
+  const reversing=length>0&&input.x*m.vx+input.z*m.vz<-.5*length*Math.hypot(m.vx,m.vz)
+  // Redirect momentum with the planted turn, braking before taking the opposite stride.
+  if(follow){
+    const carry=(m.yaw-oldYaw)*.88,c=Math.cos(carry),s=Math.sin(carry)
+    const {vx,vz,ax,az}=m
+    m.vx=c*vx+s*vz;m.vz=c*vz-s*vx
+    m.ax=c*ax+s*az;m.az=c*az-s*ax
+  }
+  const scale=speed/Math.max(1,length)
   // Damped velocity response. Forecasting uses the same acceleration history.
   if(!m.grounded||m.windup||input.jump){
     // Releasing movement in flight does not brake. Steering can only
@@ -226,16 +252,21 @@ export function stepMotor(m:Motor,input:MotorInput){
       m.vz+=dz*gain
     }
   }else{
-    const response=!length?10:strafe?19:14
-    m.ax+=((input.x*scale-m.vx)*response-2*m.ax)*response*dt
-    m.az+=((input.z*scale-m.vz)*response-2*m.az)*response*dt
+    const steering=strafe&&ahead>0&&Math.abs(across)<.1
+    const gain=Math.max(0,Math.min(1,(alignment+.42)/.88))
+    const brake=reversing&&Math.hypot(m.vx,m.vz)>.14
+    const drive=brake?0:scale*(follow||steering?gain*gain*(3-2*gain):1)
+    const response=!length?10:brake?17:strafe?19:14
+    const tx=follow?Math.sin(m.yaw)*length:input.x,tz=follow?Math.cos(m.yaw)*length:input.z
+    m.ax+=((tx*drive-m.vx)*response-2*m.ax)*response*dt
+    m.az+=((tz*drive-m.vz)*response-2*m.az)*response*dt
     m.vx+=m.ax*dt
     m.vz+=m.az*dt
     if(!length&&Math.hypot(m.vx,m.vz)<.015)m.vx=m.vz=m.ax=m.az=0
   }
   if(input.jump&&m.grounded&&!m.windup&&!m.crouched&&!m.carrying){
     m.windup=loadTicks+1
-    m.jumpSpeed=strafe?0:Math.max(0,m.vx*Math.sin(m.yaw)+m.vz*Math.cos(m.yaw))
+    m.jumpSpeed=Math.max(0,m.vx*Math.sin(m.yaw)+m.vz*Math.cos(m.yaw))
     m.runningJump=0
   }
   if(m.windup)m.windup--
@@ -248,9 +279,9 @@ export function stepMotor(m:Motor,input:MotorInput){
   // Resolve each axis separately so diagonal movement slides along walls.
   const x=m.x+m.vx*dt,z=m.z+m.vz*dt
   const limit=m.y+(m.grounded?stepHeight:0)
-  if(Math.abs(x)<=course.halfWidth-radius&&floor(m,x,m.z)<=limit)m.x=x
+  if(!blocked(x,m.z,radius)&&(!m.cover||Math.abs(x-wall.x)<=wall.width/2-.25)&&Math.abs(x)<=course.halfWidth-radius&&floor(m,x,m.z)<=limit)m.x=x
   else m.vx=m.ax=0
-  if(Math.abs(z)<=course.halfDepth-radius&&floor(m,m.x,z)<=limit)m.z=z
+  if(!blocked(m.x,z,radius)&&Math.abs(z)<=course.halfDepth-radius&&floor(m,m.x,z)<=limit)m.z=z
   else m.vz=m.az=0
   const surface=floor(m,m.x,m.z)
   m.vy-=gravity*dt
@@ -274,7 +305,7 @@ export function stepMotor(m:Motor,input:MotorInput){
 
 export function forecast(m:Motor,input:MotorInput,ticks:number){
   const future={...m}
-  const held={...input,jump:false,interact:false,vault:false}
+  const held={...input,jump:false,interact:false,vault:false,cover:false}
   for(let i=0;i<ticks;i++)stepMotor(future,i===0?input:held)
   return future
 }

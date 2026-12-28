@@ -45,7 +45,9 @@ a svg { width:16px; height:16px }
 a:hover { color:var(--gold) }
 h1 { display:flex; align-items:center; margin:2px 0; font-size:clamp(24px,2.6vw,42px); letter-spacing:-.055em; line-height:1 }
 h1::before { content:""; margin:0 .54em 0 .12em; background:var(--coral); width:.16em; height:.75em; transform:skew(-19deg); box-shadow:.24em 0 var(--coral) }
-nav, .telemetry, #diagnostics, #notice, #hint { background:var(--panel); border-radius:8px; box-shadow:0 3px 14px #05152a24 }
+.performance, nav, .telemetry, #diagnostics, #notice, #hint { background:var(--panel); border-radius:8px; box-shadow:0 3px 14px #05152a24 }
+.performance { position:absolute; top:100%; left:max(var(--edge),env(safe-area-inset-left)); transform:translateY(-50px); display:flex; padding:4px; gap:2px }
+.performance button { height:34px; padding:0 11px; font-size:13px }
 nav { display:flex; gap:2px; padding:4px }
 button { border:none; color:inherit; font:inherit; background:none; border-radius:5px; display:flex; align-items:center; justify-content:center; gap:7px; min-width:42px; height:42px; padding:0 12px; cursor:pointer; touch-action:none }
 @media (hover:hover) {
@@ -78,6 +80,9 @@ label { display:flex; gap:8px; align-items:center; min-height:36px; cursor:point
 input { margin:0; width:16px; height:16px; accent-color:var(--coral) }
 #notice, #hint { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); padding:12px 18px; max-width:90%; width:max-content; overflow-wrap:anywhere; pointer-events:none }
 #hint { top:72%; color:var(--gold) }
+@media(pointer:fine) and (min-width:901px) {
+  #hint { top:auto; bottom:calc(var(--edge) + 84px); left:var(--edge); transform:none; max-width:32vw }
+}
 .telemetry { display:flex; align-items:center; padding:14px 20px; gap:18px; font-variant-numeric:tabular-nums; white-space:nowrap }
 #speed { font-size:42px; line-height:1; letter-spacing:-.06em }
 .motion { width:166px; border-left:1px solid #ffffff40; padding-left:18px }
@@ -86,7 +91,7 @@ input { margin:0; width:16px; height:16px; accent-color:var(--coral) }
 .track { flex:1; height:4px; background:#ffffff40 }
 #progress { height:100%; transform-origin:left; background:var(--coral) }
 #phase { width:32px; text-align:right; color:var(--gold) }
-.guide { display:flex; justify-content:end; flex-wrap:wrap; gap:9px 15px; max-width:550px; font-size:13px; text-shadow:0 1px 4px #071932; margin-left:24px }
+.guide { display:flex; justify-content:end; flex-wrap:wrap; gap:9px 15px; max-width:650px; font-size:13px; text-shadow:0 1px 4px #071932; margin-left:24px }
 .guide span { white-space:nowrap }
 kbd { display:inline-block; border:1px solid #ffffff66; border-radius:4px; background:#0c1b31b3; padding:3px 6px; margin-right:2px; font:700 11px system-ui,sans-serif; min-width:22px; text-align:center }
 @media(max-width:900px) {
@@ -117,15 +122,21 @@ kbd { display:inline-block; border:1px solid #ffffff66; border-radius:4px; backg
 @media(pointer:coarse) {
   .guide { display:none }
   footer { display:block }
-  .touch { display:flex; justify-content:space-between; align-items:center }
+  .touch { display:flex; justify-content:space-between; align-items:center; gap:12px }
+  .performance kbd { display:none }
+  #pace::after { content:"›"; color:var(--gold) }
   #stick { display:grid; place-items:center; width:100px; height:100px; border:2px solid #ffffffa6; background:#0c1b3180; border-radius:50%; touch-action:none }
   #thumb { width:42px; height:42px; border-radius:50%; background:white; box-shadow:0 2px 5px #07193255 }
   .actions { display:grid; grid-template-columns:auto auto; gap:5px }
   .actions button { background:var(--panel); font-size:12px; padding:0 7px; height:46px }
   .actions button[aria-pressed=true], #jump { color:var(--ink); background:var(--coral) }
-  .telemetry { position:fixed; top:calc(max(var(--edge),env(safe-area-inset-top)) + 70px); left:max(var(--edge),env(safe-area-inset-left)); font-size:11px; padding:8px 10px }
+  .telemetry { position:fixed; top:calc(max(var(--edge),env(safe-area-inset-top)) + 128px); left:max(var(--edge),env(safe-area-inset-left)); font-size:11px; padding:8px 10px }
   #speed { font-size:26px }
   #clip { font-size:13px }
   .phase { margin-top:3px; font-size:9px }
-  #hint { top:auto; bottom:calc(112px + max(var(--edge),env(safe-area-inset-bottom))); transform:translateX(-50%); font-size:12px }
+  #hint { top:auto; bottom:calc(160px + max(var(--edge),env(safe-area-inset-bottom))); transform:translateX(-50%); font-size:12px }
+}
+@media(pointer:coarse) and (min-width:540px) {
+  .actions { grid-template-columns:repeat(3,auto) }
+  #hint { bottom:calc(112px + max(var(--edge),env(safe-area-inset-bottom))) }
 }
