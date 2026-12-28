@@ -1,7 +1,12 @@
 // node examples/locomotion/tools/cook.mjs <folder containing the original SOMA takes>
 import {readKimodo,extractStride,extractIdle,leftStrike,transition} from './kimodo.mjs'
 import {mkdirSync,writeFileSync,readFileSync} from 'node:fs'
-import {join} from 'node:path'
+import {dirname,join,resolve} from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {loadClipPack} from '@bungine/renderer/animation/clips'
+import {analyzeClip} from '@bungine/renderer/animation/diagnostics'
+import {gaits,captures} from '../gaits.ts'
+import {importGait} from './import-gait.mjs'
 import {createPose,forwardKinematics} from '@bungine/renderer/animation'
 import {MathUtils,Quaternion,Vector3} from 'three'
 import {buildClipPack,mirrorClip} from '../../../pipeline/animation-clips/src/index.ts'
@@ -83,7 +88,7 @@ function processTakes(){
     bones:joints.filter(n=>n.startsWith('Left')).map(n=>[n,n.replace('Left','Right')]),
     curves:[['leftPlant','rightPlant']]
   }
-  function append(name,take,speed,angle=0,mirror=false){
+  function append(name,take,speed,angle=0,mirror=false,role='action'){
     const {frames,rotations,roots,contacts}=take
     const direction=new Quaternion().setFromAxisAngle(new Vector3(0,1,0),angle)
     const duration=(frames-1)/30*(speed?take.speed/speed:1)
@@ -120,21 +125,18 @@ function processTakes(){
       // Keep the same channel order on both sides for reproducible clip signatures.
       clip.tracks=tracks.map(t=>reflected.tracks.find(r=>r.name===t.name&&r.path===t.path))
     }
-    entries.push({clip,metadata:{x:(mirror?-1:1)*Math.sin(angle)*speed,z:Math.cos(angle)*speed}})
+    entries.push({clip,metadata:{role,x:(mirror?-1:1)*Math.sin(angle)*speed,z:Math.cos(angle)*speed}})
   }
   function take(id,minSeconds,maxSeconds){
     const stride=extractStride(readKimodo(join(source,id)),{minSeconds,maxSeconds})
     console.log(id,stride.start,stride.end,stride.speed.toFixed(2))
     return stride
   }
-  append('Ready',extractIdle(readKimodo(join(source,'idle'))),0)
-  append('Walk',leftStrike(take('mb-walk',.85,1.32)),1.6)
-  append('Jog',cleanLimbs(leftStrike(take('mb-jog',.58,.94))),3.15)
-  append('Sprint',cleanLimbs(leftStrike(take('mb-sprint/252',.4,.85))),5.55)
-  const lateral=take('shuffle',.5,1.2)
-  append('Step left',leftStrike(lateral),1.75,Math.PI/2)
-  append('Step right',leftStrike(lateral,true),1.75,Math.PI/2,true)
-  append('Backpedal',leftStrike(take('back',.55,1.16)),3.1,Math.PI)
+  append('Ready',extractIdle(readKimodo(join(source,'idle'))),0,0,false,'idle')
+  for(const {name,take:id,seconds,speed,angle,mirror,clean} of captures){
+    const stride=leftStrike(take(id,...seconds),mirror)
+    append(name,clean?cleanLimbs(stride):stride,speed,angle,mirror,'gait')
+  }
   // Remove the source centre-of-mass flight. The motor supplies gravity and
   // horizontal travel while the take retains the hips' movement around it.
   for(const [id,name,speed] of [['idle','Standing jump',0],['walk','Walking jump',1.6],
@@ -160,15 +162,28 @@ function processTakes(){
     append(name+' L',clip,0)
     append(name+' R',clip,0,0,true)
   }
-  return buildClipPack(rig,entries)
+  return entries
 }
 const file=new URL('strides.bin',target)
-const bytes=source?processTakes():new Uint8Array(readFileSync(file))
+// Rebuild only authored additions. Never discard the bundled captures or one-shots.
+const entries=source?processTakes():loadClipPack(readFileSync(file),rig).filter(e=>!e.metadata.custom)
+const folder=dirname(fileURLToPath(new URL('../gaits.ts',import.meta.url)))
+for(const gait of gaits){
+  if(!gait.name.trim()||entries.some(e=>e.clip.name===gait.name))throw Error('Missing or duplicate gait name: '+gait.name)
+  const {clip,metadata}=await importGait({...gait,source:resolve(folder,gait.source)})
+  const {x,z}=metadata
+  const issues=analyzeClip(rig,clip,{loop:true,floor:0,placement:t=>({position:[x*t,0,z*t]}),
+    contacts:['Left','Right'].map((side,i)=>({bone:side+'ToeBase',curve:rig.curves[i],offset:[0,-.03,.014]}))})
+  const counts=Object.entries(Object.groupBy(issues,i=>i.kind)).map(([kind,list])=>list.length+' '+kind)
+  console.log(clip.name,counts.join(', ')||'No diagnostic warnings')
+  entries.push({clip,metadata:{role:'gait',custom:true,x,z}})
+}
+const bytes=buildClipPack(rig,entries)
 const strides=unpack(bytes).filter(isLoop)
 const database=buildMotionDatabase(rig,schema,strides.map(({clip,x,z})=>({
   clip,loop:true,travel:(_,h)=>({position:[x*h,0,z*h],facing:[0,1]})
 })),60)
 const db=loadMotionDatabase(database,rig,strides.map(s=>s.clip))
 console.log(db.size,'searchable frames')
-if(source)writeFileSync(file,bytes)
+writeFileSync(file,bytes)
 writeFileSync(new URL('strides.bmm',target),database)

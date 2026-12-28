@@ -39,7 +39,7 @@ The example owns the motor, controls, camera, rig and contact adjustments. It pr
 
 On Node 24+, `npm run analyze:locomotion` writes ranked incidents, interactive curves and five-frame pose strips with skeleton overlays and PNG export under `.artifacts/locomotion/`. Append `-- --stress` for turns, taps, stops and stairs or `-- --scenario stairs-up --trace` for a full stage trace. Support, balance, overlap and likely causes are estimates. Floor depth includes stair edges.
 
-The example includes its cleaned animation data. MotionBricks supplied the forward gaits, starts, stops and four jump takes. Kimodo supplied the standing pose, lateral and backward travel and source poses for MotionBricks. On Node 24+, run `node examples/locomotion/tools/cook.mjs` to rebuild the search table from the included clips. The optional source directory argument is for replacing the takes with new SOMA30 exports.
+The example includes its cleaned animation data. MotionBricks supplied the forward gaits, starts, stops and four jump takes. Kimodo supplied the standing pose, lateral and backward travel and source poses for MotionBricks. To add a runner gait, declare one in-place GLB or glTF cycle and its [left, forward] velocity in metres per second in `examples/locomotion/gaits.ts`. Run `npm run cook:locomotion` on Node 24+, then `npm run analyze:locomotion -- --gait "Diagonal jog"` with your clip name. Only regenerating the base captures needs the original SOMA30 directory.
 
 In Lighting Lab, compare **Placement AO** with the baseline to see contact shading around fixed objects under identical live lighting. The included atlas uses one byte per texel. Regenerate it with `npm run bake:ao` on Node 24+.
 

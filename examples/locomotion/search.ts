@@ -13,9 +13,13 @@ export function createSearch(library:Stride[],table:Uint8Array){
   let indexed:typeof linear|undefined
   const player=createAnimator(rig),candidate=createPose(rig)
   const contactPhase=createContactPhase(rig,[{curve:'leftPlant',phase:0},{curve:'rightPlant',phase:.5}])
-  const ready=loops[0]
-  const forward=(s:Stride)=>s.z>0&&s.x===0
-  const cycling=(s:Stride)=>s!==ready&&isLoop(s)
+  const idle=loops.filter(s=>s.role==='idle'),ready=idle[0]
+  if(idle.length!==1)throw Error('Expected one idle loop')
+  const forward=(s:Stride)=>s.z>0&&Math.abs(s.x)<.001
+  const straight=loops.filter(forward)
+  if(!straight.length)throw Error('Expected a forward gait')
+  const closest=(speed:number)=>straight.reduce((a,b)=>Math.abs(a.z-speed)<=Math.abs(b.z-speed)?a:b)
+  const cycling=(s:Stride)=>s.role==='gait'
   // Moving loops share a left strike at phase zero.
   const fade=createCrossfade(player,ready,{loop:isLoop,synchronized:cycling})
   const {current}=fade
@@ -35,7 +39,7 @@ export function createSearch(library:Stride[],table:Uint8Array){
   function transfer(name:string,frame:number){
     let best=Infinity,winner=ready,at=0
     for(const s of library){
-      if(!s.clip.name.startsWith(name+' '))continue
+      if(isLoop(s)||!s.clip.name.startsWith(name+' '))continue
       for(let i=frame-3;i<=frame+3;i++){
         player.sample(s.clip,i/30,candidate,{loop:false})
         let cost=.018*(i-frame)**2
@@ -67,7 +71,7 @@ export function createSearch(library:Stride[],table:Uint8Array){
     fade.advance(dt,rate)
     // Begin unwinding into the landing stride before the feet descend.
     if(m.vault!==null&&m.vaultTick===Math.floor(m.vaultTicks/2)&&m.vaultSpeed>.65){
-      const gait=loops.find(s=>s.clip.name===(m.vaultSpeed<2.4?'Walk':m.vaultSpeed<4.35?'Jog':'Sprint'))!
+      const gait=closest(m.vaultSpeed)
       const duration=gait.clip.duration
       const strike=vaultSide===1?.52:0
       const remaining=(m.vaultTicks-m.vaultTick)*dt
@@ -75,7 +79,7 @@ export function createSearch(library:Stride[],table:Uint8Array){
       cuts++
     }
     const active=fade.entry
-    if(free&&!drive&&driving&&lastSpeed>1.9&&(forward(active)||active.clip.name.startsWith('Start')))
+    if(free&&!drive&&driving&&lastSpeed>1.9&&(forward(active)||!isLoop(active)&&active.clip.name.startsWith('Start')))
       transfer(lastSpeed>4.25?'Sprint stop':'Jog stop',10)
     else if(free&&drive&&!driving&&!input.walk&&!strafe&&lastSpeed<.1&&active===ready&&
       input.x*Math.sin(m.yaw)+input.z*Math.cos(m.yaw)>.7)
@@ -84,7 +88,7 @@ export function createSearch(library:Stride[],table:Uint8Array){
     driving=drive
     const {entry:stride,time}=fade
     const once=!isLoop(stride)
-    const starting=stride.clip.name.startsWith('Start')
+    const starting=once&&stride.clip.name.startsWith('Start')
     const handoff=once&&(starting&&(strafe||input.walk||speed<.03)||starting!==drive||!free||time>=stride.clip.duration-.19)
     if(((ticks++%4===0&&!once&&fade.progress===1)||resume||handoff)&&m.grounded&&!m.windup){
       // Predict held controls with the actual collision and acceleration rules.
@@ -126,6 +130,10 @@ export function createSearch(library:Stride[],table:Uint8Array){
           }
           if(coast)return true
           if(matchPhase&&!inPhaseWindow(candidatePhase,phase,.08))return false
+          // Diagonals compete with the cardinal loops only in the matching quadrant.
+          if(Math.abs(gait.x)>.001&&Math.abs(gait.z)>.001){
+            return strafe&&gait.x*across>0&&gait.z*ahead>0
+          }
           if(lateral)return shifting?Math.abs(gait.x)>.1:gait.x*across>0
           if(strafe&&ahead<0)return gait.z<0
           return forward(gait)&&gait.z>minimum

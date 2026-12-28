@@ -1,9 +1,10 @@
 import {closeSync,mkdirSync,openSync,readFileSync,writeFileSync} from 'node:fs'
 import {resolve,relative} from 'node:path'
 import {parseArgs} from 'node:util'
+import {createAnimator,createPose} from '@bungine/renderer/animation'
 import {createMotionAnalysis} from '@bungine/renderer/animation/diagnostics'
 import {unpack} from '../library.ts'
-import {createMotor,dt,ground,stepMotor} from '../motor.ts'
+import {course,createMotor,dt,ground,stepMotor} from '../motor.ts'
 import {createPlayback} from '../playback.ts'
 import {createLabMonitor} from '../monitor.ts'
 import {rig,sides} from '../rig.ts'
@@ -13,16 +14,18 @@ import {createMetrics} from './metrics.mjs'
 import {report} from './report.mjs'
 
 const {values:args,positionals}=parseArgs({allowPositionals:true,options:{
-  stress:{type:'boolean'},scenario:{type:'string'},trace:{type:'boolean'}
+  stress:{type:'boolean'},scenario:{type:'string'},gait:{type:'string'},trace:{type:'boolean'}
 }})
-const names=args.stress?Object.keys(scenarios):[args.scenario??'course']
-if(positionals.length>1||args.stress&&args.scenario||!Object.hasOwn(scenarios,names[0])){
-  throw Error('Choose --stress or --scenario '+Object.keys(scenarios).join('|'))
+const preview=args.gait!==undefined
+const names=args.stress?Object.keys(scenarios):[args.gait??args.scenario??'course']
+if(positionals.length>1||[args.stress,args.scenario,args.gait].filter(v=>v!==undefined).length>1||
+  !preview&&!Object.hasOwn(scenarios,names[0])){
+  throw Error('Choose --gait NAME, --stress or --scenario '+Object.keys(scenarios).join('|'))
 }
 const output=resolve(positionals[0]??'.artifacts/locomotion')
 const folder=name=>resolve(output,names.length===1||name==='course'?'.':name)
 const read=ext=>readFileSync(new URL('../../../public/locomotion/strides.'+ext,import.meta.url))
-const library=unpack(read('bin')),database=read('bmm')
+const library=unpack(read('bin')),database=preview?null:read('bmm')
 const contacts=sides.map(name=>({name,probes:sole.map(([toe,y,z])=>({
   bone:name+(toe?'ToeBase':'Foot'),offset:[0,y,z]
 }))}))
@@ -48,18 +51,53 @@ function rank(issues,frames){
   return incidents.sort((a,b)=>b.score-a.score||a.frame-b.frame)
 }
 
+function gaitPreview(name,m){
+  const gaits=library.filter(s=>s.role==='gait'),stride=gaits.find(s=>s.clip.name===name)
+  if(!stride)throw Error('Choose --gait '+gaits.map(s=>s.clip.name).join('|'))
+  const {clip,x,z}=stride,bound=createAnimator(rig).bind(clip),pose=createPose(rig)
+  m.vx=x
+  m.vz=z
+  // Stay on the flat grid east of the course, even when travelling left.
+  const start=course.halfWidth+Math.max(0,-2*x*clip.duration)
+  return {
+    pose,
+    planted:()=>true, // Only the recorded plant curves gate contacts, without foot locks.
+    stats:()=>({Cuts:0}),
+    status:()=>({clip:name}),
+    crate:()=>({x:m.crateX,y:m.crateY,z:m.crateZ,yaw:m.crateYaw}),
+    advance(frame,observe,stage){
+      const time=frame*dt
+      if(time>=2*clip.duration)return false
+      m.x=start+x*time
+      m.z=z*(time-clip.duration)
+      bound.sample(time,pose,{loop:true})
+      stage('clip',pose)
+      return true
+    }
+  }
+}
+
+function scenarioReplay(name,m){
+  const next=scenarios[name](m),playback=createPlayback(library,database)
+  return {...playback,advance(frame,observe,stage){
+    const input=next(m)
+    if(!input)return false
+    stepMotor(m,input)
+    playback.step(m,input,true,observe,stage)
+    return true
+  }}
+}
+
 function replay(scenario){
-  const m=createMotor(),next=scenarios[scenario](m),playback=createPlayback(library,database)
+  const m=createMotor(),playback=preview?gaitPreview(scenario,m):scenarioReplay(scenario,m)
   const metrics=createMetrics(),frames=[],poses=[],issues=[],monitor=createLabMonitor(issue=>issues.push(issue))
   const motion=createMotionAnalysis(rig,{bones:rig.names.slice(0,30),root:'Hips',floor:ground,contacts})
   const dir=folder(scenario)
   mkdirSync(dir,{recursive:true})
   const trace=args.trace?openSync(resolve(dir,'stages.ndjson'),'w'):null
   try{
-    for(let input;input=next(m);){
+    while(playback.advance(frames.length,monitor.begin(),motion.stage)){
       const frame=frames.length
-      stepMotor(m,input)
-      playback.step(m,input,true,monitor.begin(),motion.stage)
       const {x,y,z,yaw}=m
       const walking=m.grounded&&m.vault===null&&!m.clamber&&m.runningJump<0&&!m.windup&&
         (m.crouched||Math.hypot(m.vx,m.vz)<1.8)
