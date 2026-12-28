@@ -14,7 +14,7 @@ The [MIT licence](LICENSE) covers Bungine code and documentation. It excludes th
 | `@bungine/renderer/animation` | Skeletons, clips, blending, inertialization, retargeting, basic IK and in-memory motion matching |
 | `@bungine/renderer/animation/matching` | Loading and searching motion databases built offline |
 | `@bungine/renderer/animation/contacts` | Rigid or compliant contacts with bounded slide and swivel |
-| `@bungine/renderer/animation/ik` | Terrain adaptation, limb reach, bend direction, pelvis height and pivots |
+| `@bungine/renderer/animation/ik` | Support probes, terrain adaptation, limb reach, bend direction, pelvis height and pivots |
 | `@bungine/renderer/animation/transitions` | Contact-aware phase selection and synchronized crossfades |
 | `@bungine/renderer/animation/clips` | Decoding rig-specific clip packs |
 | `@bungine/renderer/animation/limits` | Inspecting and enforcing joint rotation limits |

@@ -1,9 +1,45 @@
 import {applyJointLimits} from './limits.ts'
 import {solveTwoBoneIK,type Vec3,type Bone} from './rig.ts'
 import {createPose,interpolateRotation,type Pose,type Skeleton} from './core.ts'
-import {multiply} from './math.ts'
+import {multiply,rotate} from './math.ts'
 
 export {pivotContact} from './pivot.ts'
+
+/** Find the first lowest bone-local probe along a model-space normal.
+ * Supply the result of forwardKinematics. Distance is signed from the origin. */
+export function supportContact(model:Pose,probes:readonly {bone:Bone,offset:Vec3}[],normal:Vec3=[0,1,0]):
+  {distance:number,point:Vec3,index:number}{
+  const length=Math.hypot(...normal)
+  if(normal.length!==3||!length||!Number.isFinite(length))throw new RangeError('Invalid support normal')
+  if(!probes.length)throw new RangeError('Expected at least one support probe')
+  const nx=normal[0]/length,ny=normal[1]/length,nz=normal[2]/length
+  const {skeleton,translations:t,rotations:q,scales:s}=model
+  const local=new Float32Array(3)
+  let distance=Infinity,index=-1
+  const point:[number,number,number]=[0,0,0]
+  for(let i=0;i<probes.length;i++){
+    const {bone,offset}=probes[i]
+    const joint=typeof bone==='number'?bone:skeleton.index(bone)
+    if(!Number.isInteger(joint)||joint<0||joint>=skeleton.names.length)throw new RangeError(`Unknown bone ${bone}`)
+    if(offset.length!==3)throw new RangeError('Invalid support offset')
+    const start=3*joint
+    if(!(s[start]>0&&s[start]===s[start+1]&&s[start]===s[start+2]))throw new RangeError('Invalid support scale')
+    local.set(offset)
+    rotate(local,0,q,4*joint,local,0)
+    const j=3*joint,scale=s[j]
+    const x=t[j]+scale*local[0],y=t[j+1]+scale*local[1],z=t[j+2]+scale*local[2]
+    const projection=x*nx+y*ny+z*nz
+    if(!Number.isFinite(projection))throw new RangeError(`Invalid support probe ${i}`)
+    if(projection<distance){
+      distance=projection
+      index=i
+      point[0]=x
+      point[1]=y
+      point[2]=z
+    }
+  }
+  return {distance,point,index}
+}
 
 /** Sample a world height field under a contact. Return the vertical offset
  * from the ground at the body and a unit normal in the body's yaw frame.

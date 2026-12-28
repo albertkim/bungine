@@ -63,6 +63,8 @@ Search scans the database. Pick relevant joints and a search cadence that fits t
 
 ## Stride and contact correction
 
+Call `supportContact(forwardKinematics(pose), probes, normal)` from `@bungine/animation/ik` with one or more `{ bone, offset }` probes. Offsets are bone-local. The result gives the model-space `point` with the smallest signed `distance` from the origin along the normalized model-space normal (default +Y). The first probe wins ties and supplies the zero-based `index`.
+
 Use `warpStride(point, origin, { heading, yaw, maxYaw, scale, scaleRange })` from `@bungine/animation/warping` on a model-space limb target. It clamps the stride multiplier to `[min, max]` along the authored heading, preserves width and height, then turns the offset about the origin by the requested relative yaw up to `maxYaw`.
 
 Create one `createContactLock(options)` from `@bungine/animation/contacts` per effector. Call `update(point, origin, yaw, signal, dt, lever)` with the animated world point, reach origin and effector heading. Blend toward `anchor` and add `swivelDelta` to the heading using the returned `weight`. Turn release uses `headingDelta` from the original plant.
