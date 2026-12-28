@@ -21,8 +21,9 @@ const lightingVariants=[
 ]
 if(id==='lighting')for(const option of lightingVariants)variant.add(option)
 if(id==='redwood')variant.add(new Option('Stream fine maps (1 slot)','streaming'))
-variant.value=url.searchParams.get('variant')??'default'
-if(variant.selectedIndex<0)variant.selectedIndex=0
+const initialVariant=id==='lighting'?'baked':'default'
+variant.value=url.searchParams.get('variant')??initialVariant
+if(variant.selectedIndex<0)variant.value=initialVariant
 variant.onchange=()=>{
   url.searchParams.set('variant',variant.value)
   location.assign(url)
@@ -61,7 +62,7 @@ scene.value=id
 scene.onchange=()=>{
   url.searchParams.set('scene',scene.value)
   url.searchParams.delete('shot')
-  if(variant.value==='streaming'||lightingVariants.some(option=>option.value===variant.value))url.searchParams.delete('variant')
+  url.searchParams.delete('variant')
   location.assign(url)
 }
 

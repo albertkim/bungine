@@ -40,7 +40,7 @@ The example includes its cleaned animation data. MotionBricks supplied the forwa
 
 In Lighting Lab, compare **Placement AO** with the baseline to see contact shading around fixed objects under identical live lighting. The included atlas uses one byte per texel. Regenerate it with `npm run bake:ao` on Node 24+.
 
-Choose **Baked lighting** to load the included lightmaps and directional diffuse probes. The wall strips cast baked shadows in this variant. The sun and overhead spotlight stay live. The baseline keeps the strips live without strip shadows. Use Node 24+ and `npm run bake:lighting` only when regenerating this sample. The optional offline baker lives under `pipeline/lightmap-baker` and stays out of the renderer package.
+Lighting Lab opens with **Baked lighting** for the wall strips and diffuse probes. The sun and overhead spotlight stay live. **Baseline** keeps the strips live without strip shadows. Rebuild the sample with Node 24+ and `npm run bake:lighting`. Switching scenes resets the comparison. Grasslands and Forest start on **Baseline** with their authored occlusion. Locomotion Lab adapts resolution during playback when GPU timing is available.
 
 Choose a scene, camera preset, motion mode and comparison variant. Run benchmark warms up for 3 seconds and measures the next 10 seconds. Keep the tab visible. Export JSON saves raw frame intervals, GPU timestamp samples, camera, render settings, memory breakdown, draw statistics and browser details.
 
