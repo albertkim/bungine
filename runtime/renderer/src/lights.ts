@@ -136,7 +136,22 @@ function packLights(lights:LocalLight[],fixed?:Float32Array){
     ],stride*i)
   }
   if(fixed)records.set(fixed)
-  return {records,masks,origin,scale,words,sources,lights}
+  return {records,masks,origin,scale,words,sources,lights,faceMasks:sources.map(shadowFaces)}
+}
+
+// A face fits inside the cone through its corners. Include the maximum
+// receiver bias at localNear so a biased lookup cannot cross into a skipped tile.
+const faceAngle=Math.acos(1/Math.sqrt(3))+Math.asin(.004/.025)
+function shadowFaces(light:LocalLight){
+  if(light.kind!=='spot')return 63
+  const limit=Math.cos(faceAngle+light.outer!*Math.PI/180)-1e-5
+  let mask=0
+  for(let axis=0;axis<3;axis++){
+    const d=light.direction![axis]
+    if(d>=limit)mask|=1<<axis
+    if(-d>=limit)mask|=1<<(axis+3)
+  }
+  return mask
 }
 
 export function faceSize(count:number){
@@ -177,7 +192,7 @@ export function changedShadows(lights:readonly LocalLight[],before:readonly Draw
   if(!lights.length)return dirty
   let i=0
   for(;i<before.length&&i<after.length&&before[i].id===after[i].id;i++){
-    if(sameCaster(before[i],after[i]))continue
+    if((before[i].lod??0)===(after[i].lod??0)&&sameCaster(before[i],after[i]))continue
     touch(before[i])
     touch(after[i])
   }
@@ -194,7 +209,7 @@ export function changedShadows(lights:readonly LocalLight[],before:readonly Draw
     const b=after[i]
     const a=previous.get(b.id)
     previous.delete(b.id)
-    if(a&&sameCaster(a,b))continue
+    if(a&&(a.lod??0)===(b.lod??0)&&sameCaster(a,b))continue
     if(a)touch(a)
     touch(b)
   }
@@ -260,7 +275,7 @@ export async function createLights(device:GPUDevice,ltc:boolean,liveLights?:(lig
     const persistentChanged=!prevLights||prevLights.length!==lights.length||lights.some((l,i)=>!sameLight(l,prevLights![i]))
     const probeChanged=persistentChanged&&(!prevLights||prevLights.length!==lights.length||lights.some((l,i)=>!sameLight(l,prevLights![i],true)))
     const edited=persistentChanged||!prevTransient||flashes.length!==prevTransient.length||flashes.some((l,i)=>!sameLight(l,prevTransient![i]))
-    const old=clusters.sources
+    const old=clusters.sources,oldMasks=clusters.faceMasks
     if(edited){
       // Only persistent lights participate in baked-light validation and captures.
       const fixed=persistentChanged?clusterLights(liveLights?liveLights(lights):lights):persistent
@@ -310,14 +325,14 @@ export async function createLights(device:GPUDevice,ltc:boolean,liveLights?:(lig
     const baseDirty=new Set<number>()
     sources.forEach((l,i)=>{
       const previous=old[i]
-      if(resized||prevGeometry!==geometry||i>=persistent.sources.length||!previous||l.id!==previous.id||
+      if(resized||prevGeometry!==geometry||!previous||l.id!==previous.id||oldMasks[i]!==clusters.faceMasks[i]||
         l.mobility!==previous.mobility||l.range!==previous.range||l.p.some((v,k)=>v!==previous.p[k])){
         baseDirty.add(i)
         dirty.add(i)
       }
     })
     prevGeometry=geometry
-    return {dirty,baseDirty,sources,size:fSize,layers,texture:atlas!,resized,probeChanged,emitters:clusters.lights}
+    return {dirty,baseDirty,sources,faceMasks:clusters.faceMasks,size:fSize,layers,texture:atlas!,resized,probeChanged,emitters:clusters.lights}
   }
   return {
     entries,

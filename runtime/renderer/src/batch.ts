@@ -101,10 +101,14 @@ export function classifyCasters<D extends Draw>(plan:Plan<D>,transmits:(draw:D,s
 }
 
 // Check if a plan has any uncached (moving/swaying) batches matching the pass criteria.
-export function hasDynamicBatches(plan:Plan,options:{foliage?:boolean,inside?:(bounds:Extents)=>boolean,staticBendMax?:number}={}){
+export function hasDynamicBatches(plan:Plan,options:{foliage?:boolean,inside?:(bounds:Extents)=>boolean,staticBendMax?:number,trackRevisions?:boolean}={}){
   const bendMax=options.staticBendMax??0
   for(const b of plan.batches){
     if((b.shadowMotion??0)<=bendMax)continue
+    // The moving draw diff already sees a mirrored pose revision. A shader
+    // wind displacement or an unmirrored mesh update still requires a pass.
+    if(options.trackRevisions&&b.shadowMotion===Infinity&&b.mesh?.revision!==undefined&&!b.mesh.vegetation?.bend&&
+      b.items.every(d=>d.revision===b.mesh!.revision))continue
     if(options.foliage!==undefined&&!!b.foliage!==options.foliage)continue
     if(b.bounds&&options.inside&&!options.inside(b.bounds))continue
     return true

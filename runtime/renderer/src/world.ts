@@ -273,7 +273,7 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
   }
   let lastFixed:Plan|undefined,localFixed:Plan|undefined
   const faceData=new Float32Array(80)
-  let localLayers:{source:LocalLight,size:number,animated:boolean,movingDeformer:boolean,stationary:boolean,refresh:boolean,texture?:GPUTexture}[]=[]
+  let localLayers:{source:LocalLight,size:number,faceMask:number,animated:boolean,movingDeformer:boolean,stableFrames:number,stationary:boolean,refresh:boolean,texture?:GPUTexture}[]=[]
   type Inputs={encoder:GPUCommandEncoder,dynamic:Plan,offset:number,movingOffset:number}
   type Atlas=ReturnType<Awaited<ReturnType<typeof createLights>>['update']>
   function renderShadows(inputs:Inputs & {
@@ -397,8 +397,8 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
       if(changed||baseDirty.size||localLayers.length!==sources.length){
         const previous=new Map(localLayers.map(layer=>[layer.source.id,layer]))
         localLayers=sources.map((source,i)=>{
-          const old=previous.get(source.id)
-          const reuse=old&&!changed&&source.mobility===old.source.mobility&&old.size===size&&
+          const old=previous.get(source.id),faceMask=atlas.faceMasks[i]
+          const reuse=old&&!changed&&old.faceMask===faceMask&&source.mobility===old.source.mobility&&old.size===size&&
             source.range===old.source.range&&source.p.every((v,k)=>v===old.source.p[k])
           if(reuse&&(!baseDirty.has(i)||old.texture)){
             previous.delete(source.id)
@@ -411,19 +411,28 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
           const stationary=(source.mobility==='stationary'||source.mobility==='static')&&localFixed.batches.some(b=>!b.shadowMotion&&(!b.bounds||inside(b.bounds)))
           const texture=stationary&&old?.size===size?old.texture:undefined
           if(texture)previous.delete(source.id)
-          return {source,size,animated,movingDeformer:false,stationary,refresh:true,texture}
+          return {source,size,faceMask,animated,movingDeformer:false,stableFrames:0,stationary,refresh:true,texture}
         })
         for(const layer of previous.values())layer.texture?.destroy()
       }
       let moving=localMoving
-      if(sources.length&&hasDynamicBatches(dynamic))moving??=localCasters(dynamic)
+      if(sources.length&&hasDynamicBatches(dynamic,{trackRevisions:true}))moving??=localCasters(dynamic)
       for(let i=0;i<localLayers.length;i++){
         const layer=localLayers[i]
         const {p,range}=layer.source
         // Wind can reach a light even when the rest pose lies outside its range.
-        const deformed=!!moving&&hasDynamicBatches(moving,{inside:localVolume(p,range)})
+        const deformed=!!moving&&hasDynamicBatches(moving,{inside:localVolume(p,range),trackRevisions:true})
         if(layer.animated||layer.movingDeformer||deformed)dirty.add(i)
         layer.movingDeformer=deformed
+        // Wait through a repeated simulation tick before allocating depth
+        // for a stopped moving light. A new projection resets this layer.
+        if(layer.source.mobility!=='static'&&layer.source.mobility!=='stationary'&&layer.stableFrames<3){
+          layer.stableFrames++
+          if(layer.stableFrames===3){
+            const inside=localVolume(p,range)
+            layer.stationary=localFixed!.batches.some(b=>!b.shadowMotion&&(!b.bounds||inside(b.bounds)))
+          }
+        }
       }
       stats.localShadowUpdates=dirty.size
       if(!dirty.size)return
@@ -440,6 +449,7 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
             view:atlas.layers[layer],depthClearValue:1,depthLoadOp:cacheable===false?'load':'clear',depthStoreOp:'store'
           }})
           for(let f=0;f<6;f++){
+            if(!(state.faceMask&(1<<f)))continue
             const inside=localVolume(source.p,source.range,f)
             const index=layer*6+f
             let face=faces.get(index)

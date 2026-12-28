@@ -183,6 +183,7 @@ fn spotScatter(light:LocalEmitter,ray:vec3f,distanceToSurface:f32)->vec3f{
     if(relative>=1.){continue;}
     let dir=delta*inverseSqrt(d2);
     let cone=smoothstep(light.axisOuter.w,light.acrossInner.w,dot(dir,axis));
+    if(cone<=0.){continue;}
     let falloff=1.-relative*relative;
     let phase=.00065+.0025*pow(max(0.,-dot(ray,dir)),4.);
     var visibility=1.;

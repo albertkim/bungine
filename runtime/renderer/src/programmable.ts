@@ -1,4 +1,5 @@
 export {createWorldRenderer} from './world'
+export {snapshotCaster,sameCaster} from './lights'
 export {batch,boundCasters,sunVolume,localCasters,shadowBatches,type Plan} from './batch'
 export {colorAttachment} from './reflections'
 export {materialMaps} from './maps'
