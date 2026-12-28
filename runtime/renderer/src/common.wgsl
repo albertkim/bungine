@@ -101,8 +101,7 @@ fn surfaceNormal(n:vec3f,eye:vec3f,response:SurfaceResponse)->vec3f {
 
 // lights
 
-fn localClip(p:vec3f,i:u32)->vec4f{
-  if(objects[i].tint.a>0.){return vec4f(0.,0.,-1.,1.);}
+fn localClip(p:vec3f)->vec4f{
   let delta=p-frame.eye.xyz;
   let face=u32(frame.eye.w);
   let axis=face%3u;
@@ -111,7 +110,7 @@ fn localClip(p:vec3f,i:u32)->vec4f{
 }
 
 @vertex fn localCaster(@builtin(vertex_index) v:u32,@builtin(instance_index) i:u32)->@builtin(position) vec4f{
-  return localClip(cube(v,i).world,i);
+  return localClip(cube(v,i).world);
 }
 
 fn localVisibility(delta:vec3f,layer:i32)->f32{
@@ -175,7 +174,7 @@ fn spotScatter(light:LocalEmitter,ray:vec3f,distanceToSurface:f32)->vec3f{
     if(light.emissionShadow.w>0.){visibility=localVisibility(delta,i32(light.halfSize.z));}
     integral+=cone*falloff*falloff*visibility*phase*fogTransmission(ray.y,t)*d2/(d2+.06);
   }
-  return light.emissionShadow.rgb*(integral*step/r)*light.halfSize.w;
+  return localEmission(light)*(integral*step/r)*light.halfSize.w;
 }
 
 // Illuminate the existing front face only within the fixture's lens volume.
@@ -196,7 +195,7 @@ fn lensEmission(world:vec3f,normal:vec3f,pixel:f32)->vec3f{
     let uv=vec2f(dot(offset,across),dot(offset,cross(across,axis)));
     let edge=abs(uv)-.5*lens.xy;
     let mask=1.-smoothstep(-pixel,pixel,max(edge.x,edge.y));
-    result+=light.emissionShadow.rgb*(mask*.035);
+    result+=localEmission(light)*(mask*.035);
   }
   return result;
 }

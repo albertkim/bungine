@@ -8,7 +8,7 @@ import {lightBasis,type fitSun} from './light'
 import type {Camera,Lighting} from './api'
 import {createIrradiance} from './irradiance'
 import type {MeshLibrary} from './mesh'
-import {createLights} from './lights'
+import {createLights,type LocalLight} from './lights'
 import type {RenderStats} from './api'
 import {geometryCache,meshLayout,localCasters,localVolume,sunVolume,hasDynamicBatches,type Plan} from './batch'
 import {createQuality} from './quality'
@@ -80,7 +80,8 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
   const cache=geometryCache(device,graphics.geometryBudgetMiB*1048576)
   const stats:RenderStats={
     probeCaptures:0,worldCalls:0,shadowCalls:0,shadowTriangles:0,
-    localShadowUpdates:0,localShadowTriangles:[],triangles:0,scale:1,meshes:0
+    sunShadowTriangles:0,localShadowUpdates:0,localShadowRestores:0,localShadowRebuilds:0,
+    localShadowTriangles:[],triangles:0,scale:1,meshes:0
   }
   let disposed=false
   let failure:string|undefined
@@ -271,6 +272,8 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
     faces.clear()
   }
   let lastFixed:Plan|undefined,localFixed:Plan|undefined
+  const faceData=new Float32Array(80)
+  let localLayers:{source:LocalLight,size:number,animated:boolean,movingDeformer:boolean,stationary:boolean,refresh:boolean,texture?:GPUTexture}[]=[]
   type Inputs={encoder:GPUCommandEncoder,dynamic:Plan,offset:number,movingOffset:number}
   function shadows(inputs:Inputs,fixed:Plan,takeStart:()=>GPURenderPassTimestampWrites|undefined){
     let shadowCalls=0
@@ -351,7 +354,7 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
         cascade(inputs,distantMap,distantMap.createView({dimension:'2d',arrayLayerCount:1}),midLayer,sunVolume(mid),midBox,midMesh,undefined,texel*1.1)
       }else middleDepth.prepare(uniforms,false,false)
 
-      if((changed||resizeDistant)&&distantMap&&distantFit){
+      if((changed||resizeDistant||fixed.hasRevisedMeshes)&&distantMap&&distantFit){
         const {across:fa,up:fu,sun:fs,center:at,width:fw,height:fh,depth:fd}=distantFit
         const project=(v:number[])=>v.reduce((sum,val,i)=>sum+val*at[i],0)
         const far=uniforms.slice()
@@ -371,38 +374,105 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
       canopyShadows(encoder,inputs.offset,canopyShafts,changed)
 
     }
-    function local(atlas:ReturnType<Awaited<ReturnType<typeof createLights>>['update']>,objects:GPUBuffer,maskMaps:()=>GPUBindGroupEntry[],localMoving?:Plan){
-      const {encoder,dynamic,movingOffset:persistent}=inputs
-      stats.localShadowUpdates=atlas.dirty.size
-      stats.localShadowTriangles.length=atlas.sources.length
+    function local(atlas:ReturnType<Awaited<ReturnType<typeof createLights>>['update']>,objects:GPUBuffer,maskMaps:()=>GPUBindGroupEntry[],currTime:number,localMoving?:Plan){
+      const {encoder,dynamic,movingOffset}=inputs
+      const {sources,dirty,baseDirty,size}=atlas
+      const changed=lastFixed!==fixed
+      if(changed){
+        lastFixed=fixed
+        localFixed=sources.length?localCasters(fixed):undefined
+      }
+      stats.localShadowRebuilds=stats.localShadowRestores=0
+      stats.localShadowTriangles.length=sources.length
       stats.localShadowTriangles.fill(0)
-      if(atlas.dirty.size){
-        if(lastFixed!==fixed){lastFixed=fixed;localFixed=localCasters(fixed)}
-        const moving=localMoving??localCasters(dynamic)
-        for(const layer of atlas.dirty){
-          const startTriangles=cache.submittedTriangles
-          const source=atlas.sources[layer],fSize=atlas.size
+      if(changed||baseDirty.size||localLayers.length!==sources.length){
+        const previous=new Map(localLayers.map(layer=>[layer.source.id,layer]))
+        localLayers=sources.map((source,i)=>{
+          const old=previous.get(source.id)
+          const reuse=old&&!changed&&source.mobility===old.source.mobility&&old.size===size&&
+            source.range===old.source.range&&source.p.every((v,k)=>v===old.source.p[k])
+          if(reuse&&(!baseDirty.has(i)||old.texture)){
+            previous.delete(source.id)
+            return old
+          }
+          dirty.add(i)
+          localFixed??=localCasters(fixed)
+          const inside=localVolume(source.p,source.range)
+          const animated=hasDynamicBatches(localFixed,{inside})
+          const stationary=(source.mobility==='stationary'||source.mobility==='static')&&localFixed.batches.some(b=>!b.shadowMotion&&(!b.bounds||inside(b.bounds)))
+          const texture=stationary&&old?.size===size?old.texture:undefined
+          if(texture)previous.delete(source.id)
+          return {source,size,animated,movingDeformer:false,stationary,refresh:true,texture}
+        })
+        for(const layer of previous.values())layer.texture?.destroy()
+      }
+      let moving=localMoving
+      if(sources.length&&hasDynamicBatches(dynamic))moving??=localCasters(dynamic)
+      for(let i=0;i<localLayers.length;i++){
+        const layer=localLayers[i]
+        const {p,range}=layer.source
+        // Wind can reach a light even when the rest pose lies outside its range.
+        const deformed=!!moving&&hasDynamicBatches(moving,{inside:localVolume(p,range)})
+        if(layer.animated||layer.movingDeformer||deformed)dirty.add(i)
+        layer.movingDeformer=deformed
+      }
+      stats.localShadowUpdates=dirty.size
+      if(!dirty.size)return
+      moving??=localCasters(dynamic)
+      for(const layer of dirty){
+        const startTriangles=cache.submittedTriangles
+        const state=localLayers[layer],source=sources[layer]
+        const inRange=localVolume(source.p,source.range)
+        const overlay=state.stationary&&(state.animated||moving.batches.some(b=>!b.bounds||inRange(b.bounds)))
+        const target={texture:atlas.texture,origin:[0,0,layer] as const}
+        const extent=[size*3,size*2] as const
+        function render(cacheable?:boolean){
           const pass=encoder.beginRenderPass({timestampWrites:takeStart(),colorAttachments:[],depthStencilAttachment:{
-            view:atlas.layers[layer],depthClearValue:1,depthLoadOp:'clear',depthStoreOp:'store'
+            view:atlas.layers[layer],depthClearValue:1,depthLoadOp:cacheable===false?'load':'clear',depthStoreOp:'store'
           }})
           for(let f=0;f<6;f++){
-            const volume=localVolume(source.p,source.range,f)
+            const inside=localVolume(source.p,source.range,f)
             const index=layer*6+f
             let face=faces.get(index)
             if(!face){
               const uniform=device.createBuffer({size:frameBytes,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST})
-              const instance={binding:1,resource:{buffer:objects!}}
+              const instance={binding:1,resource:{buffer:objects}}
               face={uniform,box:group(localBox,[instance],uniform),mesh:group(localMesh,[instance,...maskMaps()],uniform)}
               faces.set(index,face)
             }
-            device.queue.writeBuffer(face.uniform,0,new Float32Array([...source.p,f]))
-            pass.setViewport(f%3*fSize,Math.floor(f/3)*fSize,fSize,fSize,0,1)
-            shadowCalls+=cache.submit(pass,localFixed!,inputs.offset,localBox,face.box,localMesh,face.mesh,{inside:volume})
-            shadowCalls+=cache.submit(pass,moving,persistent,localBox,face.box,localMesh,face.mesh,{inside:volume})
+            if(cacheable!==false||!state.refresh){
+              faceData.set(source.p);faceData[3]=f;faceData[79]=currTime
+              device.queue.writeBuffer(face.uniform,0,faceData)
+            }
+            pass.setViewport(f%3*size,Math.floor(f/3)*size,size,size,0,1)
+            shadowCalls+=cache.submit(pass,localFixed!,inputs.offset,localBox,face.box,localMesh,face.mesh,{inside,cacheable})
+            if(cacheable!==true)shadowCalls+=cache.submit(pass,moving!,movingOffset,localBox,face.box,localMesh,face.mesh,{inside})
           }
           pass.end()
-          stats.localShadowTriangles[layer]=cache.submittedTriangles-startTriangles
         }
+        if(!state.stationary)render()
+        else{
+          // Until a changing caster appears, the atlas itself holds the clean base.
+          if(state.refresh){
+            render(true)
+            stats.localShadowRebuilds++
+          }
+          if(state.texture||overlay){
+            const timestampWrites=takeStart()
+            if(timestampWrites)encoder.beginComputePass({timestampWrites}).end()
+          }
+          if(state.texture&&!state.refresh){
+            encoder.copyTextureToTexture({texture:state.texture},target,extent)
+            stats.localShadowRestores++
+          }else if(overlay||state.texture){
+            state.texture??=device.createTexture({label:'Static local depth',size:extent,format:'depth32float',
+              usage:GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST})
+            encoder.copyTextureToTexture(target,{texture:state.texture},extent)
+          }
+          if(overlay)render(false)
+          state.refresh=false
+        }
+        stats.localShadowTriangles[layer]=cache.submittedTriangles-startTriangles
       }
     }
     return {nearShadows,landscape,local,get calls(){return shadowCalls}}
@@ -487,10 +557,11 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
   return {
     device,adapterInfo,samples,module,frame,cache,stats,timer,group,descriptor,occlusion,
     caster,sky,world,meshCaster,meshWorld,prime,standard,
-    nearDepth,shadows,bindShadows,projectSun,minRadius,sunLayers,sampler,noTransmission,shadowBindings,
+    nearDepth,middleDepth,shadows,bindShadows,projectSun,minRadius,sunLayers,sampler,noTransmission,shadowBindings,
     get shadowBytes(){
       return shadowSize*shadowSize*4*(1+(distantMap?.depthOrArrayLayers??0))
         +nearDepth.bytes+middleDepth.bytes+(canopyTex?512*512*4:0)
+        +localLayers.reduce((sum,l)=>sum+(l.texture?l.size*l.size*6*4:0),0)
     },
     get faceCount(){return faces.size},
     lighting,begin,draw,present,setDynamicResolution,supportsDynamicResolution,
@@ -499,6 +570,7 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
     dispose(){
       disposed=true
       clearFaces();nearDepth.dispose();middleDepth.dispose()
+      for(const layer of localLayers)layer.texture?.destroy()
       sunMap.destroy();distantMap?.destroy();noTransmission.destroy();canopyTex?.destroy()
       midFrame.destroy();distantFrame.destroy()
       frame.destroy()

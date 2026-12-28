@@ -1,5 +1,5 @@
 import {
-  assetBytes,createRenderer,openMeshes,createTerrain,frustum,createSceneIndex,
+  assetBytes,createRenderer,openMeshes,createTerrain,frustum,createSceneIndex,meshDeformation,
   defaultPresentation,daylightAir,type Camera,type Draw,type GraphicsSettings,
   type Lighting,type LocalLight,type Material,type MaterialHandle,type Mesh,type Descriptor,
   type Presentation,type SurfaceRef,type TerrainSource,type Blend,type V
@@ -147,6 +147,11 @@ export async function load(id:'grasslands'|'redwood'){
   const meshes:Record<string,Mesh>={[terrainMeshId]:field.mesh}
   const packs=await Promise.all(scene.packs.map(p=>openMeshes(base+p.path,p.descriptors)))
   Object.assign(meshes,...packs)
+  for(const mesh of Object.values(meshes)){
+    mesh.mobility='static'
+    mesh.deformation=meshDeformation(mesh)
+    mesh.castShadow=true
+  }
 
   const ground:Draw={id:terrainMeshId,mesh:terrainMeshId,p:field.mesh.center,s:field.mesh.size,color:scene.palette[materialIndex.get(scene.layers[0])!].mean,terrain:'ground'}
   const scenicSpaces=new Set(spaces.filter(s=>s.scenic).map(s=>s.id))
@@ -162,6 +167,7 @@ export async function load(id:'grasslands'|'redwood'){
       graphics,
       materials,
       meshes,
+      validatePlacements:true,
       atmosphere:meadow?meadowAtmosphere:daylightAir,
       surfaceShader:meadow?meadowSurfaceShader:undefined,
       terrain:{field,layers,water,contact:mossLayer>=0?{layer:mossLayer}:undefined}
@@ -173,7 +179,11 @@ export async function load(id:'grasslands'|'redwood'){
 
     const index=createSceneIndex(allDraws,{meshes})
     const lightingScene={geometry:[...playDraws,ground],scenery:scenicDraws,blockers:[] as Draw[]}
-    const streamCover=createCoverStreamer(tiles,cover.bands,list=>list.map(b=>toDraw(b,scene.palette,materialIndex,handles)))
+    const streamCover=createCoverStreamer(tiles,cover.bands,list=>list.map(b=>{
+      const draw=toDraw(b,scene.palette,materialIndex,handles)
+      draw.castShadow=false
+      return draw
+    }))
     renderer.updateTerrain(field,blend)
     function draw(camera:Camera,timeSec=0,motion=false){
       const activeCam=motion?{

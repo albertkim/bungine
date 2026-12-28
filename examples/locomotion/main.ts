@@ -19,7 +19,12 @@ async function start(){
   const [clips,table]=await Promise.all([bytes('strides.bin'),bytes('strides.bmm')])
   const arena=createArena(),runner=createRunner(),overlays=createOverlay()
   const {geometry}=arena,scene={geometry}
-  const renderer=await createRenderer({canvas:ui.canvas,limit:{width:1920,height:1080},
+  for(const draw of geometry){
+    draw.mobility='static'
+    draw.deformation='rigid'
+    draw.castShadow??=true
+  }
+  const renderer=await createRenderer({validatePlacements:true,canvas:ui.canvas,limit:{width:1920,height:1080},
     surfaceShader:arena.surfaceShader,atmosphere:{...daylightAir,skyStyle:{zenith:[.082,.204,.393],horizon:[.41,.52,.69]}},
     meshes:registerMeshes([...arena.sources,...runner.sources]),graphics:{ssao:true,reflectionIntensity:18}})
   const lighting={direction:129,elevation:44,intensity:1,fill:.75}
@@ -83,6 +88,11 @@ async function start(){
     }
     const view=camera(),actor=runner.draw(playback.pose,m.x,m.y,m.z,m.yaw)
     const box=playback.crate(m),moving=actor.concat(arena.crate(box.x,box.y,box.z,box.yaw))
+    for(const draw of moving){
+      draw.mobility='dynamic'
+      draw.deformation='rigid'
+      draw.castShadow??=true
+    }
     presentation.temporal=ui.taa
     renderer.draw({camera:view,objects:geometry.concat(moving),moving,scene,lighting,presentation,adaptive:!ui.paused,profile:ui.diagnostics})
     overlays(view,m,playback.pose,ui.skeleton,ui.path?playback.path:undefined)

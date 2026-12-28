@@ -5,6 +5,9 @@ import {
 } from '@bungine/renderer'
 import {gallery,surfaceDisplay} from './gallery.ts'
 
+// The luminous wall strips and halo are solid casters even when glowing.
+const fixed={mobility:'static',deformation:'rigid',castShadow:true} as const
+
 function displayMaterials(enabled:boolean):MaterialEntry[]{
   const maps=import.meta.env.BASE_URL+'nature/materials/'
   const effects=(seed:number)=>enabled?[
@@ -39,7 +42,7 @@ function ring(id:string,radius:number,tube:number):MeshSource{
       }
     }
   }
-  return {id,positions,indices,normals,uvs,detail:'full'}
+  return {...fixed,id,positions,indices,normals,uvs,detail:'full'}
 }
 
 function quatMul(a:Quat,b:Quat):Quat{
@@ -78,7 +81,8 @@ export async function load(id:'lighting',variant:string){
   const meshes=registerMeshes(rings.map(({draw,radius,tube})=>ring(draw.id,radius,tube)))
   const [outerRing,innerSteel,innerHalo]=rings.map(({draw})=>({...draw,mesh:draw.id}))
 
-  const lamps=validateLights([...strips,{id:'key',kind:'spot',p:[0,7.58,3],direction:[0,-4.58,-3],inner:20,outer:32,
+  const lamps=validateLights([...strips.map(l=>({...l,mobility:'static' as const})),
+    {id:'key',kind:'spot',mobility:'stationary',p:[0,7.58,3],direction:[0,-4.58,-3],inner:20,outer:32,
     color:'#fff0db',intensity:80,range:13,scattering:.2,shadow:true}])
   const sun={direction:display?319:287,elevation:56,intensity:1,fill:.48}
   const presentation={...defaultPresentation,adaptation:false,fitShadows:true}
@@ -88,15 +92,16 @@ export async function load(id:'lighting',variant:string){
     {graphics,temporal}:{graphics:Partial<GraphicsSettings>,temporal:boolean}
   ){
     const renderer=await createRenderer({
-      canvas,graphics,meshes,bakedLighting,
+      canvas,graphics,meshes,bakedLighting,validatePlacements:true,
       materials:display?displayMaterials(effects):undefined,
       surfaceEffects:effects?[weathering,waterStains,sandDeposits]:undefined
     })
     const blocks=display?surfaceDisplay(renderer.material('cast'),renderer.material('stone')):[]
-    const staticBase=[...staticGeometry,...blocks,outerRing]
+    const staticBase:Draw[]=[...staticGeometry,...blocks].map(d=>({...fixed,...d}))
+    staticBase.push(outerRing)
     const staticAll=[...staticBase,innerSteel,innerHalo]
-    const staticScene={geometry:staticAll,blockers:staticAll,scenery:staticAll}
-    const motionScene={geometry:staticBase,blockers:staticBase,scenery:staticBase}
+    const staticScene={geometry:staticAll}
+    const motionScene={geometry:staticBase}
     renderer.setReflectionLayout({signature:id,portals:[],probes:[
       {space:id,p:[0,3,0],min:[-8,0,-12],max:[8,8,12],outdoor:false}
     ]})
@@ -109,9 +114,11 @@ export async function load(id:'lighting',variant:string){
       // inner steel ring & luminous halo spin on the gimbal pins while an
       // orbital brass shuttle glides across the floor in front of the louvers.
       const spin=quatMul(axisQuat([0,1,0],.76+timeSec*1.1),axisQuat([1,0,0],Math.sin(timeSec*.85)*.35))
-      const steel:Draw={...innerSteel,yaw:undefined,rotation:spin}
-      const halo:Draw={...innerHalo,yaw:undefined,rotation:spin}
-      const moving=[steel,halo,shuttle(timeSec,display ? .8 : undefined)]
+      const moving:Draw[]=[
+        {...innerSteel,mobility:'dynamic',yaw:undefined,rotation:spin},
+        {...innerHalo,mobility:'dynamic',yaw:undefined,rotation:spin},
+        {...shuttle(timeSec,display ? .8 : undefined),mobility:'dynamic',deformation:'rigid',castShadow:true}
+      ]
       renderer.draw({
         camera,
         objects:[...staticBase,...moving],

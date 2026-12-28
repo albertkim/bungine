@@ -70,7 +70,18 @@ export type PrevTransform={
   rotation?:Quat
 }
 
-export type Draw={
+export type Mobility='static'|'movable'|'dynamic'
+export type Deformation='rigid'|'wind'|'procedural'|'skeletal'
+
+/** Draws inherit placement defaults from their mesh. Mobility describes the
+ * transform independently of deformation, so a rooted tree can sway. */
+export type Placement={
+  mobility?:Mobility
+  deformation?:Deformation
+  castShadow?:boolean
+}
+
+export type Draw=Placement&{
   id:string
   p:V
   s:V
@@ -86,7 +97,6 @@ export type Draw={
   revision?:number
   /** Include thin structural surfaces in voxel occlusion. */
   occluder?:boolean
-  castShadow?:boolean
   surface?:SurfaceRef
   slotSurfaces?:Record<string,SurfaceRef|undefined>
   slotColors?:Record<string,SlotColor|undefined>
@@ -126,7 +136,10 @@ export type RenderStats={
   worldCalls:number
   shadowCalls:number
   shadowTriangles:number
+  sunShadowTriangles:number
   localShadowUpdates:number
+  localShadowRestores:number
+  localShadowRebuilds:number
   localShadowTriangles:number[]
   triangles:number
   scale:number

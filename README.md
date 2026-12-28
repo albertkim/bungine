@@ -57,9 +57,10 @@ With Git access to the repository, pin the dependency to a reviewed commit with 
 import {createRenderer, type Draw} from '@bungine/renderer'
 
 const canvas = document.querySelector('canvas')!
-const renderer = await createRenderer({canvas})
+const renderer = await createRenderer({canvas, validatePlacements: true})
 const objects: Draw[] = [
-  {id: 'cube', p: [0, 0, 0], s: [1, 1, 1], color: '#bc7850'}
+  {id: 'cube', p: [0, 0, 0], s: [1, 1, 1], color: '#bc7850',
+   mobility: 'static', deformation: 'rigid', castShadow: true}
 ]
 const scene = {geometry: objects}
 renderer.draw({
@@ -70,6 +71,14 @@ renderer.draw({
 ```
 
 Positions and sizes use metres. Camera angles use radians and FOV is vertical. Keep static `scene.geometry` arrays stable between frames and replace them after edits. Submit moving draws in `moving` for dynamic shadow updates and include visible ones in `objects`. Call `renderer.dispose()` when the view closes.
+
+### Shadow placement
+
+Set `mobility`, `deformation` and `castShadow` on a mesh or its draw. A draw can override mobility and casting. Use `validatePlacements: true` to require all three fields after inheritance. Otherwise the scene lists supply mobility, mesh data determines deformation and casting defaults to true.
+
+Put `static` placements in `geometry` or `scenery`. Include `movable` props and `dynamic` actors in `moving`, even off camera. Replace the static array after edits. Development builds check for in-place changes. Deformation must match the mesh. Use `skeletal` for a skin, `procedural` for revised vertex data, `wind` for bending vegetation and `rigid` for boxes or fixed vertices. A rooted tree can be static and sway.
+
+Use `mobility: 'stationary'` on fixed local lights whose brightness can change. Bungine can reuse static depth when a caster moves. Use `static` for unchanging lights and `movable` for travelling lights. Emissive surfaces cast shadows according to `castShadow`, independently of their glow. For a flickering source, set `reflectionIntensity` to its steady brightness so reflections stay stable while direct light varies. Inspect `renderer.stats.localShadowRebuilds`, `localShadowRestores`, `sunShadowTriangles` and `renderer.memory.shadows` to check work and storage.
 
 ### Temporary lights
 
@@ -84,6 +93,8 @@ Use `@bungine/renderer/data` for CPU asset readers, geometry, terrain and lighti
 Use `createRenderer` for the standard PBR renderer and its material hooks. For applications supplying a complete world shader, `@bungine/renderer/programmable` exposes the same WebGPU host through `createWorldRenderer(options, setup)`. Pin the exact package commit. In Vite, exclude the imported renderer entry point from dependency optimization to preserve raw WGSL imports.
 
 The setup callback receives the device and compiled pipelines. It supplies instance packing, bind groups and per-frame draw lists. The host owns target resizing, deformation, shadow caching, lighting, capture, post-processing and queue submission. Call `lighting.dispose()` and release application resources before `renderer.dispose()`. Failed setup releases the device.
+
+For local shadows, pass the stable fixed caster plan as the second argument to `locals.update`. Call `shadows.local(atlas, objects, maskMaps, timeSeconds, localMoving)` with an optional precomputed moving plan. The local emitter record is six `vec4f` values. The last holds reflection RGB. Use `localEmission(light)` from the stock light shader and call `localClip(worldPosition)` for casters. The programmable host supplies its own placement checks.
 
 The shader contract follows `runtime/renderer/src/world.wgsl` and the stock bindings in `gpu.ts`. Keep the Frame prefix through coverage and grade at the same float offsets, including the camera at 0, shadow projection at 20, sun basis at 24, jitter at 40, coverage at 72 and time at 79. Bind the frame at group 0 binding 0 and packed instances at binding 1. Supply the stock geometry, mesh, depth, sky, local shadow, occlusion inputs and post entry points, including the standardMesh override. The host adds the shared lighting functions, screen occlusion, scan sampling, irradiance and terrain modules. With `motionVectors`, output previous UV minus current UV (both unjittered) at location 1 and pass `velocityView` to `makePost.prepare`. The host supplies `projectUnjittered`, `screenVelocity`, `applyWind` and `temporalResolve` from `temporal.wgsl`. Reserve binding 33 for the velocity texture in `accumulate`. Write negative history depth for pixels that must bypass accumulation. Use `diffuseVisibility(cavity, assetVisibility(vertexOcclusion), placementVisibility)` on ambient diffuse to avoid counting self-occlusion twice. With `foreground`, keep world depth in the lower half of reverse Z even on frames with no held geometry. The translucent callback draws after the sky and before the foreground.
 

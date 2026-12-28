@@ -30,7 +30,10 @@ function revision(data:unknown){
 export function drawHash(d:Draw){
   return revision([d.id,d.mesh,d.p,d.s,d.rotation??d.yaw??0,d.color,d.metallic??0])
 }
-export function lightHash(l:LocalLight){return revision(validateLights([l])[0])}
+export function lightHash(l:LocalLight){
+  const {mobility,reflectionIntensity,...baked}=validateLights([l])[0]
+  return revision(baked)
+}
 export function meshHash(m:Mesh){
   let h=0
   for(const a of [m.vertices,...m.lods.map(l=>l.indices)])

@@ -25,7 +25,6 @@ import finalCode from './presentation.wgsl?raw'
 const defaultSurface=`fn bungineSurface(m:SurfaceInput, ctx:SurfaceContext)->SurfaceInput {return m;}`
 const code=[worldCode,airCode,localCode,waterCode,finalCode].join('\n')
 
-const casts=(d:Draw)=>d.castShadow!==false
 const stride=48
 const surfaceFor=(draw:Draw,slot?:string)=>slot&&draw.slotSurfaces?draw.slotSurfaces[slot]:draw.surface
 
@@ -112,11 +111,13 @@ export async function createRenderer(
     let fitted:ReturnType<typeof fitSun>
     let lastGeometry:Draw[]|undefined,lastScenery:Draw[]|undefined,lastSun='',lastEnvironment=''
 
+    let lastDetail=false,lastFit=false
     let distantFit:ReturnType<typeof fitSun>
+    const casts=(d:Draw)=>d.castShadow??(d.mesh?meshes[d.mesh]?.castShadow:undefined)??true
     const shadowsFor=shadowBatches(meshes,casts,(draw,slot)=>{
       const surface=surfaceFor(draw,slot)
       return surface?parents[registry.resolve(surface.material)]?.foliage:undefined
-    })
+    },surface=>!!(surface.alphaCutoff??parents[registry.resolve(surface.material)]?.alphaCutoff))
 
     const captureRows=new Map<string|undefined,Map<Draw,number>>()
     // Track previous-frame rigid transforms per draw ID for automatic object motion vectors.
@@ -242,7 +243,8 @@ export async function createRenderer(
         resetPost=false
       }
       const gloss=graphics.reflectionIntensity
-      const canopyShafts=canopyPass&&(settings.canopyFill??0)>0&&(settings.shafts??0)>0
+      const sunActive=light.intensity>0
+      const canopyShafts=sunActive&&canopyPass&&(settings.canopyFill??0)>0&&(settings.shafts??0)>0
       const airShadows=settings.fog>0&&graphics.airShadows
 
       // Sort visible meshes front-to-back to maximize early-Z rejection.
@@ -271,7 +273,7 @@ export async function createRenderer(
       ]
 
       let scatter=canopyShafts
-      function lightingEffects(uniforms:Float32Array,emitters:readonly LocalLight[],sunActive:boolean){
+      function lightingEffects(uniforms:Float32Array,emitters:readonly LocalLight[]){
         let count=0
         for(let i=0;i<emitters.length&&count<4;i++){
           const l=emitters[i]
@@ -287,33 +289,36 @@ export async function createRenderer(
         return occlusion
       }
 
-      const sunKey=[light.direction,light.elevation,light.intensity,light.fill,!!settings.fitShadows].join(',')
+      const sunKey=[light.direction,light.elevation,light.intensity,light.fill].join(',')
       const environmentKey=[
         settings.skyExposure??0,settings.clouds,settings.fog,settings.distanceFog,airShadows,
         settings.shafts,settings.canopyFill??0,!!settings.lowMist,waterY,captureOrigin?.join(',')
       ].join(',')
       if(lightmaps&&(lastGeometry!==geometry||lastScenery!==scenery))lightmaps.checkScene(geometry,scenery)
-      const changed=lastGeometry!==geometry||lastScenery!==scenery||lastSun!==sunKey
-      if(changed)lastGeometry=undefined
+      const geometryChanged=lastGeometry!==geometry||lastScenery!==scenery||lastDetail!==!!fullDetail||lastFit!==!!settings.fitShadows
+      const changed=geometryChanged||lastSun!==sunKey
       const previousBuffer=objects
       if(changed){
         const backdrop=!settings.fitShadows&&scenery?.length?scenery:undefined
         const casters=backdrop?[...geometry,...backdrop]:geometry
-        const bounds=fitSun(light,casters)
+        const bounds=sunActive?fitSun(light,casters):undefined
         const extent=bounds?Math.max(bounds.width,bounds.height,bounds.depth*.5):0
         fitted=settings.fitShadows?bounds:undefined
-        fixed=shadowsFor.plan(shadowsFor.casters(geometry,backdrop),fullDetail)
-        boundCasters(fixed)
-        distantFit=!fitted&&extent>minRadius&&fixed.instances&&light.intensity>0?bounds:undefined
-        needsProbe=geometry.length>0||!!terrainSurface?.water||!!surroundings
-        capturePlan=batch(surroundings&&!backdrop?geometry.concat(surroundings):casters,meshes)
-        boundCasters(capturePlan)
+        if(geometryChanged){
+          fixed=shadowsFor.plan(shadowsFor.casters(geometry,backdrop),fullDetail)
+          boundCasters(fixed)
+          needsProbe=geometry.length>0||!!terrainSurface?.water||!!surroundings
+          capturePlan=batch(surroundings&&!backdrop?geometry.concat(surroundings):casters,meshes)
+          boundCasters(capturePlan)
+        }
+        distantFit=!fitted&&extent>minRadius&&fixed.instances?bounds:undefined
       }
 
       const useProbe=needsProbe&&(light.fill>0||gloss>0)
       const movingCasters=shadowsFor.casters(moving)
-      const dynamic=shadowsFor.plan(movingCasters,fullDetail)
-      const solid=!!(fixed.hasFoliage||dynamic.hasFoliage)
+      const atlas=locals.update(lights,fixed,movingCasters,transientLights?{transientLights}:undefined)
+      const dynamic=shadowsFor.plan(sunActive||atlas.sources.length?movingCasters:[],fullDetail)
+      const solid=sunActive&&!!(fixed.hasFoliage||dynamic.hasFoliage)
       const projection=renderer.projectSun(camera,light,fitted,distantFit,solid)
       const {layers,resizeDistant,radius,snap,direction,across,up,center,sunDepth}=projection
       const plans=[fixed,capturePlan,dynamic,visible]
@@ -322,7 +327,6 @@ export async function createRenderer(
 
       const persistent=fixed.instances+capturePlan.instances
       const base=persistent+dynamic.instances
-      const atlas=locals.update(lights,geometry,movingCasters,transientLights?{transientLights}:undefined)
       reserve(base+visible.instances)
       if((atlas.resized||resizeDistant)&&objects===previousBuffer)bindObjects()
 
@@ -347,12 +351,12 @@ export async function createRenderer(
         ...air.sky,air.nearScatter,
         air.cloudEdge,air.cloudOpacity,air.beam,air.crossing,
         +canopyShafts,+graphics.groundFog,graphics.microshadowsScale/100,graphics.floor/100,
-        1,layers,+solid,+airShadows,
+        +sunActive,layers,+solid,+airShadows,
         ...packedSky,
       ])
 
-      const ao=lightingEffects(uniforms,atlas.emitters,light.intensity>0)
-      const reuseDepth=fixed.triangles>500000
+      const ao=lightingEffects(uniforms,atlas.emitters)
+      const reuseDepth=sunActive&&fixed.triangles>500000
       const nearLayer=nearDepth.prepare(uniforms,reuseDepth,changed)
       device.queue.writeBuffer(frame,0,uniforms)
 
@@ -434,7 +438,7 @@ export async function createRenderer(
         data[i+44]=ps[0];data[i+45]=ps[1];data[i+46]=ps[2];data[i+47]=0
       }
 
-      const first=changed||objects!==previousBuffer?0:persistent
+      const first=geometryChanged||objects!==previousBuffer?0:persistent
       const stream=maps.stream
       upload(first,first?[dynamic,visible]:plans)
       stream?.update()
@@ -497,10 +501,12 @@ export async function createRenderer(
       const takeStart=()=>{const s=pendingStart;pendingStart=undefined;return s}
 
       const shadows=renderer.shadows(cascadeInputs,fixed,takeStart)
-      shadows.nearShadows(projection,nearLayer,uniforms,changed)
-
-      shadows.landscape(projection,uniforms,reuseDepth,changed,canopyShafts,objects!,maskMaps)
-      shadows.local(atlas,objects!,maskMaps)
+      if(sunActive){
+        shadows.nearShadows(projection,nearLayer,uniforms,changed)
+        shadows.landscape(projection,uniforms,reuseDepth,changed,canopyShafts,objects!,maskMaps)
+      }else renderer.middleDepth.prepare(uniforms,false,false)
+      stats.sunShadowTriangles=cache.submittedTriangles-shadowStart
+      shadows.local(atlas,objects!,maskMaps,currTime)
       stats.shadowCalls=shadows.calls
       stats.shadowTriangles=cache.submittedTriangles-shadowStart
 
@@ -511,7 +517,8 @@ export async function createRenderer(
         background:{pipeline:sky,group:skyGroup},timestampWrites:takeStart()})
       ao?.(encoder,imageView,depthView)
       renderer.present(encoder,post,scatter,settings.bloom,settings.adaptation)
-      lastGeometry=geometry;lastScenery=scenery;lastSun=sunKey
+      lastGeometry=geometry;lastScenery=scenery;lastDetail=!!fullDetail;lastFit=!!settings.fitShadows
+      lastSun=sunKey
     }
 
     function updateTerrain(field:TerrainSurface['field'],blend:Blend){

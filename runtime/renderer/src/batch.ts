@@ -1,6 +1,6 @@
 import {createSkinGpu} from './skinGpu'
 import {vertexFloats,type Draw} from './api'
-import type {Mesh,MeshLibrary} from './mesh'
+import {meshDeformation,type Mesh,type MeshLibrary} from './mesh'
 
 type Extents={x:number,y:number,z:number,rx:number,ry:number,rz:number}
 type PassOptions={
@@ -12,8 +12,8 @@ type PassOptions={
   depthOnly?:boolean
   standard?:{pipeline:GPURenderPipeline,group:GPUBindGroup}
 }
-type Batch<D extends Draw=Draw>={standard?:boolean,bounds?:Extents,items:D[],mesh?:Mesh,lod:number,firstIndex:number,indexCount:number,slot?:string,foliage?:boolean}
-export type Plan<D extends Draw=Draw>={batches:Batch<D>[],instances:number,triangles:number,hasFoliage?:boolean}
+type Batch<D extends Draw=Draw>={standard?:boolean,bounds?:Extents,items:D[],mesh?:Mesh,lod:number,firstIndex:number,indexCount:number,slot?:string,foliage?:boolean,shadowMotion?:number}
+export type Plan<D extends Draw=Draw>={batches:Batch<D>[],instances:number,triangles:number,hasFoliage?:boolean,hasRevisedMeshes?:boolean}
 
 // Partition expensive repeated geometry before uploading static instances.
 export function boundCasters(plan:Plan){
@@ -72,7 +72,9 @@ export function sunVolume(frame:Float32Array){
   }
 }
 
-export function localVolume([a,b,c]:number[],range:number,face:number){
+export function localVolume([a,b,c]:number[],range:number,face?:number){
+  if(face===undefined)return ({x,y,z,rx,ry,rz}:Extents)=>
+    Math.abs(x-a)<=range+rx&&Math.abs(y-b)<=range+ry&&Math.abs(z-c)<=range+rz
   const axis=face%3,sign=face<3?1:-1
   return ({x,y,z,rx,ry,rz}:Extents)=>{
     const dx=x-a,dy=y-b,dz=z-c
@@ -102,8 +104,7 @@ export function classifyCasters<D extends Draw>(plan:Plan<D>,transmits:(draw:D,s
 export function hasDynamicBatches(plan:Plan,options:{foliage?:boolean,inside?:(bounds:Extents)=>boolean,staticBendMax?:number}={}){
   const bendMax=options.staticBendMax??0
   for(const b of plan.batches){
-    const reusable=(b.mesh?.vegetation?.bend??0)<=bendMax&&b.mesh?.revision===undefined
-    if(reusable)continue
+    if((b.shadowMotion??0)<=bendMax)continue
     if(options.foliage!==undefined&&!!b.foliage!==options.foliage)continue
     if(b.bounds&&options.inside&&!options.inside(b.bounds))continue
     return true
@@ -111,7 +112,7 @@ export function hasDynamicBatches(plan:Plan,options:{foliage?:boolean,inside?:(b
   return false
 }
 
-export function batch<D extends Draw>(draws:D[],library:MeshLibrary,shadow=false,fullDetail=false):Plan<D>{
+export function batch<D extends Draw>(draws:D[],library:MeshLibrary,shadow=false,fullDetail=false,maskedSurface?:(s:NonNullable<Draw['surface']>)=>boolean):Plan<D>{
   const batches:Batch<D>[]=[],boxes:D[]=[]
   const groups=new Map<Mesh,Map<number,D[]>>()
   for(const d of draws){
@@ -129,7 +130,7 @@ export function batch<D extends Draw>(draws:D[],library:MeshLibrary,shadow=false
   if(boxes.length)batches.push({items:boxes,lod:0,firstIndex:0,indexCount:36})
   for(const [mesh,levels] of groups)for(const [lod,items] of levels){
     const level=mesh.lods[lod]
-    const split=shadow&&items.some(d=>d.slotSurfaces&&Object.values(d.slotSurfaces).some(s=>s?.alphaCutoff))
+    const split=shadow&&items.some(d=>d.slotSurfaces&&Object.values(d.slotSurfaces).some(s=>s&&(maskedSurface?maskedSurface(s):s.alphaCutoff)))
     const masked=items.some(d=>d.hiddenSlots?.length)
     if(shadow&&!split&&!masked)batches.push({items,mesh,lod,firstIndex:0,indexCount:level.indices.length})
     else for(const r of level.ranges){
@@ -137,9 +138,18 @@ export function batch<D extends Draw>(draws:D[],library:MeshLibrary,shadow=false
       if(visible.length)batches.push({items:visible,mesh,lod,...r})
     }
   }
-  let instances=0,triangles=0
-  for(const b of batches){instances+=b.items.length;triangles+=b.items.length*b.indexCount/3}
-  return {batches,instances,triangles}
+  let instances=0,triangles=0,hasRevisedMeshes=false
+  for(const b of batches){
+    instances+=b.items.length
+    triangles+=b.items.length*b.indexCount/3
+    if(shadow&&b.mesh){
+      // Only coarse sun cascades tolerate sub-texel wind motion.
+      if(b.mesh.revision!==undefined)hasRevisedMeshes=true
+      const deformation=meshDeformation(b.mesh)
+      b.shadowMotion=deformation==='rigid'?0:deformation==='wind'?b.mesh.vegetation!.bend:Infinity
+    }
+  }
+  return {batches,instances,triangles,hasRevisedMeshes}
 }
 
 export const meshLayout:GPUVertexBufferLayout={
@@ -235,7 +245,7 @@ export function geometryCache(device:GPUDevice,budgetBytes=256*1048576){
     let calls=0
     let active:GPURenderPipeline|undefined
     for(const b of plan.batches){
-      const reusable=(b.mesh?.vegetation?.bend??0)<=staticBendMax&&b.mesh?.revision===undefined
+      const reusable=(b.shadowMotion??0)<=staticBendMax
       if((cacheable!==undefined&&cacheable!==reusable)||(foliage!==undefined&&!!b.foliage!==foliage)||(b.bounds&&inside&&!inside(b.bounds))){first+=b.items.length;continue}
       if(options.depthOnly&&!b.standard){first+=b.items.length;continue}
       const standard=b.standard?options.standard:undefined
@@ -289,7 +299,7 @@ export function geometryCache(device:GPUDevice,budgetBytes=256*1048576){
   }
 }
 
-export function shadowBatches<D extends Draw>(meshes:MeshLibrary,casts:(item:D)=>boolean,foliage:(item:D,slot?:string)=>string|undefined){
+export function shadowBatches<D extends Draw>(meshes:MeshLibrary,casts:(item:D)=>boolean,foliage:(item:D,slot?:string)=>string|undefined,maskedSurface?:(s:NonNullable<Draw['surface']>)=>boolean){
   function casters(items:D[],scenery?:D[]){
     if(!scenery?.length)return items.every(casts)?items:items.filter(casts)
     const result=items.filter(casts)
@@ -302,7 +312,7 @@ export function shadowBatches<D extends Draw>(meshes:MeshLibrary,casts:(item:D)=
     return result
   }
   function plan(items:D[],fullDetail=false){
-    const result=batch(items,meshes,true,fullDetail)
+    const result=batch(items,meshes,true,fullDetail,maskedSurface)
     classifyCasters(result,(item,slot)=>!!foliage(item,slot))
     return result
   }

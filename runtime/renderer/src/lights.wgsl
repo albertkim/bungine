@@ -1,7 +1,10 @@
 struct LocalGrid { lowerWords:vec4f, scale:vec4f }
 struct LocalEmitter {
   centerInvRange2:vec4f, emissionShadow:vec4f, axisOuter:vec4f,
-  acrossInner:vec4f, halfSize:vec4f,
+  acrossInner:vec4f, halfSize:vec4f, reflection:vec4f,
+}
+fn localEmission(light:LocalEmitter)->vec3f{
+  return select(light.emissionShadow.rgb,light.reflection.rgb,frame.high.w<0.);
 }
 @group(0) @binding(21) var<uniform> localGrid:LocalGrid;
 @group(0) @binding(22) var<storage,read> localEmitters:array<LocalEmitter>;
@@ -11,7 +14,7 @@ struct LocalEmitter {
 const localNear=.025;
 
 @vertex fn meshLocalCaster(v:VertexData,@builtin(instance_index) i:u32)->ShadowVertex{
-  return ShadowVertex(localClip(instancePosition(v.pos,i,frame.grade.w),i),v.uv,i);
+  return ShadowVertex(localClip(instancePosition(v.pos,i,frame.grade.w)),v.uv,i);
 }
 
 fn groundFogEnabled()->bool{
@@ -86,7 +89,7 @@ fn localContribution(light:LocalEmitter,p:vec3f,normal:vec3f,n:vec3f,v:vec3f,bas
     if(visibility<=0.){return vec3f(0.);}
   }
   let r=1.-relative*relative;
-  let power=light.emissionShadow.xyz*(r*r*cone*visibility);
+  let power=localEmission(light)*(r*r*cone*visibility);
   let across=light.acrossInner.xyz;
   let down=cross(light.axisOuter.xyz,across);
   let extent=light.halfSize.xy;

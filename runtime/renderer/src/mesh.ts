@@ -1,4 +1,4 @@
-import {vertexFloats,type V,type SlotColor} from './api'
+import {vertexFloats,type V,type SlotColor,type Placement,type Mobility,type Deformation,type Draw} from './api'
 
 // Immutable rest geometry is shared by skinned actors. Each actor supplies
 // its own matrix palette and receives a GPU vertex buffer for all passes.
@@ -14,7 +14,7 @@ export type MeshLOD={indices:Uint32Array<ArrayBuffer>,ranges:MeshRange[],error:n
 
 // In serialized static meshes, sign(tangent.w) is handedness and its
 // magnitude is 1 + baked vertex AO. Source tangents remain unit-signed.
-export type Mesh={
+export type Mesh=Placement&{
   id:string
   vertices:Float32Array<ArrayBuffer>
   lods:MeshLOD[]
@@ -32,7 +32,7 @@ export type Mesh={
 }
 
 export type MeshLibrary=Readonly<Record<string,Mesh>>
-export type MeshSource={
+export type MeshSource=Placement&{
   id:string
   positions:ArrayLike<number>
   indices:ArrayLike<number>
@@ -41,6 +41,32 @@ export type MeshSource={
   tangents?:ArrayLike<number>
   ranges?:readonly MeshRange[]
   detail?:'full'|'auto'
+}
+
+type MeshProperties=Pick<Mesh,'id'|'skin'|'revision'|'vegetation'|keyof Placement>
+
+export function validateMeshPlacement(mesh:MeshProperties){
+  if(mesh.skin&&mesh.revision===undefined)throw Error('Mesh '+mesh.id+' / skin requires a revision')
+  if(mesh.mobility!==undefined&&!['static','movable','dynamic'].includes(mesh.mobility))
+    throw Error('Mesh '+mesh.id+' / invalid mobility')
+  if(mesh.castShadow!==undefined&&typeof mesh.castShadow!=='boolean')throw Error('Mesh '+mesh.id+' / invalid castShadow')
+  if(mesh.deformation!==undefined&&mesh.deformation!==meshDeformation(mesh))
+    throw Error('Mesh '+mesh.id+' / expected '+meshDeformation(mesh)+' deformation')
+}
+
+export function meshDeformation(mesh?:MeshProperties):Deformation{
+  if(mesh?.skin)return 'skeletal'
+  if(mesh?.revision!==undefined)return 'procedural'
+  return (mesh?.vegetation?.bend??0)>0?'wind':'rigid'
+}
+
+export function resolvePlacement(draw:Draw,meshes?:MeshLibrary,defaultMobility:Mobility='static'):Required<Placement>{
+  const mesh=draw.mesh?meshes?.[draw.mesh]:undefined
+  return {
+    mobility:draw.mobility??mesh?.mobility??defaultMobility,
+    deformation:draw.deformation??mesh?.deformation??meshDeformation(mesh),
+    castShadow:draw.castShadow??mesh?.castShadow??true
+  }
 }
 
 export {vertexFloats}
@@ -75,6 +101,7 @@ export function cookMesh(source:MeshSource):Omit<Mesh,'skin'|'slotColors'>{
   const fail=(msg:string):never=>{throw Error('Mesh '+id+' / '+msg)}
   if(source.detail!==undefined&&source.detail!=='full'&&source.detail!=='auto')fail('Invalid detail policy')
   if(!valid(id))fail('Invalid asset ID')
+  validateMeshPlacement(source)
   if(!positions?.length||positions.length%3||!indices?.length||indices.length%3)fail('Expected indexed triangles')
   const count=positions.length/3
   function check(data:ArrayLike<number>,width:number,label:string){
@@ -160,7 +187,9 @@ export function cookMesh(source:MeshSource):Omit<Mesh,'skin'|'slotColors'>{
     if(!tangents)packed[offset+3]=dot(cross(n,v),across[i])<0?-1:1
   }
   const vertices=new Float32Array(packed)
-  return {id,center,size,vertices,slots:[...batches.keys()],lods:source.detail==='full'?[level(faces,0)]:levels(faces,points,directions,vertices)}
+  const {mobility,deformation,castShadow}=source
+  return {id,center,size,vertices,slots:[...batches.keys()],mobility,deformation,castShadow,
+    lods:source.detail==='full'?[level(faces,0)]:levels(faces,points,directions,vertices)}
 }
 
 export function registerMeshes(sources:readonly MeshSource[]):MeshLibrary{
