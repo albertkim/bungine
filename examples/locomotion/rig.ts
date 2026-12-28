@@ -53,11 +53,11 @@ export const schema:MotionSchema={
   positions:['LeftFoot','RightFoot','Hips'],velocities:['LeftFoot','RightFoot'],
   curves:rig.curves,horizons,facing:true
 }
-export function fingers(pose:Pose,grip:number,open=0){
+export function fingers(pose:Pose,grip:number,open=0,hand?:string){
   for(const side of sides){
     const s=side==='Left'?1:-1
     for(const [d,digit] of digits.entries())for(let i=0;i<3;i++){
-      const a=-s*(d?[.19,.32,.18][i]+grip*[.94,1.02,.7][i]:[.4,.25,.15][i]+grip*.34)*.5*(1-open)
+      const a=-s*(d?[.19,.32,.18][i]+grip*[.94,1.02,.7][i]:[.4,.25,.15][i]+grip*.34)*.5*(hand===side?1-open:1)
       const b=!d&&!i?-s*.42:0
       pose.rotations.set([Math.sin(b)*Math.sin(a),Math.sin(b)*Math.cos(a),Math.cos(b)*Math.sin(a),Math.cos(b)*Math.cos(a)],4*rig.index(side+digit+(i+1)))
     }

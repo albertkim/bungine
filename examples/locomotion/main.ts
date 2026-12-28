@@ -51,7 +51,7 @@ async function start(){
     }
     monitoring=ui.diagnostics
     cpu+=.08*(performance.now()-t-cpu)
-    const height=m.runningJump>=0?m.y+playback.pose.translations[1]-1:m.y
+    const height=m.runningJump>=0||m.vault!==null?m.y+playback.pose.translations[1]-1:m.y
     focus+=.14*(height-focus)
     if(auto){
       const d=m.yaw-camYaw
@@ -89,7 +89,7 @@ async function start(){
     const view=camera(),actor=runner.draw(playback.pose,m.x,m.y,m.z,m.yaw)
     const box=playback.crate(m),moving=actor.concat(arena.crate(box.x,box.y,box.z,box.yaw))
     presentation.temporal=ui.taa
-    renderer.draw({camera:view,objects:geometry.concat(moving),moving,scene,lighting,presentation,profile:ui.diagnostics})
+    renderer.draw({camera:view,objects:geometry.concat(moving),moving,scene,lighting,presentation,adaptive:!ui.paused,profile:ui.diagnostics})
     overlays(view,m,playback.pose,ui.skeleton,ui.path?playback.path:undefined)
     elapsed+=delta
     frames++

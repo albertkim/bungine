@@ -54,16 +54,25 @@ export function createSearch(library:Stride[],table:Uint8Array){
     }
   }
 
-  function advance(m:Motor,input:MotorInput,index:boolean,resume=false,walkLanding=false){
+  function advance(m:Motor,input:MotorInput,index:boolean,resume=false,walkLanding=false,vaultSide=0){
     const speed=Math.hypot(m.vx,m.vz)
     const strafe=input.strafe||m.shuffle
     const drive=!!(input.x||input.z)
     const free=m.grounded&&!m.windup&&m.runningJump<0&&!m.handling&&!m.carrying&&!m.crouched
     function rate(gait:Stride){
       if(!cycling(gait)||input.walk&&stairs(m.x,m.z))return 1
-      return Math.max(.42,Math.min(1.18,speed/Math.hypot(gait.x,gait.z)))
+      const travel=m.vault===null?speed:m.vaultSpeed
+      return Math.max(.42,Math.min(1.18,travel/Math.hypot(gait.x,gait.z)))
     }
     fade.advance(dt,rate)
+    // Begin unwinding into the landing stride before the feet descend.
+    if(m.vault!==null&&m.vaultTick===Math.floor(m.vaultTicks/2)&&m.vaultSpeed>.65){
+      const gait=loops.find(s=>s.clip.name===(m.vaultSpeed<2.4?'Walk':m.vaultSpeed<4.35?'Jog':'Sprint'))!
+      const duration=gait.clip.duration
+      const strike=vaultSide===1?.52:0
+      const remaining=(m.vaultTicks-m.vaultTick)*dt
+      fade.cut(gait,(duration*(1+strike)-remaining*rate(gait))%duration)
+    }
     const active=fade.entry
     if(free&&!drive&&driving&&lastSpeed>1.9&&(forward(active)||active.clip.name.startsWith('Start')))
       transfer(lastSpeed>4.25?'Sprint stop':'Jog stop',10)

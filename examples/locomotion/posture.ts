@@ -1,4 +1,4 @@
-import {Quaternion,Vector3} from 'three'
+import {Quaternion,Vector3,MathUtils} from 'three'
 import {createPose,forwardKinematics,type Pose,type Vec3} from '@bungine/renderer/animation'
 import {createLimbSolver} from '@bungine/renderer/animation/ik'
 import {createInteraction,type InteractionTransform} from '@bungine/renderer/animation/interactions'
@@ -65,17 +65,18 @@ export function reach(p:Pose,s:1|-1,target:Vec3,weight:number){
 const hands=sides.map(side=>{
   const s=side==='Left'?1:-1
   const hand=createInteraction(rig,[side+'Arm',side+'ForeArm',side+'Hand'])
-  const rail=q.setFromAxisAngle(axisX,.125).multiply(r.setFromAxisAngle(axisY,-s*Math.PI/2)).toArray()
+  const rail=q.setFromAxisAngle(axisY,-s*Math.PI/2).toArray()
   return {s,hand,rail}
 })
 
-export function plantHands(p:Pose,bar:number,height:number,weight:number){
+export function plantHand(p:Pose,bar:number,height:number,weight:number,side:1|-1,release:number){
   const prop:InteractionTransform={position:[0,height,bar],rotation:[0,0,0,1]}
-  for(const {s,hand,rail} of hands){
-    // Keep a small bend as the wrist reaches the rail.
-    hand.solve(p,prop,{position:[s*.26,.035+.32*(1-weight),-.07],rotation:rail},
-      {pole:[.41*s,.22,-.24],weight,maxReach:.555,softZone:.034})
-  }
+  const {s,hand,rail}=hands[side===1?1:0]
+  hand.solve(p,prop,{position:[s*.39,.028+.35*(1-weight)+.52*release*weight,-.066-.09*release],rotation:rail},
+    {pole:[.68*s,.22,-.24],weight,maxReach:.555,softZone:.074})
+  // As pressure comes off the palm, let the wrist follow the forearm.
+  const i=4*rig.index(s===1?'LeftHand':'RightHand')
+  q.fromArray(p.rotations,i).slerp(r.identity(),MathUtils.smoothstep(release,0,.52)*weight).toArray(p.rotations,i)
 }
 
 export function hold(p:Pose,box:InteractionTransform,grip:number){

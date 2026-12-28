@@ -125,9 +125,19 @@ function startVault(m:Motor){
   m.vaultSpeed=Math.max(0,-Math.sign(offset)*m.vz)
   m.vaultEnd=end
   m.vaultTick=0
-  m.vaultTicks=Math.round(Math.min(.78,Math.max(.34,Math.abs(end-m.z)/m.vaultSpeed))/dt)
+  const duration=.78-.07*Math.min(1,m.vaultSpeed/3.15)
+  m.vaultTicks=Math.round(Math.min(duration,Math.max(.34,Math.abs(end-m.z)/m.vaultSpeed))/dt)
   m.grounded=false
   m.vx=0
+}
+
+// Reserve part of the approach for the last foot plant. Late sprint inputs
+// have less runway, so shorten the plant rather than crossing the rail on foot.
+export function pushPhase(m:Motor){
+  const run=Math.abs(m.vaultStart-hurdle.z)
+  const runway=Math.max(0,run-.55)
+  const speed=Math.max(m.vaultSpeed,Math.abs(m.vaultEnd-m.vaultStart)/(m.vaultTicks*dt))
+  return Math.min(.21,.52/(speed*m.vaultTicks*dt),runway/(speed*m.vaultTicks*dt))
 }
 
 function advanceVault(m:Motor){
@@ -137,8 +147,9 @@ function advanceVault(m:Motor){
   const slope=Math.min(2,m.vaultSpeed*m.vaultTicks*dt/Math.abs(distance))
   const fraction=t+(1-slope)*t*(1-t)*(2*t-1)
   const z=m.vaultStart+distance*fraction
-  // The hands push off before the feet cross. Peak slightly past the bar.
-  const y=4*t*(1-t)*(hurdle.height+.005+.75*(t-.5))
+  const push=pushPhase(m)
+  const flight=Math.max(0,(t-push)/(1-push))
+  const y=4*flight*(1-flight)*hurdle.height
   m.vz=t===1?Math.sign(distance)*m.vaultSpeed:(z-m.z)/dt
   m.vy=(y-m.y)/dt
   m.z=z

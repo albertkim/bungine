@@ -63,7 +63,7 @@ export function createFeet(){
       }
     }
   }
-  function fit(p:Pose,m:Motor,contact:Float32Array,adapt:number,width:number,crouch:number){
+  function fit(p:Pose,m:Motor,contact:Float32Array,adapt:number,width:number,crouch:number,recoveryLift=0){
     settle=clamp(settle+(m.handling?.12:-.065),0,1)
     if(m.handling<0&&!placing){
       // Finish the swing first. Transfer weight before gathering the support foot.
@@ -158,7 +158,8 @@ export function createFeet(){
       f.level=level
       // Let toe-off and recovery follow the captured arc, even on a hill.
       const nearGround=1-smoothstep(a.y,.11,.3)
-      const fit=steps?1:Math.max(width,adapt,smoothstep(shorten,0,.45),settle,uneven?nearGround:0)
+      const lift=Math.max(0,recoveryLift*f.sign)*(1-w)
+      const fit=steps?1:Math.max(width,adapt,lift,smoothstep(shorten,0,.45),settle,uneven?nearGround:0)
       f.fitGround=clamp(fit,f.fitGround-.12,f.fitGround+.18)
       f.weight=Math.max(f.fitGround,w)
       if(!f.weight){f.roll=f.flat=0;continue}
@@ -186,6 +187,7 @@ export function createFeet(){
         a.fromArray(rolled.position)
         f.orientation.fromArray(rolled.rotation)
       }
+      a.y+=.085*lift
       a.toArray(leg.target)
       if(stance||width){
         // Reference hips precede crouch and stair adjustments to the root.
@@ -209,20 +211,27 @@ export function createFeet(){
   // Final sole clearance after landing and upper-body pose constraints.
   // Samples follow the heel, ball and toe geometry of this runner.
   const point=new Vector3(),rotation=new Quaternion()
+  function soleHeight(ankle:number){
+    let low=Infinity
+    for(const [joint,y,z] of sole){
+      const j=ankle+joint
+      rotation.fromArray(world.rotations,j*4)
+      point.set(0,y,z).applyQuaternion(rotation)
+      low=Math.min(low,world.translations[3*j+1]+point.y)
+    }
+    return low
+  }
   function clearFloor(p:Pose,m:Motor){
     if(stairs(m.x,m.z))return
     forwardKinematics(p,world)
-    let correction=0
-    for(const f of feet){
-      for(const [joint,y,z] of sole){
-        const j=f.joint+joint
-        rotation.fromArray(world.rotations,j*4)
-        point.set(0,y,z).applyQuaternion(rotation)
-        const height=world.translations[3*j+1]+point.y
-        correction=Math.max(correction,-height-(m.grounded?0:m.y))
-      }
-    }
-    p.translations[1]+=correction
+    const low=Math.min(soleHeight(feet[0].joint),soleHeight(feet[1].joint))
+    p.translations[1]+=Math.max(0,-low-(m.grounded?0:m.y))
   }
-  return {sample,land,fit,clearFloor,reset}
+  function clearSwing(p:Pose,sign:1|-1,height:number,weight:number){
+    forwardKinematics(p,world)
+    const ankle=feet[sign===1?0:1].joint,i=ankle*3,t=world.translations
+    const raise=height-soleHeight(ankle)
+    if(raise>0)placeFoot(p,sign,[t[i],t[i+1]+raise,t[i+2]],rotation.fromArray(world.rotations,ankle*4),weight,[.15*sign,.5,1])
+  }
+  return {sample,land,fit,clearFloor,clearSwing,reset}
 }
