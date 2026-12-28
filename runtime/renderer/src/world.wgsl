@@ -47,7 +47,7 @@ struct Instance {
   response: vec4f, // transmission, twoSided, reflectivity, minRoughness
   prevCenter: vec4f, // previous-frame xyz, surface effect stack offset
   prevOrientation: vec4f, // previous-frame quaternion xyzw
-  prevSize: vec4f, // previous-frame scale xyz, reserved
+  prevSize: vec4f, // previous-frame scale xyz, optical response model
 }
 
 @group(0) @binding(17) var baseMaps:texture_2d_array<f32>;
@@ -62,22 +62,9 @@ struct Instance {
 @group(0) @binding(2) var sunDepth: texture_depth_2d_array;
 @group(0) @binding(3) var pcf: sampler_comparison;
 
-fn lightClip(p:vec3f) -> vec4f {
-  let q=vec3f(dot(p,frame.across.xyz),dot(p,frame.high.xyz),dot(p,frame.sun.xyz))-frame.shadow.xyz;
-  return vec4f(q.xy/vec2f(frame.shadow.w,frame.coverage.x),.5-q.z/(frame.coverage.y*2.),1.);
-}
-fn shadowPoint(p:vec3f,n:vec3f)->vec4f {
-  return lightClip(p+n*max(frame.shadow.w,frame.coverage.x)*.00095);
-}
-
 fn sunlit(p:vec3f,n:vec3f)->f32 {
   if(frame.localShadows.x==0.){return 1.;}
   return shadowVisibility(sunDepth,0u,shadowPoint(p,n));
-}
-
-fn leafSun(point:vec4f,visibility:f32)->f32 {
-  if(visibility>=.999||frame.localShadows.z==0.){return 0.;}
-  return .105*max(0.,shadowVisibility(distantDepth,u32(frame.localShadows.y),point)-visibility);
 }
 
 @group(0) @binding(25) var panorama:texture_cube_array<f32>;
@@ -128,10 +115,6 @@ fn cube(vertex:u32,idx:u32) -> Vert {
   );
 }
 
-@vertex fn caster(@builtin(vertex_index) v:u32,@builtin(instance_index) i:u32) -> @builtin(position) vec4f {
-  return lightClip(cube(v,i).world);
-}
-
 @vertex fn geometry(@builtin(vertex_index) v:u32,@builtin(instance_index) i:u32) -> Vert {
   var out=cube(v,i);
   // @baked out.lightUV=lightmapUV(objects[i],v/6u,out.lightUV);
@@ -157,32 +140,7 @@ fn instancePrevPosition(pos:vec3f,i:u32)->vec3f {
   return applyWind(p,pos.y,o.vegetation.x,frame.oldEye.w);
 }
 
-struct ShadowVertex {
-  @builtin(position) clip:vec4f,
-  @location(0) uv:vec2f,
-  @location(1) @interpolate(flat) index:u32,
-}
-
-fn coverageThreshold(o:Instance,dx:vec2f,dy:vec2f)->f32{
-  let footprint=max(length(dx),length(dy))*f32(textureDimensions(ormMaps).x);
-  let lod=clamp(log2(max(1.,footprint)),0.,6.);
-  let t=o.cutoffs;
-  if(lod<2.){return mix(-o.mapping.x,t.x,.5*lod);}
-  if(lod<4.){return mix(t.x,t.y,.5*(lod-2.));}
-  if(lod<5.){return mix(t.y,t.z,lod-4.);}
-  return mix(t.z,t.w,lod-5.);
-}
-
-@fragment fn maskDepth(v:ShadowVertex){
-  let o=objects[v.index];
-  let uv=v.uv*vec2f(1.,-1.);
-  let dx=dpdx(uv);
-  let dy=dpdy(uv);
-  if(o.mapping.x<0.){
-    let opacity=textureSampleGrad(ormMaps,repeatSampler,uv,i32(o.material.z)-1,dx,dy).b;
-    if(opacity<coverageThreshold(o,dx,dy)){discard;}
-  }
-}
+fn mappingParams(obj:Instance)->vec4f {return obj.mapping;}
 
 @vertex fn meshCaster(v:VertexData,@builtin(instance_index) i:u32)->ShadowVertex{
   return ShadowVertex(lightClip(instancePosition(v.pos,i,frame.grade.w)),v.uv,i);
@@ -279,117 +237,6 @@ struct SurfacePixel {
   @builtin(sample_mask) mask:u32,
 }
 
-struct SurfaceMapping {
-  st:vec2f,
-  axisU:vec3f,
-  axisV:vec3f,
-}
-
-fn surfaceMapping(v:Vert,obj:Instance,uv:vec2f,mesh:bool)->SurfaceMapping {
-  let faceOrigin=vec2f(dot(obj.center.xyz,v.normal.zxy),dot(obj.center.xyz,abs(v.normal.yzx)));
-  let metric=obj.mapping.w<0.;
-  let aligned=select(uv,uv-v.halfSize+faceOrigin,!mesh&&metric);
-  let stochastic=metric&&obj.mapping.x>.5;
-  let an=abs(v.normal);
-  let top=an.y>max(an.x,an.z)+.001;
-  let side=!top&&an.x>an.z+.001;
-  let axisU=select(vec3f(-1,0,0),vec3f(0,0,-1),side);
-  let axisV=select(vec3f(0,1,0),vec3f(0,0,1),top);
-  let projectedUV=vec2f(dot(v.world,axisU),dot(v.world,axisV));
-  let st=select(aligned,projectedUV,stochastic)*select(1./abs(obj.mapping.w),1.,mesh&&!metric);
-  return SurfaceMapping(st,axisU,axisV);
-}
-
-fn cutoutMask(obj:Instance,du:vec2f,dv:vec2f,opacity:f32)->u32 {
-  let cutoff=coverageThreshold(obj,du,dv);
-  if(msaaSamples==1){return select(0u,1u,opacity>=cutoff);}
-  let coverage=smoothstep(max(0.,cutoff-.14),cutoff+.14,opacity);
-  return coverageMask(coverage);
-}
-
-struct MappedMaterial {
-  color:vec3f,
-  normal:vec3f,
-  rough:f32,
-  orm:vec4f,
-  reliefHit:vec3f,
-}
-
-fn readMaterial(v:Vert,obj:Instance,mapping:SurfaceMapping,du:vec2f,dv:vec2f,worldDx:vec3f,worldDy:vec3f,
-                delta:vec3f,geometric:vec3f,cutoutORM:vec4f)->MappedMaterial {
-  let layer=i32(obj.material.z)-1;
-  let mesh=abs(v.tangent.w)>.5;
-  let metric=obj.mapping.w<0.;
-  let stochastic=metric&&obj.mapping.x>.5;
-  let st=mapping.st;
-  let axisU=mapping.axisU;
-  let axisV=mapping.axisV;
-  let ray=normalize(delta);
-  var n=geometric;
-  var travel=vec2f(0.);
-  let reliefDepth=clamp(.009*abs(obj.mapping.w)*obj.mapping.z,.002,.021);
-  if(obj.mapping.x>=0.&&obj.vegetation.y==0.){
-    travel=reliefTravel(ray,n,worldDx,worldDy,du,dv,reliefDepth,length(delta));
-  }
-  let tiles=surfaceLayers[layer].tiles;
-  var scan:Scan;
-  var detail=TileDetail();
-  var atlasUV=vec2f(0.);
-  if(obj.mapping.x<0.&&mesh){
-    atlasUV=st*vec2f(1.,-1.);
-    scan=scanBase(layer,atlasUV,du,dv,cutoutORM);
-  }else if(stochastic){
-    scan=scanSurface(layer,st,du,dv,true,travel);
-  }else{
-    atlasUV=reliefUV(layer,st*vec2f(1.,-1.),du,dv,travel);
-    scan=scanAt(layer,atlasUV,du,dv);
-  }
-  if(tiles>=0&&mesh&&!metric){
-    let fade=(1.-smoothstep(6.,18.,length(delta)))*(1.-smoothstep(.015,.055,min(length(worldDx),length(worldDy))));
-    if(fade>0.){
-      let mask=textureSampleGrad(baseMaps,repeatSampler,atlasUV,tiles,du,dv).rg*fade;
-      if(mask.x+mask.y>.002){
-        let inverse=vec4f(-obj.orientation.xyz,obj.orientation.w);
-        let repeat=surfaceLayers[layer].repeatsPerMetre;
-        detail=projectedDetail(tiles,mask,rotate(v.world-obj.center.xyz,inverse)*repeat,rotate(n,inverse),
-          rotate(worldDx,inverse)*repeat,rotate(worldDy,inverse)*repeat);
-        detail.slope=rotate(detail.slope,obj.orientation);
-      }
-    }
-  }
-  let weather=scanWeather(v.world*vec3f(-1,1,-1),select(0.,obj.mapping.y,metric));
-  let orm=scan.orm;
-  var base=scan.color*obj.tint.rgb*(1.+.22*weather);
-  var bump=scan.normal*2.-1.;
-  if(!metric&&obj.mapping.y>0.&&dot(delta,delta)<196.){
-    let micro=unpackNormalEncoded(textureSampleGrad(normalMaps,repeatSampler,st*vec2f(8.,-8.),layer,du*8.,dv*8.).rgb)*2.-1.;
-    let strength=obj.mapping.y*(1.-smoothstep(4.,14.,length(delta)));
-    bump=normalize(vec3f(bump.xy*micro.z+micro.xy*bump.z*strength,bump.z*micro.z));
-  }
-  var tangent:vec3f;
-  var bitangent:vec3f;
-  if(stochastic){
-    let signUV=sign(dot(cross(axisU,axisV),v.normal));
-    tangent=normalize(cross(axisV,n))*signUV;
-    bitangent=cross(n,tangent)*signUV;
-  }else if(mesh){
-    let t=v.tangent.xyz;
-    tangent=normalize(t-n*dot(n,t));
-    bitangent=normalize(cross(n,tangent))*sign(v.tangent.w);
-  }else{
-    let local=rotate(v.normal,vec4f(-obj.orientation.xyz,obj.orientation.w));
-    tangent=rotate(local.zxy,obj.orientation);
-    bitangent=rotate(abs(local.yzx),obj.orientation);
-  }
-  n=normalize(n*max(.05,bump.z)+(tangent*bump.x+bitangent*bump.y)*obj.mapping.z);
-  if(tiles>=0){
-    base*=1.+detail.finish.x;
-    n=normalize(n+.44*(detail.slope-n*dot(n,detail.slope)));
-  }
-  let roughness=clamp(orm.g*obj.material.y+obj.material.x+.15*weather+.27*detail.finish.y,max(.09,obj.response.w),1.);
-  return MappedMaterial(base,n,roughness,orm,vec3f(atlasUV,reliefDepth));
-}
-
 fn ambientNormal(v:Vert,obj:Instance,n:vec3f,response:SurfaceResponse)->vec3f {
   var skyN=n;
   if(obj.material.w==1.){skyN=normalize(mix(n,v.canopy.xyz,.65));}
@@ -403,40 +250,6 @@ fn canopyExposure(v:Vert,obj:Instance)->f32 {
   return select(1.,v.canopy.w,foliageSurface(obj)&&abs(v.tangent.w)>.5);
 }
 
-fn sunVisibility(receiver:vec3f,biasNormal:vec3f)->vec2f {
-  let sun=frame.sun.xyz;
-  var visibility=1.;
-  var throughLeaves=0.;
-  let lightPoint=shadowPoint(receiver,biasNormal);
-  let edge=max(abs(lightPoint.x),abs(lightPoint.y));
-  let blendFar=select(0.,smoothstep(.73,.88,max(edge,abs(2.*lightPoint.z-1.))),frame.localShadows.y>0.);
-  if(blendFar<1.){
-    visibility=shadowVisibility(sunDepth,0u,lightPoint);
-    throughLeaves=leafSun(lightPoint,visibility);
-  }
-  var landscapeWeight=blendFar;
-  if(blendFar>0.&&frame.localShadows.y>1.){
-    let mid=midFrame.shadow;
-    let point=receiver+biasNormal*mid.w*.00095;
-    let q=vec3f(dot(point,frame.across.xyz),dot(point,frame.high.xyz),dot(point,sun))-mid.xyz;
-    let clip=vec4f(q.xy/mid.w,.5-q.z/(2.*midFrame.coverage.y),1.);
-    let edgeMid=max(max(abs(clip.x),abs(clip.y)),abs(2.*clip.z-1.));
-    landscapeWeight*=smoothstep(.68,.88,edgeMid);
-    if(edgeMid<.88){
-      visibility=mix(visibility,shadowVisibility(distantDepth,0u,clip),blendFar);
-    }
-  }
-  if(landscapeWeight>0.){
-    let far=distantFrame.shadow;
-    let bounds=distantFrame.coverage.xy;
-    let point=receiver+biasNormal*max(far.w,bounds.x)*.00096;
-    let q=vec3f(dot(point,distantFrame.across.xyz),dot(point,distantFrame.high.xyz),dot(point,sun))-far.xyz;
-    let clip=vec4f(q.xy/vec2f(far.w,bounds.x),.5-q.z/(2.*bounds.y),1.);
-    visibility=mix(visibility,shadowVisibility(distantDepth,u32(frame.localShadows.y)-1u,clip),landscapeWeight);
-  }
-  return vec2f(visibility,throughLeaves*(1.-blendFar));
-}
-
 @fragment fn primeDepth(v:Vert)->@builtin(sample_mask) u32 {
   let obj=objects[v.index];
   let uv=v.plane+v.halfSize;
@@ -446,7 +259,7 @@ fn sunVisibility(receiver:vec3f,biasNormal:vec3f)->vec2f {
   if(obj.material.z<=0.||abs(v.tangent.w)<.5){return 0u;}
   if(obj.mapping.x<0.){
     let opacity=textureSampleGrad(ormMaps,repeatSampler,st,i32(obj.material.z)-1,du,dv).b;
-    return cutoutMask(obj,du,dv,opacity);
+    return cutoutMask(obj,du,dv,opacity,obj.prevSize.w==3.);
   }
   return 0xffffffffu;
 }
@@ -476,7 +289,9 @@ override standardMesh:bool=false;
   var cavity=1.;
   let isTerrain=!standardMesh&&useTerrain&&obj.material.z<0.;
   let mapped=standardMesh||obj.material.z>0.;
-  var response=surfaceResponse(obj);
+  var response=surfaceResponse(obj,obj.prevSize.w,vec4f(1.),true,true);
+  if(response.model==1.){response.diffusion=1.;response.reflectance=.026;}
+  if(response.model==3.){response.strand=select(vec3f(0.,1.,0.),v.tangent.xyz,mesh);}
   let mapping=surfaceMapping(v,obj,uv,mesh);
   let st=mapping.st;
   let axisU=mapping.axisU;
@@ -527,7 +342,7 @@ override standardMesh:bool=false;
     var cutoutORM=vec4f(0.);
     if(obj.mapping.x<0.&&mesh){
       cutoutORM=textureSampleGrad(ormMaps,repeatSampler,st*vec2f(1.,-1.),layer,du,dv);
-      mask=cutoutMask(obj,du,dv,cutoutORM.b);
+      mask=cutoutMask(obj,du,dv,cutoutORM.b,obj.prevSize.w==3.);
       if(mask==0u){return SurfacePixel(vec4f(0.),vel,0u);}
       // Fast foliage card lighting path (crown/frond cutouts without specular lobes).
       if(obj.vegetation.y==0.&&(obj.material.w==1.||obj.material.w==2.)
@@ -554,7 +369,9 @@ override standardMesh:bool=false;
         return finishSurface(delta,dist,ray,geometric,result,saturate(obj.tint.a),vel,mask);
       }
     }
-    let material=readMaterial(v,obj,mapping,du,dv,worldDx,worldDy,delta,n,cutoutORM);
+    let material=decodeMaterial(v,obj,mapping,du,dv,worldDx,worldDy,delta,n,cutoutORM,
+                                obj.vegetation.y==0.&&obj.prevSize.w==0.,false,obj.prevSize.w==3.);
+    response.strand=material.strand;
     if(microshadows>0.&&frame.high.w>=0.&&!mesh&&geometric.y>.5){
       groundHit=vec4f(material.reliefHit,material.orm.a);
     }
@@ -646,7 +463,7 @@ override standardMesh:bool=false;
   let backlight=transmittedLight(response,n,-ray,sun);
   let key=max(dot(n,sun),0.);
   var sunlightAccess=vec2f(1.,0.);
-  if(frame.localShadows.x>0.&&key+backlight>0.){
+  if(frame.localShadows.x>0.&&(key+backlight>0.||response.model==1.)){
     sunlightAccess=sunVisibility(v.world,receiverNormal(response,v.normal,sun));
   }
   if(groundHit.z>0.&&key*(sunlightAccess.x+sunlightAccess.y)>0.&&floorLight<1.&&dot(geometric,sun)>0.){
@@ -664,10 +481,13 @@ override standardMesh:bool=false;
   let f0=reflectanceAtNormal(base,metal,response.reflectance);
   let halfDir=normalize(sun-ray+vec3f(.00001));
   let lobe=directLobe(n,-ray,halfDir,key,roughness,f0,response,10.);
+  var incidence=vec3f(key);
+  if(response.model==1.){incidence=skinIrradiance(dot(n,sun),response.diffusion);}
   let diffuse=base*(1.-metal)*max(indirect*ambientCavity+
     // @baked baked.rgb+
-    diffuseSun*((1.-lobe.fresnel)*key+backlight),vec3f(0.));
-  let spec=specularSun*key*lobe.specular;
+    diffuseSun*((1.-lobe.fresnel)*incidence+backlight),vec3f(0.));
+  var spec=specularSun*key*lobe.specular;
+  if(response.model==3.){spec=specularSun*key*fiberLobe(response.strand,halfDir,n,roughness);}
 
   let reflected=mix(bounce,sky,smoothstep(-.45,.64,reflectDir.y));
   let fresnelEnv=saturate(response.reflectivity*environmentFresnel(f0,roughness,viewCos));
@@ -705,3 +525,11 @@ fn linearDepth(p:vec2i,sz:vec2i) -> f32 {
 }
 
 fn contactLight(center:vec3f)->vec3f {return frame.contact.xyz;}
+
+@vertex fn meshLocalCaster(v:VertexData,@builtin(instance_index) i:u32)->ShadowVertex{
+  return ShadowVertex(localClip(instancePosition(v.pos,i,frame.grade.w)),v.uv,i);
+}
+
+fn groundFogEnabled()->bool{
+  return frame.effects.y>0.;
+}

@@ -1,14 +1,13 @@
 import {basis,beamInView} from './view'
 import {staticSource} from './visibility'
 import {frameBytes,type ReflectionLayout} from './reflections'
-import {batch,boundCasters,shadowBatches,type Plan} from './batch'
+import {batch,shadowBatches,type Plan} from './batch'
 import {defaults,type GraphicsSettings,type RenderLimit} from './graphics'
 import type {MeshLibrary} from './mesh'
 import type {LocalLight,TransientLight} from './lights'
 import {createBakedGpu} from './bakedGpu'
 import type {BakedLighting} from './bakedLighting'
 import bakedCode from './baked.wgsl?raw'
-import localCode from './lights.wgsl?raw'
 import {inspectMaterials,materialMaps} from './maps'
 import {effectLibrary,uploadEffects,type SurfaceEffectDefinition} from './surfaceEffects'
 import {MaterialRegistry,type MaterialEntry} from './materialRegistry'
@@ -19,11 +18,9 @@ import {defaultPresentation} from './api'
 import {groundBinding,type TerrainSurface,type Blend} from './terrainSurface'
 import worldCode from './world.wgsl?raw'
 import airCode from './air.wgsl?raw'
-import waterCode from './water.wgsl?raw'
-import finalCode from './presentation.wgsl?raw'
 
 const defaultSurface=`fn bungineSurface(m:SurfaceInput, ctx:SurfaceContext)->SurfaceInput {return m;}`
-const code=[worldCode,airCode,localCode,waterCode,finalCode].join('\n')
+const code=[worldCode,airCode].join('\n')
 
 const stride=48
 const surfaceFor=(draw:Draw,slot?:string)=>slot&&draw.slotSurfaces?draw.slotSurfaces[slot]:draw.surface
@@ -90,8 +87,8 @@ export async function createRenderer(
     canvas,limit:renderLimit,graphics,frameBytes,postSpotlights:true,motionVectors:true,terrainEffects:!!effects.shader,constants:passConstants,
     shader:[worldSource,surfaceShader??defaultSurface].join('\n')
   },async renderer=>{
-    const {device,samples,frame,cache,stats,timer,group,occlusion,
-      sky,world,meshWorld,nearDepth,minRadius,sunLayers,sampler,prime,standard,
+    const {device,samples,frame,cache,stats,timer,occlusion,
+      sky,nearDepth,minRadius,
       setDynamicResolution,supportsDynamicResolution}=renderer
     const lightmaps=bakedLighting?createBakedGpu(device,bakedLighting,meshes):undefined
     let fixed=batch<Draw>([],meshes,true)
@@ -107,7 +104,7 @@ export async function createRenderer(
     const ground=groundBinding(device,registry,terrainSurface)
     const lighting=await renderer.lighting(meshes,ground.entry,lightmaps?.liveLights)
     const {locals,probes,probe,skyGroup,makePost,history}=lighting
-    let capturePlan=batch<Draw>([],meshes),needsProbe=false,resources:GPUBindGroupEntry[]
+    let capturePlan=batch<Draw>([],meshes),needsProbe=false
     let fitted:ReturnType<typeof fitSun>
     let lastGeometry:Draw[]|undefined,lastScenery:Draw[]|undefined,lastSun='',lastEnvironment=''
 
@@ -125,10 +122,8 @@ export async function createRenderer(
     let prevTransforms=new Map<string,Transform>()
     let currTransforms=new Map<string,Transform>()
 
-    let objects:GPUBuffer|undefined,geometryGroup:GPUBindGroup
-    let standardPass:{pipeline:GPURenderPipeline,group:GPUBindGroup}
-    let primeGroup:GPUBindGroup
-    let meshGroup:GPUBindGroup
+    let objects:GPUBuffer|undefined
+    let surfaces:ReturnType<typeof lighting.bindSurfaces>
     let data=new Float32Array(0)
     function reserve(count:number){
       if(data.length>=count*stride&&objects)return
@@ -182,7 +177,6 @@ export async function createRenderer(
       }
     }
 
-    const maskMaps=()=>maps.entries.filter(e=>e.binding===19||e.binding===20)
     function setReflectionLayout(layout?:ReflectionLayout){
       const {changed,resized}=probe.configure(layout)
       if(changed)lastGeometry=undefined
@@ -192,25 +186,10 @@ export async function createRenderer(
       }
     }
 
-    function surfaceBindings(){
-      return [
-        {binding:1,resource:{buffer:objects!}},
-        {binding:2,resource:sunLayers},{binding:3,resource:sampler},
-        ...renderer.shadowBindings(),
-        ...probes.entries,...maps.entries,...locals.entries,locals.areaTable,ground.entry,...(effectBuffer?[effectBuffer.entry]:[]),...(lightmaps?.entries??[])
-      ]
-    }
     function bindObjects(){
-      const instances={binding:1,resource:{buffer:objects!}}
-      renderer.bindShadows(objects!,maskMaps)
-      if(prime)primeGroup=group(prime,[instances,...maskMaps(),...(lightmaps?[lightmaps.coords]:[])])
-      resources=surfaceBindings()
-      const bindings=[...resources,...probe.entries,probe.diffuse]
-      geometryGroup=group(world,bindings)
-      meshGroup=group(meshWorld,bindings)
-      standardPass={pipeline:standard,group:group(standard,bindings)}
+      surfaces=lighting.bindSurfaces(objects!,maps.entries,
+        [...(effectBuffer?[effectBuffer.entry]:[]),...(lightmaps?.entries??[])],lightmaps?[lightmaps.coords]:[])
     }
-
     let post:ReturnType<typeof makePost.prepare>
     let resetPost=false
     let currentAtmosphere=atmosphere
@@ -305,11 +284,10 @@ export async function createRenderer(
         const extent=bounds?Math.max(bounds.width,bounds.height,bounds.depth*.5):0
         fitted=settings.fitShadows?bounds:undefined
         if(geometryChanged){
-          fixed=shadowsFor.plan(shadowsFor.casters(geometry,backdrop),fullDetail)
-          boundCasters(fixed)
+          const scene=shadowsFor.scene(geometry,scenery,!!settings.fitShadows,!!surroundings,fullDetail)
+          fixed=scene.fixed
+          capturePlan=scene.capturePlan
           needsProbe=geometry.length>0||!!terrainSurface?.water||!!surroundings
-          capturePlan=batch(surroundings&&!backdrop?geometry.concat(surroundings):casters,meshes)
-          boundCasters(capturePlan)
         }
         distantFit=!fitted&&extent>minRadius&&fixed.instances?bounds:undefined
       }
@@ -322,7 +300,7 @@ export async function createRenderer(
       const projection=renderer.projectSun(camera,light,fitted,distantFit,solid)
       const {layers,resizeDistant,radius,snap,direction,across,up,center,sunDepth}=projection
       const plans=[fixed,capturePlan,dynamic,visible]
-      if(changed)cache.retain(plans)
+      if(geometryChanged)cache.retain(plans)
       else cache.enforceBudget(plans)
 
       const persistent=fixed.instances+capturePlan.instances
@@ -435,7 +413,7 @@ export async function createRenderer(
         }
         data[i+36]=pp[0];data[i+37]=pp[1];data[i+38]=pp[2];data[i+39]=surface?effectPlan.offsets[logical]:0
         data[i+40]=pq[0];data[i+41]=pq[1];data[i+42]=pq[2];data[i+43]=pq[3]
-        data[i+44]=ps[0];data[i+45]=ps[1];data[i+46]=ps[2];data[i+47]=0
+        data[i+44]=ps[0];data[i+45]=ps[1];data[i+46]=ps[2];data[i+47]=response?.model==='skin'?1:response?.model==='eye'?2:response?.model==='hair'?3:0
       }
 
       const first=geometryChanged||objects!==previousBuffer?0:persistent
@@ -498,12 +476,12 @@ export async function createRenderer(
       const takeStart=()=>{const s=pendingStart;pendingStart=undefined;return s}
 
       renderer.renderShadows({encoder,dynamic,offset:0,movingOffset:persistent,fixed,takeStart,projection,nearLayer,
-        uniforms,changed,sunActive,reuseDepth,canopyShafts,objects:objects!,maskMaps,atlas,time:currTime})
+        uniforms,changed,sunActive,reuseDepth,canopyShafts,objects:objects!,maskMaps:surfaces.masks,atlas,time:currTime})
 
       const recapture=changed||atlas.probeChanged||lastEnvironment!==environmentKey
       lastEnvironment=environmentKey
-      if(recapture&&useProbe)lighting.capture(encoder,uniforms,origin??p,capturePlan,fixed.instances,resources)
-      renderer.draw(encoder,{visible,first:base,geometryGroup,meshGroup,standard:standardPass,primeGroup,
+      if(recapture&&useProbe)lighting.capture(encoder,uniforms,origin??p,capturePlan,fixed.instances,surfaces.resources)
+      renderer.draw(encoder,{visible,first:base,...surfaces,
         background:{pipeline:sky,group:skyGroup},timestampWrites:takeStart()})
       ao?.(encoder,imageView,depthView)
       renderer.present(encoder,post,scatter,settings.bloom,settings.adaptation)

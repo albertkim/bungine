@@ -40,13 +40,6 @@ fn cloudSky(ray:vec3f,base:vec3f) -> vec3f {
   return mix(base,ambient+light+silver,cloud);
 }
 
-fn gridCoverage(uv:vec2f,stepSize:vec2f,width:f32) -> f32 {
-  let distance=abs(fract(uv+.5)-.5)/stepSize;
-  let coverage=max(vec2f(0.),min(vec2f(width),(.5+.5*width)-distance));
-  let line=coverage*(1.-smoothstep(vec2f(.09),vec2f(.34),stepSize));
-  return line.x+line.y-line.x*line.y;
-}
-
 // Unified sky backdrop driven by SkyStyle uniforms.
 // groundMode==1 renders a studio datum plane; groundMode==2 renders an open
 // landscape horizon with drifting cloud sky (used by open fields/meadows).

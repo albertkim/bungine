@@ -1,5 +1,13 @@
 import type {Camera,Presentation} from './api'
 import {basis} from './view'
+import presentation from './presentation.wgsl?raw'
+
+export function presentationShader(foreground=false,custom=false,motionVectors=true){
+  // Keep the meter's static depth use in sync with its auto-layout bind group.
+  const source=foreground?presentation.replaceAll('// @foreground ',''):presentation
+  return source.replaceAll(custom?'// @custom ':'// @standard ','')
+    .replaceAll(motionVectors?'// @temporal ':'// @direct ','')
+}
 
 // Standard 16-sample Halton (2, 3) sequence centered in [-0.5, +0.5] pixels.
 function halton(index:number,base:number){
@@ -117,11 +125,12 @@ export async function postPipeline(
     let volume=target(2,true)
     const history=[target(1),target(1)],glow=[2,4,8,16,32,64].map(scale=>target(scale))
     const depthBinding:Record<number,GPUBindingResource>=meterDepth?{5:depth}:{}
-    const motionBinding:Record<number,GPUBindingResource>=velocity?{33:velocity}:{}
     const meterGroup=group(meter,{0:uniform,4:source,...depthBinding,15:{buffer:exposure}})
     let volumeGroup:GPUBindGroup|undefined,atlas:GPUBindingResource|undefined
+    const motionBindings=(i:number):Record<number,GPUBindingResource>=>velocity?{9:history[1-i],33:velocity}:{}
     const bindHistory=()=>history.map((_,i)=>group(temporal,{
-      0:uniform,4:source,5:depth,9:history[1-i],10:sampler,31:volume,...motionBinding,
+      0:uniform,4:source,5:depth,10:sampler,31:volume,
+      ...motionBindings(i),
       ...Object.fromEntries(water.map(e=>[e.binding,e.resource]))
     }))
     let temporalGroups=bindHistory()

@@ -4,6 +4,8 @@ import {snapshotEffects,type SurfaceEffect} from './surfaceEffects.ts'
 // belongs in `RendererOptions.surfaceShader`, never hardcoded material kinds.
 
 export type LightResponse=Readonly<{
+  /** Optical response. Hair uses the normal map XY as a tangent-space strand direction. */
+  model?:'skin'|'eye'|'hair'
   /** Diffuse subsurface / backlight transmission fraction (0..1). */
   transmission?:number
   /** Flip normals toward the viewer for thin sheets and foliage cards. */
@@ -66,7 +68,7 @@ export type Material={
 function validateResponse(r?:LightResponse){
   if(!r)return
   const {transmission=0,twoSided=false,reflectivity=1,minRoughness=0}=r
-  if(typeof twoSided!=='boolean'||
+  if(r.model!==undefined&&!['skin','eye','hair'].includes(r.model)||typeof twoSided!=='boolean'||
      ![transmission,minRoughness].every(v=>Number.isFinite(v)&&v>=0&&v<=1)||
      !Number.isFinite(reflectivity)||reflectivity<0||reflectivity>4)
     throw Error('Invalid material light response')

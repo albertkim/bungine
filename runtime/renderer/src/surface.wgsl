@@ -211,3 +211,166 @@ fn projectedDetail(layer:i32,mask:vec2f,p:vec3f,n:vec3f,dx:vec3f,dy:vec3f)->Tile
   }
   return result;
 }
+
+struct ShadowVertex {
+  @builtin(position) clip:vec4f,
+  @location(0) uv:vec2f,
+  @location(1) @interpolate(flat) index:u32,
+}
+
+// mappingParams unpacks mode, macro or detail strength, normal gain and signed repeat.
+fn coverageThreshold(o:Instance,dx:vec2f,dy:vec2f)->f32{
+  let footprint=max(length(dx),length(dy))*f32(textureDimensions(ormMaps).x);
+  let lod=clamp(log2(max(1.,footprint)),0.,6.);
+  let t=o.cutoffs;
+  if(lod<2.){return mix(-mappingParams(o).x,t.x,.5*lod);}
+  if(lod<4.){return mix(t.x,t.y,.5*(lod-2.));}
+  if(lod<5.){return mix(t.y,t.z,lod-4.);}
+  return mix(t.z,t.w,lod-5.);
+}
+
+@fragment fn maskDepth(v:ShadowVertex){
+  let o=objects[v.index];
+  let uv=v.uv*vec2f(1.,-1.);
+  let dx=dpdx(uv);
+  let dy=dpdy(uv);
+  if(mappingParams(o).x<0.){
+    let opacity=textureSampleGrad(ormMaps,repeatSampler,uv,i32(o.material.z)-1,dx,dy).b;
+    if(opacity<coverageThreshold(o,dx,dy)){discard;}
+  }
+}
+
+// Transform a view-space direction without camera translation.
+fn viewToWorld(v:vec3f)->vec3f {
+  return frame.right.xyz*v.x+frame.up.xyz*v.y-frame.forward.xyz*v.z;
+}
+
+struct SurfaceMapping {
+  st:vec2f,
+  axisU:vec3f,
+  axisV:vec3f,
+}
+
+fn surfaceMapping(v:Vert,obj:Instance,uv:vec2f,mesh:bool)->SurfaceMapping {
+  let params=mappingParams(obj);
+  // Keep metric scans continuous across adjacent box faces.
+  let faceOrigin=vec2f(dot(obj.center.xyz,v.normal.zxy),dot(obj.center.xyz,abs(v.normal.yzx)));
+  let metric=params.w<0.;
+  let aligned=select(uv,uv-v.halfSize+faceOrigin,!mesh&&metric);
+  let stochastic=metric&&params.x>.5;
+  let an=abs(v.normal);
+  let top=an.y>max(an.x,an.z)+.001;
+  let side=!top&&an.x>an.z+.001;
+  let axisU=select(vec3f(-1,0,0),vec3f(0,0,-1),side);
+  let axisV=select(vec3f(0,1,0),vec3f(0,0,1),top);
+  let projectedUV=vec2f(dot(v.world,axisU),dot(v.world,axisV));
+  let st=select(aligned,projectedUV,stochastic)*select(1./abs(params.w),1.,mesh&&!metric);
+  return SurfaceMapping(st,axisU,axisV);
+}
+
+fn cutoutMask(obj:Instance,du:vec2f,dv:vec2f,opacity:f32,fibers:bool)->u32 {
+  let cutoff=coverageThreshold(obj,du,dv);
+  if(msaaSamples==1){return select(0u,1u,opacity>=cutoff);}
+  let width=select(.14,.22,fibers);
+  let coverage=smoothstep(max(0.,cutoff-width),cutoff+width,opacity);
+  return coverageMask(coverage);
+}
+
+struct MappedMaterial {
+  color:vec3f,
+  normal:vec3f,
+  rough:f32,
+  orm:vec4f,
+  reliefHit:vec3f,
+  tangent:vec3f,
+  bitangent:vec3f,
+  strand:vec3f,
+}
+
+fn decodeMaterial(v:Vert,obj:Instance,mapping:SurfaceMapping,du:vec2f,dv:vec2f,worldDx:vec3f,worldDy:vec3f,
+                delta:vec3f,geometric:vec3f,cutoutORM:vec4f,
+                relief:bool,viewSpace:bool,fibers:bool)->MappedMaterial {
+  let params=mappingParams(obj);
+  let layer=i32(obj.material.z)-1;
+  let mesh=abs(v.tangent.w)>.5;
+  let metric=params.w<0.;
+  let stochastic=metric&&params.x>.5;
+  let st=mapping.st;
+  let axisU=mapping.axisU;
+  let axisV=mapping.axisV;
+  let ray=normalize(delta);
+  var n=geometric;
+  var travel=vec2f(0.);
+  let reliefDepth=clamp(.009*abs(params.w)*params.z,.002,.021);
+  if(params.x>=0.&&relief){
+    travel=reliefTravel(ray,n,worldDx,worldDy,du,dv,reliefDepth,length(delta));
+  }
+  let tiles=surfaceLayers[layer].tiles;
+  var scan:Scan;
+  var detail=TileDetail();
+  var atlasUV=vec2f(0.);
+  if(params.x<0.&&mesh){
+    atlasUV=st*vec2f(1.,-1.);
+    scan=scanBase(layer,atlasUV,du,dv,cutoutORM);
+  }else if(stochastic){
+    scan=scanSurface(layer,st,du,dv,true,travel);
+  }else{
+    atlasUV=reliefUV(layer,st*vec2f(1.,-1.),du,dv,travel);
+    scan=scanAt(layer,atlasUV,du,dv);
+  }
+  if(tiles>=0&&mesh&&!metric){
+    let fade=(1.-smoothstep(6.,18.,length(delta)))*(1.-smoothstep(.015,.055,min(length(worldDx),length(worldDy))));
+    if(fade>0.){
+      let mask=textureSampleGrad(baseMaps,repeatSampler,atlasUV,tiles,du,dv).rg*fade;
+      if(mask.x+mask.y>.002){
+        let inverse=vec4f(-obj.orientation.xyz,obj.orientation.w);
+        let repeat=surfaceLayers[layer].repeatsPerMetre;
+        detail=projectedDetail(tiles,mask,rotate(v.world-obj.center.xyz,inverse)*repeat,rotate(n,inverse),
+          rotate(worldDx,inverse)*repeat,rotate(worldDy,inverse)*repeat);
+        detail.slope=rotate(detail.slope,obj.orientation);
+      }
+    }
+  }
+  let weather=scanWeather(v.world*vec3f(-1,1,-1),select(0.,params.y,metric));
+  let orm=scan.orm;
+  var base=scan.color*obj.tint.rgb*(1.+.22*weather);
+  var bump=scan.normal*2.-1.;
+  if(!metric&&params.y>0.&&dot(delta,delta)<196.){
+    let micro=unpackNormalEncoded(textureSampleGrad(normalMaps,repeatSampler,st*vec2f(8.,-8.),layer,du*8.,dv*8.).rgb)*2.-1.;
+    let strength=params.y*(1.-smoothstep(4.,14.,length(delta)));
+    bump=normalize(vec3f(bump.xy*micro.z+micro.xy*bump.z*strength,bump.z*micro.z));
+  }
+  var tangent:vec3f;
+  var bitangent:vec3f;
+  if(stochastic){
+    let signUV=sign(dot(cross(axisU,axisV),v.normal));
+    tangent=normalize(cross(axisV,n))*signUV;
+    bitangent=cross(n,tangent)*signUV;
+  }else if(mesh){
+    let t=select(v.tangent.xyz,viewToWorld(v.tangent.xyz),viewSpace);
+    tangent=normalize(t-n*dot(n,t));
+    bitangent=normalize(cross(n,tangent))*sign(v.tangent.w);
+  }else{
+    let local=rotate(v.normal,vec4f(-obj.orientation.xyz,obj.orientation.w));
+    tangent=rotate(local.zxy,obj.orientation);
+    bitangent=rotate(abs(local.yzx),obj.orientation);
+    if(viewSpace){
+      tangent=viewToWorld(tangent);
+      bitangent=viewToWorld(bitangent);
+    }
+  }
+  var strand=vec3f(0.);
+  if(fibers){
+    strand=normalize(tangent*(bump.x+.0001)+bitangent*bump.y);
+    // Cards face both ways. Preserve strand direction when flipping.
+    if(dot(n,ray)>0.){n=-n;}
+  }else{
+    n=normalize(n*max(.05,bump.z)+(tangent*bump.x+bitangent*bump.y)*params.z);
+  }
+  if(tiles>=0){
+    base*=1.+detail.finish.x;
+    n=normalize(n+.44*(detail.slope-n*dot(n,detail.slope)));
+  }
+  let roughness=clamp(orm.g*obj.material.y+obj.material.x+.15*weather+.27*detail.finish.y,max(.09,obj.response.w),1.);
+  return MappedMaterial(base,n,roughness,orm,vec3f(atlasUV,reliefDepth),tangent,bitangent,strand);
+}

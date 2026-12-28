@@ -320,5 +320,15 @@ export function shadowBatches<D extends Draw>(meshes:MeshLibrary,casts:(item:D)=
     classifyCasters(result,(item,slot)=>!!foliage(item,slot))
     return result
   }
-  return {casters,plan}
+  // A fitted sun covers playable geometry. Distant scenery may still be
+  // needed for reflections, without stretching the fitted shadow texels.
+  function scene(geometry:D[],scenery:D[]|undefined,fit:boolean,reflectScenery:boolean,fullDetail=false){
+    const backdrop=!fit&&scenery?.length?scenery:undefined
+    const fixed=plan(casters(geometry,backdrop),fullDetail)
+    const capturePlan=batch(scenery?.length&&(backdrop||reflectScenery)?geometry.concat(scenery):geometry,meshes)
+    boundCasters(fixed)
+    boundCasters(capturePlan)
+    return {fixed,capturePlan}
+  }
+  return {casters,plan,scene}
 }

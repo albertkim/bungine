@@ -11,7 +11,66 @@ fn shadowVisibility(map:texture_depth_2d_array,layer:u32,clip:vec4f)->f32 {
   return mix(lit*.25,mix(1.,.23,frame.right.w),smoothstep(.88,1.,max(abs(clip.x),abs(clip.y))));
 }
 
-// world
+fn lightClip(p:vec3f) -> vec4f {
+  let q=vec3f(dot(p,frame.across.xyz),dot(p,frame.high.xyz),dot(p,frame.sun.xyz))-frame.shadow.xyz;
+  return vec4f(q.xy/vec2f(frame.shadow.w,frame.coverage.x),.5-q.z/(frame.coverage.y*2.),1.);
+}
+fn shadowPoint(p:vec3f,n:vec3f)->vec4f {
+  return lightClip(p+n*max(frame.shadow.w,frame.coverage.x)*.00095);
+}
+
+@vertex fn caster(@builtin(vertex_index) v:u32,@builtin(instance_index) i:u32) -> @builtin(position) vec4f {
+  return lightClip(cube(v,i).world);
+}
+
+// Isolate the rays blocked only by foliage.
+fn leafSun(point:vec4f,visibility:f32)->f32 {
+  if(visibility>=.999||frame.localShadows.z==0.){return 0.;}
+  return .105*max(0.,shadowVisibility(distantDepth,u32(frame.localShadows.y),point)-visibility);
+}
+
+fn sunVisibility(receiver:vec3f,biasNormal:vec3f)->vec2f {
+  let sun=frame.sun.xyz;
+  var visibility=1.;
+  var throughLeaves=0.;
+  let lightPoint=shadowPoint(receiver,biasNormal);
+  let edge=max(abs(lightPoint.x),abs(lightPoint.y));
+  let blendFar=select(0.,smoothstep(.73,.88,max(edge,abs(2.*lightPoint.z-1.))),frame.localShadows.y>0.);
+  if(blendFar<1.){
+    visibility=shadowVisibility(sunDepth,0u,lightPoint);
+    throughLeaves=leafSun(lightPoint,visibility);
+  }
+  var landscapeWeight=blendFar;
+  if(blendFar>0.&&frame.localShadows.y>1.){
+    let mid=midFrame.shadow;
+    let point=receiver+biasNormal*mid.w*.00095;
+    let q=vec3f(dot(point,frame.across.xyz),dot(point,frame.high.xyz),dot(point,sun))-mid.xyz;
+    let clip=vec4f(q.xy/mid.w,.5-q.z/(2.*midFrame.coverage.y),1.);
+    let edgeMid=max(max(abs(clip.x),abs(clip.y)),abs(2.*clip.z-1.));
+    landscapeWeight*=smoothstep(.68,.88,edgeMid);
+    if(edgeMid<.88){
+      visibility=mix(visibility,shadowVisibility(distantDepth,0u,clip),blendFar);
+    }
+  }
+  if(landscapeWeight>0.){
+    let far=distantFrame.shadow;
+    let bounds=distantFrame.coverage.xy;
+    let point=receiver+biasNormal*max(far.w,bounds.x)*.00096;
+    let q=vec3f(dot(point,distantFrame.across.xyz),dot(point,distantFrame.high.xyz),dot(point,sun))-far.xyz;
+    let clip=vec4f(q.xy/vec2f(far.w,bounds.x),.5-q.z/(2.*bounds.y),1.);
+    visibility=mix(visibility,shadowVisibility(distantDepth,u32(frame.localShadows.y)-1u,clip),landscapeWeight);
+  }
+  return vec2f(visibility,throughLeaves*(1.-blendFar));
+}
+
+// Integrate a periodic line over an approximate pixel footprint in each
+// direction. Fade before Nyquist independently on the two axes.
+fn gridCoverage(uv:vec2f,stepSize:vec2f,width:f32) -> f32 {
+  let distance = abs(fract(uv+.5)-.5)/stepSize;
+  let coverage = max(vec2f(0.),min(vec2f(width),(.5+.5*width)-distance));
+  let line = coverage*(1.-smoothstep(vec2f(.09),vec2f(.34),stepSize));
+  return line.x+line.y-line.x*line.y;
+}
 
 fn roomProbes(p:vec3f,room:f32)->ReflectionPair {
   var a=0u;

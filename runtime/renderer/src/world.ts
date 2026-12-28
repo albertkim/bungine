@@ -1,3 +1,5 @@
+import waterCode from './water.wgsl?raw'
+import localCode from './lights.wgsl?raw'
 import temporalCode from './temporal.wgsl?raw'
 import commonCode from './common.wgsl?raw'
 import ssaoCode from './ssao.wgsl?raw'
@@ -15,7 +17,7 @@ import {createQuality} from './quality'
 import {defaults,renderSize,type GraphicsSettings,type RenderLimit} from './graphics'
 import {createTimer} from './timing'
 import {colorAttachment,reflectionProbe} from './reflections'
-import {historyState,postPipeline,screenOcclusion} from './post'
+import {presentationShader,historyState,postPipeline,screenOcclusion} from './post'
 
 type WorldOptions={
   canvas:HTMLCanvasElement
@@ -25,6 +27,7 @@ type WorldOptions={
   frameBytes:number
   /** Reserve the upper half of reverse Z for a camera-local pass, even when empty. */
   foreground?:boolean
+  customPresentation?:boolean
   postSpotlights?:boolean
   terrainEffects?:boolean
   motionVectors:boolean
@@ -94,7 +97,7 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
   const terrain=options.terrainEffects?terrainCode.replaceAll('// @effects ',''):terrainCode
   const formats=`const worldDepthLimit=${options.foreground?'0.5':'1.0'};`
   const surface=graphics.fineMapSlots?surfaceCode.replaceAll('// @stream ',''):surfaceCode
-  const source=[options.shader,sampling,formats,motionVectors?temporalCode:'',commonCode,ssaoCode,surface,lightCode,terrain].join('\n')
+  const source=[options.shader,sampling,formats,motionVectors?temporalCode:'',commonCode,localCode,waterCode,ssaoCode,surface,lightCode,terrain,presentationShader(options.foreground,options.customPresentation,motionVectors)].join('\n')
   const module=device.createShaderModule({label:'Bungine World',code:source})
   const errors=(await module.getCompilationInfo()).messages.filter(m=>m.type==='error')
   if(errors.length){
@@ -195,14 +198,14 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
   const canopy=canopyPass?await Promise.all([pass('canopyCaster'),pass('meshCanopyCaster')]):undefined
   let canopyGroups:GPUBindGroup[]=[],canopyTile=''
   let shadowGroup:GPUBindGroup,meshShadow:GPUBindGroup
-  function bindShadows(objects:GPUBuffer,maskMaps:()=>GPUBindGroupEntry[]){
+  function bindShadows(objects:GPUBuffer,maskMaps:GPUBindGroupEntry[]){
     const instances={binding:1,resource:{buffer:objects}}
     shadowGroup=group(caster,[instances])
-    meshShadow=group(meshCaster,[instances,...maskMaps()])
+    meshShadow=group(meshCaster,[instances,...maskMaps])
     clearFaces()
     if(canopy)canopyGroups=canopy.map(pipeline=>group(pipeline,[instances]))
     midBox=group(caster,[instances],midFrame)
-    midMesh=group(meshCaster,[instances,...maskMaps()],midFrame)
+    midMesh=group(meshCaster,[instances,...maskMaps],midFrame)
   }
 
   function projectSun(camera:Camera,light:Lighting,fitted:ReturnType<typeof fitSun>,distantFit:ReturnType<typeof fitSun>,solid:boolean){
@@ -280,7 +283,7 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
     fixed:Plan,takeStart:()=>GPURenderPassTimestampWrites|undefined,
     projection:ReturnType<typeof projectSun>,nearLayer:ReturnType<typeof nearDepth.prepare>,
     uniforms:Float32Array,changed:boolean,sunActive:boolean,reuseDepth:boolean,canopyShafts:boolean,
-    objects:GPUBuffer,maskMaps:()=>GPUBindGroupEntry[],atlas:Atlas,time:number,
+    objects:GPUBuffer,maskMaps:GPUBindGroupEntry[],atlas:Atlas,time:number,
     afterSun?:(moving:Plan)=>number
   }){
     const {fixed,takeStart,projection,nearLayer,uniforms,changed,sunActive,reuseDepth,canopyShafts,objects,maskMaps,atlas,time}=inputs
@@ -337,7 +340,7 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
     }
 
     function landscape(projection:ReturnType<typeof projectSun>,uniforms:Float32Array,reuseDepth:boolean,
-      changed:boolean,canopyShafts:boolean,objects:GPUBuffer,maskMaps:()=>GPUBindGroupEntry[]){
+      changed:boolean,canopyShafts:boolean,objects:GPUBuffer,maskMaps:GPUBindGroupEntry[]){
       const {encoder}=inputs
       const {p,bridge,sunDepth,center,up,across,resizeDistant,layers,distantFit}=projection
       function canopyShadows(encoder:GPUCommandEncoder,offset:number,enabled:boolean,changed:boolean){
@@ -376,14 +379,14 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
         }})
         const instance={binding:1,resource:{buffer:objects}}
         shadowCalls+=cache.submit(sceneDepth,fixed,inputs.offset,caster,group(caster,[instance],distantFrame),
-          meshCaster,group(meshCaster,[instance,...maskMaps()],distantFrame))
+          meshCaster,group(meshCaster,[instance,...maskMaps],distantFrame))
         sceneDepth.end()
       }
 
       canopyShadows(encoder,inputs.offset,canopyShafts,changed)
 
     }
-    function local(atlas:Atlas,objects:GPUBuffer,maskMaps:()=>GPUBindGroupEntry[],currTime:number,localMoving?:Plan){
+    function local(atlas:Atlas,objects:GPUBuffer,maskMaps:GPUBindGroupEntry[],currTime:number,localMoving?:Plan){
       const {encoder,dynamic,movingOffset}=inputs
       const {sources,dirty,baseDirty,size}=atlas
       const changed=lastFixed!==fixed
@@ -456,7 +459,7 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
             if(!face){
               const uniform=device.createBuffer({size:frameBytes,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST})
               const instance={binding:1,resource:{buffer:objects}}
-              face={uniform,box:group(localBox,[instance],uniform),mesh:group(localMesh,[instance,...maskMaps()],uniform)}
+              face={uniform,box:group(localBox,[instance],uniform),mesh:group(localMesh,[instance,...maskMaps],uniform)}
               faces.set(index,face)
             }
             if(cacheable!==false||!state.refresh){
@@ -555,6 +558,18 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
       ()=>[...skyBindings,...probe.entries,ground],canopyPass||options.postSpotlights?canopyDepth:undefined,!!options.foreground,
       options.postSpotlights?locals.volume:undefined)
 
+    // Rebuild all consumers together when instance storage, maps or an atlas changes.
+    function bindSurfaces(objects:GPUBuffer,maps:GPUBindGroupEntry[],extra:GPUBindGroupEntry[],depth:GPUBindGroupEntry[]){
+      const instances={binding:1,resource:{buffer:objects}}
+      const masks=maps.filter(e=>e.binding===19||e.binding===20)
+      bindShadows(objects,masks)
+      const resources=[instances,...skyBindings,...shadowBindings(),...probes.entries,...maps,...locals.entries,
+        locals.areaTable,ground,...extra]
+      const bindings=[...resources,...probe.entries,probe.diffuse]
+      return {resources,bindings,masks,geometryGroup:group(world,bindings),meshGroup:group(meshWorld,bindings),
+        standard:{pipeline:standard,group:group(standard,bindings)},
+        primeGroup:prime?group(prime,[instances,...masks,...depth]):undefined}
+    }
     function capture(encoder:GPUCommandEncoder,uniforms:Float32Array,origin:number[],plan:Plan,first:number,
       resources:GPUBindGroupEntry[],background?:{pipeline:GPURenderPipeline,bind:(buffer:GPUBuffer)=>GPUBindGroup}){
       stats.probeCaptures+=probe.count||1
@@ -572,7 +587,7 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
       probes.dispose()
       locals.dispose()
     }
-    return {locals,probes,probe,skyGroup,makePost,history:historyState(),capture,dispose}
+    return {locals,probes,probe,skyGroup,makePost,history:historyState(),bindSurfaces,capture,dispose}
   }
 
   function present(encoder:GPUCommandEncoder,post:ReturnType<Awaited<ReturnType<typeof postPipeline>>['prepare']>,shafts:boolean,bloom:number,adaptation:boolean){
@@ -585,7 +600,7 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
   return {
     device,adapterInfo,samples,module,frame,cache,stats,timer,group,descriptor,occlusion,
     caster,sky,world,meshCaster,meshWorld,prime,standard,
-    nearDepth,renderShadows,bindShadows,projectSun,minRadius,sunLayers,sampler,noTransmission,shadowBindings,
+    nearDepth,renderShadows,projectSun,minRadius,noTransmission,
     get shadowBytes(){
       return shadowSize*shadowSize*4*(1+(distantMap?.depthOrArrayLayers??0))
         +nearDepth.bytes+middleDepth.bytes+(canopyTex?512*512*4:0)
