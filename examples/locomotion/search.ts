@@ -149,6 +149,7 @@ export function createSearch(library:Stride[],table:Uint8Array){
     copyPose(pose,current)
   }
   return {current,path,advance,reset,seed,
+    sampleIncoming(){return player.sample(fade.entry.clip,fade.time,candidate,{loop:isLoop(fade.entry)})},
     status(){
       const {entry:stride,time}=fade
       const phase=time/stride.clip.duration

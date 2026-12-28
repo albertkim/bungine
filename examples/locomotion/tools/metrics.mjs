@@ -1,8 +1,6 @@
-import {createPose,forwardKinematics} from '@bungine/renderer/animation'
 import {Line3,MathUtils,Quaternion,Vector3} from 'three'
 import {rig,sides} from '../rig.ts'
-import {dt,ground} from '../motor.ts'
-import {sole} from '../feet.ts'
+import {dt} from '../motor.ts'
 
 const body=rig.names.slice(0,30)
 const up=new Vector3(0,1,0)
@@ -86,17 +84,22 @@ function overlaps(out,p,offset){
 }
 
 export function createMetrics(){
-  const model=createPose(rig),previous={},local={}
-  return (pose,motor)=>{
-    forwardKinematics(pose,model)
-    const out={},p={},yaw=new Quaternion().setFromAxisAngle(up,motor.yaw)
+  const previous={},local={}
+  return (pose,motor,sample)=>{
+    const out={},p={}, {joints,rootAcceleration}=sample.stages.final
+    const magnitude=v=>v?Math.hypot(...v):null
+    out['Motion / Hips acceleration (m/s²)']=magnitude(rootAcceleration)
+    out['Motion / Speed (m/s)']=Math.hypot(motor.vx,motor.vz)
+    out['Motion / Turn rate (rad/s)']=motor.yawRate
     function offset(name,y,z){
-      const rotation=new Quaternion().fromArray(model.rotations,4*rig.index(name))
-      return new Vector3(0,y,z).applyQuaternion(rotation).applyQuaternion(yaw).add(p[name])
+      const rotation=new Quaternion().fromArray(joints[name].worldRotation)
+      return new Vector3(0,y,z).applyQuaternion(rotation).add(p[name])
     }
     for(const [i,name] of body.entries()){
-      const world=new Vector3().fromArray(model.translations,3*i).applyQuaternion(yaw).add(motor)
+      const world=new Vector3().fromArray(joints[name].position)
       p[name]=world
+      out[name+' / Angular speed (rad/s)']=magnitude(joints[name].angularVelocity)
+      out[name+' / Angular acceleration (rad/s²)']=magnitude(joints[name].angularAcceleration)
       // Local rotation vector in parent axes. Keep the same quaternion hemisphere between ticks.
       const q=new Quaternion().fromArray(pose.rotations,4*i)
       if((local[name]?local[name].dot(q):q.w)<0)q.set(-q.x,-q.y,-q.z,-q.w)
@@ -117,15 +120,19 @@ export function createMetrics(){
 
     const centre=bodyCentre(p),contacts=[]
     for(const axis of ['x','y','z'])out[`Estimated body centre / World ${axis.toUpperCase()} (m)`]=centre[axis]
-    for(const [i,s] of sides.entries()){
-      let weight=0
-      if(motor.grounded)for(const [toe,y,z] of sole){
-        const point=offset(s+(toe?'ToeBase':'Foot'),y,z)
-        if(Math.abs(point.y-ground(point.x,point.z))>.04)continue
-        weight=pose.curves[i]
-        if(weight>=.5)contacts.push(point.setY(0))
+    out['Support / Time without expected support (s)']=sample.stages.final.unsupported
+    for(const {name,probes,clearance,speed,skim,supported,planted} of sample.contacts){
+      const lowest=probes.reduce((a,b)=>a.clearance<=b.clearance?a:b)
+      out[name+' / Probe height (m)']=lowest.position[1]
+      out[name+' / Ground under probe (m)']=lowest.position[1]-clearance
+      out[name+' / Clearance (m)']=clearance
+      out[name+' / Ground speed (m/s)']=speed
+      out[name+' / Skim distance (m)']=skim
+      out['Support / '+name+' planted']=Number(planted)
+      out['Support / '+name+' observed']=Number(supported)
+      if(motor.grounded&&supported)for(const probe of probes){
+        if(Math.abs(probe.clearance)<=.04)contacts.push(new Vector3().fromArray(probe.position).setY(0))
       }
-      out[`Support / ${s} foot (0–1)`]=weight
     }
     out['Support / Estimated centre margin (m)']=contacts.length?supportMargin(contacts,centre):null
     overlaps(out,p,offset)

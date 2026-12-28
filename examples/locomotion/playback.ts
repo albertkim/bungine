@@ -19,7 +19,10 @@ function transform({x,y,z,yaw}:{x:number,y:number,z:number,yaw:number}):Interact
   return {position:[x,y,z],rotation:[0,Math.sin(yaw/2),0,Math.cos(yaw/2)]}
 }
 
-function airborne(p:Pose,m:Motor,takeoffHeight:number,side:1|-1){
+// Stage poses are borrowed. Read them synchronously before the next operation mutates them.
+type ObserveStage=(name:string,pose:Pose)=>void
+
+function airborne(p:Pose,m:Motor,takeoffHeight:number,side:1|-1,stage?:ObserveStage){
   if(m.vault!==null){
     const t=m.vault,push=pushPhase(m)
     const load=push>0?Math.min(1,t/push):1
@@ -73,6 +76,7 @@ function airborne(p:Pose,m:Motor,takeoffHeight:number,side:1|-1){
     // Let the chest lead the landing without rotating the feet backwards.
     new Quaternion().fromArray(p.rotations,0).multiply(pitch(-.42*recovery)).toArray(p.rotations,0)
     fingers(p,.21,fold,trail)
+    stage?.('procedural',p)
     return
   }
   // Vertical velocity drives extension and recovery independently of horizontal travel.
@@ -80,6 +84,7 @@ function airborne(p:Pose,m:Motor,takeoffHeight:number,side:1|-1){
   const fold=1-rising-falling
   const flight=smoothstep(m.vy,-5.7,-2.8)
   lean(p,(.29+.37*fold)*flight)
+  stage?.('procedural',p)
   for(const side of signs){
     placeFoot(p,side,[.155*side,.11+.55*fold+.08*rising,.09+side*.05-.32*rising],
       pitch(.16+.79*fold+.64*rising),flight,[.15*side,.55,1.2])
@@ -142,7 +147,7 @@ export function createPlayback(library:Stride[],table:Uint8Array){
       y:MathUtils.lerp(m.crateY,m.y+.76-.34*crouch+carryY,lift),
       yaw:m.crateYaw+turn*grip}
   }
-  function step(m:Motor,input:MotorInput,index:boolean,observe?:ObserveReach){
+  function step(m:Motor,input:MotorInput,index:boolean,observe?:ObserveReach,stage?:ObserveStage){
     const touchdown=m.runningJump>=0&&m.landingSpeed>0
     const walkLanding=touchdown&&m.jumpSpeed>1&&m.jumpSpeed<2.4
     if(walkLanding){
@@ -169,7 +174,9 @@ export function createPlayback(library:Stride[],table:Uint8Array){
       takeoffHeight=pose.translations[1]
     }
     search.advance(m,input,index,touchdown||resume,walkLanding,side)
+    stage?.('clip',search.sampleIncoming())
     copyPose(search.current,pose)
+    stage?.('blend',pose)
     if(landed&&m.vaultSpeed>.65)feet.land(pose,m)
     const speed=Math.hypot(m.vx,m.vz)
     const turning=m.grounded&&m.runningJump<0&&!m.handling&&!m.windup&&!input.strafe&&!m.shuffle
@@ -219,7 +226,8 @@ export function createPlayback(library:Stride[],table:Uint8Array){
       fingers(take,.18+.24*smoothstep(m.jumpSpeed,1,5))
     }
     if(!m.grounded){
-      if(m.runningJump<0)airborne(pose,m,takeoffHeight,side)
+      if(m.runningJump<0)airborne(pose,m,takeoffHeight,side,stage)
+      else stage?.('procedural',pose)
       feet.reset()
       action=m.vault!==null?'Vault':'Jump'
     }else{
@@ -237,6 +245,7 @@ export function createPlayback(library:Stride[],table:Uint8Array){
       lean(pose,(.063+.082*drive+.045*smoothstep(speed,3.2,5.5))*(1-squat)*(1-crouch)*(1-impact)+.01*shuffle+(vaultRecovery?.27*impact:0)+.83*crouch+1.16*squat+.86*compression)
       // The passing foot needs room beneath the compressed pelvis.
       const swingLift=vaultRecovery?side*smoothstep(speed,.75,2)*smoothstep(1-impact,0,.4)*smoothstep(impact,0,.35):0
+      stage?.('procedural',pose)
       feet.fit(pose,m,search.current.curves,Math.min(1,bend*6+grip),smoothstep(shuffle,0,1),crouch,swingLift)
       for(const side of signs){
         // Keep the source arm swing during low movement and lateral steps.
@@ -254,10 +263,12 @@ export function createPlayback(library:Stride[],table:Uint8Array){
       else if(m.crouched)action='Crouch'
       else if(m.carrying)action='Carry'
     }
+    stage?.('ik',pose)
     // Blend over the complete grounded pose, including lateral foot placement.
     // The controls can change during flight without snapping at touchdown.
     if(m.runningJump>=0){
       blend(pose,take,jumpWeight,pose)
+      stage?.('jump',pose)
       action=jump.name
     }
     if(m.vault===null)settleGaze(pose)
@@ -266,6 +277,7 @@ export function createPlayback(library:Stride[],table:Uint8Array){
       const k=4*rig.index(side===1?'RightFoot':'LeftFoot')
       rotation.fromArray(prior.rotations,k).rotateTowards(desired.fromArray(pose.rotations,k),16*dt).toArray(pose.rotations,k)
     }
+    stage?.('smoothing',pose)
     if(m.vault!==null){
       const push=pushPhase(m)
       if(push>0&&m.vault<push+.14){
@@ -280,6 +292,7 @@ export function createPlayback(library:Stride[],table:Uint8Array){
       }
     }
     if(m.grounded||m.vault!==null)feet.clearFloor(pose,m)
+    stage?.('clearance',pose)
     if(m.vault!==null){
       const bar=(hurdle.z-m.z)*Math.sign(hurdle.z-m.vaultStart)
       const weight=smoothstep(m.vault,0,.33)*(1-smoothstep(m.vault,.51,.72))
@@ -293,8 +306,11 @@ export function createPlayback(library:Stride[],table:Uint8Array){
         rotation.fromArray(prior.rotations,wrist).rotateTowards(desired.fromArray(pose.rotations,wrist),19*dt).toArray(pose.rotations,wrist)
       }
     }
+    stage?.('contacts',pose)
     corrected=applyJointLimits(pose)
+    stage?.('limits',pose)
     if(corrected&&(m.grounded||m.vault!==null))feet.clearFloor(pose,m)
+    stage?.('floor',pose)
     copyPose(pose,prior)
   }
   return {reset,pose,planted:feet.planted,path:search.path,step,crate,stats:()=>({...search.stats(),Clamped:corrected}),

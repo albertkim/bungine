@@ -145,6 +145,8 @@ Use `createInteraction(rig, [shoulder, elbow, hand])` once per arm. Each tick ca
 
 Inspect the composite pose with `inspectJointLimits` before calling `applyJointLimits(pose)`. Use `{soft:true}` only once on a fresh pose. For clip or playback checks use `analyzeClip(rig, clip, options)` or `createPoseMonitor(rig, emit, options).sample(pose, dt, world)`. Keep one monitor per actor.
 
+For offline motion analysis, iterate `analyzeClipMotion(rig, clip, {root, bones, fps:60})` or call `createMotionAnalysis(rig, {root, bones}).sample(pose, dt, world)` on one analyzer per actor. Call `stage(name, pose)` before each intermediate pose is overwritten and `reset()` across discontinuities. Compare local joint acceleration and world root acceleration across stages. Optional grouped contact probes infer support on stationary terrain. Supply placement for in-place clips and set `expectSupport` only when the action requires it.
+
 ## Interchange
 
 Install Three.js to use `@bungine/animation/three`. Bind a Three.js skeleton in its rest pose with `bindThreeSkeleton(skeleton, meshes)`. Use the returned skeleton for sampling and call the binding's `apply(pose)` before updating world matrices and skin palettes. Pass meshes for morph weights. Include unique names for joints, intervening nodes and animated meshes.

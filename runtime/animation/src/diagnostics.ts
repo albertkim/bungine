@@ -1,8 +1,10 @@
 import {createAnimator,type Clip} from './clip.ts'
-import {createPose,type Pose,type Skeleton} from './core.ts'
+import {copyPose,createPose,type Pose,type Skeleton} from './core.ts'
 import {forwardKinematics,type Vec3} from './rig.ts'
 import {rotate} from './math.ts'
 import {inspectJointLimits} from './limits.ts'
+import {createMotionAnalysis,type MotionAnalysisFrame,type MotionAnalysisOptions} from './analysis.ts'
+export * from './analysis.ts'
 
 export type Diagnostic={
   kind:'joint-limit'|'invalid'|'joint-speed'|'slide'|'penetration'|'drift'|'loop-angle'|'loop-distance'|'rapid-cut'
@@ -119,30 +121,48 @@ export function createPoseMonitor(rig:Skeleton,emit:(issue:Diagnostic)=>void,opt
   return {reset,sample}
 }
 
+function* clipSamples(rig:Skeleton,clip:Clip,fps=60){
+  if(!(fps>0&&Number.isFinite(fps)))throw Error('Invalid sample rate')
+  const bound=createAnimator(rig).bind(clip)
+  const count=Math.max(1,Math.ceil(clip.duration*fps)),dt=clip.duration/count
+  if(!Number.isSafeInteger(count))throw Error('Invalid diagnostic sample count')
+  const pose=createPose(rig)
+  for(let i=0;i<=count;i++){
+    const time=i===count?clip.duration:i*dt
+    bound.sample(time,pose,{loop:false})
+    yield {frame:i,time,dt,pose}
+  }
+}
+
+/** Stream measurements at evenly spaced samples, including both clip endpoints. */
+export function* analyzeClipMotion(rig:Skeleton,clip:Clip,options:MotionAnalysisOptions & {
+  fps?:number,placement?:(time:number)=>MotionAnalysisFrame
+}){
+  const analysis=createMotionAnalysis(rig,options)
+  for(const {frame,time,dt,pose} of clipSamples(rig,clip,options.fps)){
+    yield {frame,time,...analysis.sample(pose,dt,options.placement?.(time))}
+  }
+}
+
 export function analyzeClip(rig:Skeleton,clip:Clip,options:DiagnosticOptions & {
   fps?:number,loop?:boolean,root?:string,maxLoopAngle?:number,maxLoopDistance?:number,
   placement?:(time:number)=>DiagnosticFrame
 }={}):Diagnostic[]{
-  const {fps=60,loop=false,root,maxLoopAngle=.05,maxLoopDistance=.01}=options
-  if(!(fps>0&&Number.isFinite(fps)))throw Error('Invalid sample rate')
+  const {loop=false,root,maxLoopAngle=.05,maxLoopDistance=.01}=options
   tolerance(maxLoopAngle);tolerance(maxLoopDistance)
   const result:Diagnostic[]=[],monitor=createPoseMonitor(rig,d=>result.push(d),options)
-  const bound=createAnimator(rig).bind(clip)
-  const count=Math.max(1,Math.ceil(clip.duration*fps)),dt=clip.duration/count
-  if(!Number.isSafeInteger(count))throw Error('Invalid diagnostic sample count')
-  const first=bound.sample(0),pose=createPose(rig)
-  for(let i=0;i<=count;i++){
-    const time=i===count?clip.duration:i*dt
-    bound.sample(time,pose,{loop:false})
+  const first=loop?createPose(rig):null
+  for(const {frame,time,dt,pose} of clipSamples(rig,clip,options.fps)){
     monitor.sample(pose,dt,options.placement?.(time))
+    if(first&&frame===0)copyPose(pose,first)
+    if(first&&time===clip.duration)rig.names.forEach((bone,i)=>{
+      if(bone===root)return
+      const value=angle(first.rotations,pose.rotations,4*i)
+      if(value>maxLoopAngle)result.push({kind:'loop-angle',frame,bone,value,limit:maxLoopAngle})
+      const a=first.translations,b=pose.translations,k=i*3
+      const distance=Math.hypot(a[k]-b[k],a[k+1]-b[k+1],a[k+2]-b[k+2])
+      if(distance>maxLoopDistance)result.push({kind:'loop-distance',frame,bone,value:distance,limit:maxLoopDistance})
+    })
   }
-  if(loop)rig.names.forEach((bone,i)=>{
-    if(bone===root)return
-    const value=angle(first.rotations,pose.rotations,4*i)
-    if(value>maxLoopAngle)result.push({kind:'loop-angle',frame:count,bone,value,limit:maxLoopAngle})
-    const a=first.translations,b=pose.translations,k=i*3
-    const distance=Math.hypot(a[k]-b[k],a[k+1]-b[k+1],a[k+2]-b[k+2])
-    if(distance>maxLoopDistance)result.push({kind:'loop-distance',frame:count,bone,value:distance,limit:maxLoopDistance})
-  })
   return result
 }
