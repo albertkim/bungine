@@ -13,12 +13,12 @@ The [MIT licence](LICENSE) covers Bungine code and documentation. It excludes th
 | `@bungine/renderer/programmable` | Custom world shaders and render passes |
 | `@bungine/renderer/animation` | Skeletons, clips, blending, inertialization, retargeting, basic IK and in-memory motion matching |
 | `@bungine/renderer/animation/matching` | Loading and searching motion databases built offline |
-| `@bungine/renderer/animation/contacts` | Locking hands, feet or other contact points in world space |
-| `@bungine/renderer/animation/ik` | Terrain adaptation, limb reach, pelvis height and joint pivots |
+| `@bungine/renderer/animation/contacts` | Rigid or compliant contacts with bounded slide and swivel |
+| `@bungine/renderer/animation/ik` | Terrain adaptation, limb reach, bend direction, pelvis height and pivots |
 | `@bungine/renderer/animation/transitions` | Contact-aware phase selection and synchronized crossfades |
 | `@bungine/renderer/animation/clips` | Decoding rig-specific clip packs |
 | `@bungine/renderer/animation/limits` | Inspecting and enforcing joint rotation limits |
-| `@bungine/renderer/animation/warping` | Adjusting root travel and heading to reach a target over a time window |
+| `@bungine/renderer/animation/warping` | Root motion targets, stride length and direction |
 | `@bungine/renderer/animation/interactions` | Tracking moving grips and measuring reach |
 | `@bungine/renderer/animation/diagnostics` | Checking clips and live poses for slipping, jumps and joint violations |
 | `@bungine/renderer/animation/three` | Three.js skeleton binding and clip import and export |

@@ -72,6 +72,35 @@ export function softenReach(origin:Vec3,target:Vec3,maxReach:number,softZone:num
   return [target[0]+x*t,target[1]+y*t,target[2]+z*t]
 }
 
+/** Carry the authored bend plane through the shortest rotation from root-end
+ * to root-target. Supply a model-space pole point for ambiguous bends. */
+export function transportPole(root:Vec3,mid:Vec3,end:Vec3,target:Vec3,fallback:Vec3):Vec3{
+  const [x,y,z]=root
+  const ex=end[0]-x,ey=end[1]-y,ez=end[2]-z
+  const tx=target[0]-x,ty=target[1]-y,tz=target[2]-z
+  const reach=Math.hypot(ex,ey,ez),distance=Math.hypot(tx,ty,tz)
+  if(!reach||!distance)return fallback
+  const ax=ex/reach,ay=ey/reach,az=ez/reach,bx=tx/distance,by=ty/distance,bz=tz/distance
+  const mx=mid[0]-x,my=mid[1]-y,mz=mid[2]-z
+  const along=mx*ax+my*ay+mz*az
+  const ux=mx-along*ax,uy=my-along*ay,uz=mz-along*az
+  const bend=Math.hypot(ux,uy,uz),denominator=1+ax*bx+ay*by+az*bz
+  const upper=Math.hypot(mx,my,mz)
+  if(bend<=1e-7*upper||denominator<1e-7)return fallback
+  // Reflect the perpendicular offset across the plane normal to the axis bisector.
+  const k=(ux*bx+uy*by+uz*bz)/denominator
+  const dx=(ux-k*(ax+bx))/bend,dy=(uy-k*(ay+by))/bend,dz=(uz-k*(az+bz))/bend
+  // Near extension the authored offset loses direction. Fade over the last
+  // few degrees of bend, interpolating around the new reach axis.
+  const t=Math.min(1,bend/(.05*upper))
+  if(t===1)return [x+dx,y+dy,z+dz]
+  const sx=by*dz-bz*dy,sy=bz*dx-bx*dz,sz=bx*dy-by*dx
+  const fx=fallback[0]-x,fy=fallback[1]-y,fz=fallback[2]-z
+  const angle=Math.atan2(sx*fx+sy*fy+sz*fz,dx*fx+dy*fy+dz*fz)*(1-t*t*(3-2*t))
+  const c=Math.cos(angle),s=Math.sin(angle)
+  return [x+c*dx+s*sx,y+c*dy+s*sy,z+c*dz+s*sz]
+}
+
 /** Model-space target and XYZW orientation. Omit orientation to align with the middle bone. */
 export function createLimbSolver(rig:Skeleton){
   const model=createPose(rig),local=new Float32Array(4)

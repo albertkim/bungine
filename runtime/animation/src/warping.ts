@@ -1,3 +1,21 @@
+import type {Vec3} from './rig.ts'
+
+/** Scale along the authored heading, then turn the offset about a model-space
+ * origin. Signed yaw is relative to heading. Both angles are in radians. */
+export function warpStride(point:Vec3,origin:Vec3,{heading,yaw,maxYaw,scale,scaleRange:[min,max]}:{
+  heading:number,yaw:number,maxYaw:number,scale:number,scaleRange:readonly [number,number]
+}):Vec3{
+  if(!(maxYaw>=0&&maxYaw<=Math.PI&&min>=0&&max>=min&&Number.isFinite(max)&&
+    Number.isFinite(heading)&&Number.isFinite(yaw)&&Number.isFinite(scale)))throw new RangeError('Invalid stride warp')
+  const x=point[0]-origin[0],z=point[2]-origin[2]
+  const forwardX=Math.sin(heading),forwardZ=Math.cos(heading)
+  const stretch=(x*forwardX+z*forwardZ)*(Math.max(min,Math.min(max,scale))-1)
+  const dx=x+stretch*forwardX,dz=z+stretch*forwardZ
+  const angle=Math.max(-maxYaw,Math.min(maxYaw,Math.atan2(Math.sin(yaw),Math.cos(yaw))))
+  const c=Math.cos(angle),s=Math.sin(angle)
+  return [origin[0]+c*dx+s*dz,point[1],origin[2]+c*dz-s*dx]
+}
+
 /** World position and continuous yaw in radians, with +Y up and +Z forward. */
 export type MotionRoot={x:number,y:number,z:number,yaw:number}
 

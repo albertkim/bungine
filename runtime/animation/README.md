@@ -61,6 +61,16 @@ Positions drive the pose comparison by default. Set `rotationWeight` when buildi
 
 Search scans the database. Pick relevant joints and a search cadence that fits the game. The game controls continuation, transitions and foot placement.
 
+## Stride and contact correction
+
+Use `warpStride(point, origin, { heading, yaw, maxYaw, scale, scaleRange })` from `@bungine/animation/warping` on a model-space limb target. It clamps the stride multiplier to `[min, max]` along the authored heading, preserves width and height, then turns the offset about the origin by the requested relative yaw up to `maxYaw`.
+
+Create one `createContactLock(options)` from `@bungine/animation/contacts` per effector. Call `update(point, origin, yaw, signal, dt, lever)` with the animated world point, reach origin and effector heading. Blend toward `anchor` and add `swivelDelta` to the heading using the returned `weight`. Turn release uses `headingDelta` from the original plant.
+
+Set `compliance: { maxCorrection, maxTwist }` and pass a pivot offset in the effector's yaw frame as `lever`. The anchor swivels about that pivot beyond `maxTwist`, then slides to stay within `maxCorrection` horizontal metres of the animated point. Use `[0, 0, 0]` to swivel in place. Omit the lever for a rigid update.
+
+Before solving IK, call `transportPole(root, mid, end, target, fallback)` from `@bungine/animation/ik` with the authored joint positions and corrected target in model space. Pass its result as `pole`. Choose a fallback pole point off the reach axis to guide nearly straight limbs.
+
 ## Offline motion matching
 
 Use `@bungine/animation/matching` or the Git package's `@bungine/renderer/animation/matching` for a clip library. Build its feature table in Node 24+ from a Bungine checkout. This example uses three limbs. The names, contact curves and forecast times belong to the game.
