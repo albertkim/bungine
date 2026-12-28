@@ -7,7 +7,7 @@ import {createFeet} from './feet.ts'
 import {createSearch} from './search.ts'
 import {dt,loadTicks,jumpVelocity,pushPhase,hurdle,stairs,type Motor,type MotorInput} from './motor.ts'
 import {fingers,rig} from './rig.ts'
-import {anticipate,bank,hold,lean,placeFoot,plantHand,reach,settleGaze} from './posture.ts'
+import {type ObserveReach,anticipate,bank,hold,lean,placeFoot,plantHand,reach,settleGaze} from './posture.ts'
 import type {Stride} from './library.ts'
 
 const {smoothstep}=MathUtils
@@ -142,7 +142,7 @@ export function createPlayback(library:Stride[],table:Uint8Array){
       y:MathUtils.lerp(m.crateY,m.y+.76-.34*crouch+carryY,lift),
       yaw:m.crateYaw+turn*grip}
   }
-  function step(m:Motor,input:MotorInput,index:boolean){
+  function step(m:Motor,input:MotorInput,index:boolean,observe?:ObserveReach){
     const touchdown=m.runningJump>=0&&m.landingSpeed>0
     const walkLanding=touchdown&&m.jumpSpeed>1&&m.jumpSpeed<2.4
     if(walkLanding){
@@ -247,7 +247,7 @@ export function createPlayback(library:Stride[],table:Uint8Array){
         }
         if(impact>.01&&!vaultRecovery)reach(pose,side,[.24*side,.93,.53],Math.min(1,impact*1.6))
       }
-      if(grip)hold(pose,relativeTransform(transform(m),transform(crate(m))),grip)
+      if(grip)hold(pose,relativeTransform(transform(m),transform(crate(m))),grip,observe)
       if(m.handling)action=m.handling>0?'Lift':'Set down'
       else if(m.windup)action='Takeoff'
       else if(impact>.25)action='Land'
@@ -283,7 +283,7 @@ export function createPlayback(library:Stride[],table:Uint8Array){
     if(m.vault!==null){
       const bar=(hurdle.z-m.z)*Math.sign(hurdle.z-m.vaultStart)
       const weight=smoothstep(m.vault,0,.33)*(1-smoothstep(m.vault,.51,.72))
-      plantHand(pose,bar,hurdle.height-m.y,weight,side,smoothstep(m.vault,.43,.63))
+      plantHand(pose,bar,hurdle.height-m.y,weight,side,smoothstep(m.vault,.43,.63),observe)
       // Ease the elbow and wrist only after the palm lifts.
       const hand=side===1?'Right':'Left'
       if(m.vault>.43){
@@ -297,7 +297,7 @@ export function createPlayback(library:Stride[],table:Uint8Array){
     if(corrected&&(m.grounded||m.vault!==null))feet.clearFloor(pose,m)
     copyPose(pose,prior)
   }
-  return {reset,pose,path:search.path,step,crate,stats:()=>({...search.stats(),Clamped:corrected}),
+  return {reset,pose,planted:feet.planted,path:search.path,step,crate,stats:()=>({...search.stats(),Clamped:corrected}),
     status(){
       const status=search.status()
       if(action===jump.name)return {clip:action,phase:jumpPhase,frame:Math.round(jumpFrame)}

@@ -14,7 +14,9 @@ export type Diagnostic={
 }
 export type DiagnosticOptions={
   contacts?:readonly {bone:string,curve?:string,offset?:Vec3}[]
-  floor?:number
+  floor?:number|((x:number,z:number)=>number)
+  /** Continuous measurements, including samples below the warning threshold. */
+  measure?:(kind:'joint-speed'|'slide'|'drift'|'penetration',bone:string,value:number)=>void
   maxSpeed?:number
   maxSlide?:number
   maxPenetration?:number
@@ -26,6 +28,8 @@ export type DiagnosticFrame={
   rotation?:readonly [number,number,number,number]
   /** Expected contact point in world space, e.g. on a moving platform. */
   targets?:ReadonlyMap<string,Vec3>
+  /** Explicit stance overrides clip curves when the controller owns contact. */
+  planted?:ReadonlySet<string>
   cut?:boolean
 }
 function angle(a:Float32Array,b:Float32Array,i:number){
@@ -45,7 +49,7 @@ function tolerance(n:number){
 export function createPoseMonitor(rig:Skeleton,emit:(issue:Diagnostic)=>void,options:DiagnosticOptions={}){
   const {floor,maxSpeed=24,maxSlide=.02,maxPenetration=.01,minCutInterval=.1}=options
   for(const v of [maxSpeed,maxSlide,maxPenetration,minCutInterval])tolerance(v)
-  if(floor!==undefined&&!Number.isFinite(floor))throw Error('Invalid floor height')
+  if(floor!==undefined&&typeof floor!=='function'&&!Number.isFinite(floor))throw Error('Invalid floor height')
   const probes=(options.contacts??[]).map(({bone,curve,offset=[0,0,0]})=>{
     const channel=curve===undefined?-1:rig.curves.indexOf(curve)
     if((curve!==undefined&&channel<0)||offset.length!==3||!offset.every(Number.isFinite))throw Error('Invalid contact probe: '+bone)
@@ -58,7 +62,8 @@ export function createPoseMonitor(rig:Skeleton,emit:(issue:Diagnostic)=>void,opt
     frame=0;hasPrevious=false;sinceCut=Infinity
     for(const p of probes)p.active=false
   }
-  function check(kind:Diagnostic['kind'],bone:string,value:number,limit:number){
+  function check(kind:'joint-speed'|'slide'|'drift'|'penetration',bone:string,value:number,limit:number){
+    options.measure?.(kind,bone,value)
     if(value>limit)emit({kind,bone,frame,value,limit})
   }
   function sample(pose:Pose,dt:number,world:DiagnosticFrame={}){
@@ -96,8 +101,12 @@ export function createPoseMonitor(rig:Skeleton,emit:(issue:Diagnostic)=>void,opt
       for(let i=0;i<3;i++)point[i]=model.translations[k+i]+model.scales[k]*point[i]
       if(world.rotation)rotate(point,0,rotation,0,point,0)
       if(world.position)for(let i=0;i<3;i++)point[i]+=world.position[i]
-      if(floor!==undefined)check('penetration',p.bone,floor-point[1],maxPenetration)
-      const active=p.channel<0?world.targets?.has(p.bone)===true:pose.curves[p.channel]>.5
+      if(floor!==undefined){
+        const y=typeof floor==='function'?floor(point[0],point[2]):floor
+        if(!Number.isFinite(y))throw Error('Invalid sampled floor height')
+        check('penetration',p.bone,Math.max(0,y-point[1]),maxPenetration)
+      }
+      const active=world.targets?.has(p.bone)||(world.planted?.has(p.bone)??(p.channel>=0&&pose.curves[p.channel]>.5))
       if(active){
         if(!p.active)p.anchor.set(point)
         const target=world.targets?.get(p.bone),ref=target??p.anchor

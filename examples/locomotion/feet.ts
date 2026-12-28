@@ -7,7 +7,7 @@ import {rig,sides} from './rig.ts'
 import {placeFoot} from './posture.ts'
 
 const {clamp,smoothstep}=MathUtils
-const sole=[[0,-.081,-.052],[0,-.081,.12],[1,-.03,.014],[1,-.022,.069]]
+export const sole=[[0,-.081,-.052],[0,-.081,.12],[1,-.03,.014],[1,-.022,.069]]
 const up=new Vector3(0,1,0)
 export function createFeet(){
   const world=createPose(rig)
@@ -233,5 +233,9 @@ export function createFeet(){
     const raise=height-soleHeight(ankle)
     if(raise>0)placeFoot(p,sign,[t[i],t[i+1]+raise,t[i+2]],rotation.fromArray(world.rotations,ankle*4),weight,[.15*sign,.5,1])
   }
-  return {sample,land,fit,clearFloor,clearSwing,reset}
+  function planted(i:number){
+    const state=feet[i].contact.state
+    return state.planted&&state.weight>.8
+  }
+  return {sample,land,fit,clearFloor,clearSwing,reset,planted}
 }

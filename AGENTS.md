@@ -6,6 +6,8 @@ Work in the primary checkout. Commit and push directly to `main` unless the user
 
 Before implementing a change, outline the proposed architecture and have a fresh Gemini Neon subagent critically review it against the project goals. Resolve substantive objections before writing code.
 
+Keep example scenes current. Showcase the latest relevant engine features with sensible defaults and remove superseded paths. Do not keep legacy modes for compatibility.
+
 Keep documentation minimal and current. When public imports or behavior change, update the affected docs in the same commit. Check the root README against package exports and keep one short row per import. Use the examples for implementation details.
 
 Build for real-time browser rendering. Keep control of the WebGPU pipelines and reuse established utilities such as Three.js and meshoptimizer when they fit. Prefer precomputation and the least expensive technique that delivers the intended visual result. Measure CPU time, GPU time, memory and loading costs before adopting expensive defaults.

@@ -1,5 +1,4 @@
-import {createPoseMonitor} from '@bungine/renderer/animation/diagnostics'
-import {rig} from './rig.ts'
+import {createLabMonitor} from './monitor.ts'
 import {daylightAir,createRenderer,defaultPresentation,registerMeshes,type Camera} from '@bungine/renderer'
 import {createArena} from './arena.ts'
 import {createRunner} from './runner.ts'
@@ -26,10 +25,8 @@ async function start(){
   const lighting={direction:129,elevation:44,intensity:1,fill:.75}
   const presentation={...defaultPresentation,fitShadows:true,adaptation:false,fog:.28,bloom:.25,clouds:.16,exposure:-.22,saturation:1.12}
   const library=unpack(clips),playback=createPlayback(library,table)
-  let monitoring=false,spikes=0
-  const monitor=createPoseMonitor(rig,issue=>{
-    if(issue.kind==='joint-speed')spikes++
-  })
+  let monitoring=false
+  const monitor=createLabMonitor()
   let m=createMotor(),demo=route(),auto=false,focus=m.y,camYaw=0
   let last=performance.now(),lag=0,fps=0,elapsed=0,frames=0,cpu=0
   function reset(){
@@ -44,11 +41,9 @@ async function start(){
     if(!input){reset();return}
     const t=performance.now()
     stepMotor(m,input)
-    playback.step(m,input,ui.index)
-    if(ui.diagnostics){
-      if(!monitoring){monitor.reset();spikes=0}
-      monitor.sample(playback.pose,dt)
-    }
+    if(ui.diagnostics&&!monitoring)monitor.reset()
+    playback.step(m,input,ui.index,ui.diagnostics?monitor.begin():undefined)
+    if(ui.diagnostics)monitor.sample(playback,m)
     monitoring=ui.diagnostics
     cpu+=.08*(performance.now()-t-cpu)
     const height=m.runningJump>=0||m.vault!==null?m.y+playback.pose.translations[1]-1:m.y
@@ -97,7 +92,7 @@ async function start(){
     const hint=m.carrying?'E  ·  Set down':Math.hypot(m.x-m.crateX,m.z-m.crateZ)<1.6?'E  ·  Lift case':
       Math.abs(m.z-hurdle.z)<1.4&&Math.abs(m.x)<1.5?'Space  ·  Vault':undefined
     ui.render({speed:Math.hypot(m.vx,m.vz),hint,...playback.status(),
-      stats:ui.diagnostics?{FPS:fps,'GPU ms':renderer.gpuMs?.toFixed(2)??'—','GPU samples':renderer.gpuSample??0,'Motion ms':cpu.toFixed(2),...playback.stats(),'Speed spikes':spikes}:undefined})
+      stats:ui.diagnostics?{FPS:fps,'GPU ms':renderer.gpuMs?.toFixed(2)??'—','GPU samples':renderer.gpuSample??0,'Motion ms':cpu.toFixed(2),...playback.stats(),...monitor.stats()}:undefined})
     requestAnimationFrame(frame)
   }
   window.addEventListener('pagehide',e=>{if(!e.persisted)renderer.dispose()})

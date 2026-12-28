@@ -72,6 +72,7 @@ export function createSearch(library:Stride[],table:Uint8Array){
       const strike=vaultSide===1?.52:0
       const remaining=(m.vaultTicks-m.vaultTick)*dt
       fade.cut(gait,(duration*(1+strike)-remaining*rate(gait))%duration)
+      cuts++
     }
     const active=fade.entry
     if(free&&!drive&&driving&&lastSpeed>1.9&&(forward(active)||active.clip.name.startsWith('Start')))

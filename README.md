@@ -18,6 +18,7 @@ The [MIT licence](LICENSE) covers Bungine code and documentation. It excludes th
 | `@bungine/renderer/animation/transitions` | Contact-aware phase selection and synchronized crossfades |
 | `@bungine/renderer/animation/clips` | Decoding rig-specific clip packs |
 | `@bungine/renderer/animation/limits` | Inspecting and enforcing joint rotation limits |
+| `@bungine/renderer/animation/warping` | Adjusting root travel and heading to reach a target over a time window |
 | `@bungine/renderer/animation/interactions` | Tracking moving grips and measuring reach |
 | `@bungine/renderer/animation/diagnostics` | Checking clips and live poses for slipping, jumps and joint violations |
 | `@bungine/renderer/animation/three` | Three.js skeleton binding and clip import and export |
@@ -32,9 +33,11 @@ Use Node 22.12+ and a desktop browser with WebGPU enabled. Run `npm ci` and `npm
 
 Run `npm run build` then `npm run preview` to preview the scenes and Locomotion Lab in production mode. The build includes the Grasslands and Forest assets from `public/nature/`. The scene manifests identify the [Poly Haven CC0](https://polyhaven.com/license) scans. Keep lab builds private. The renderer package excludes the labs and sample assets.
 
-Open **Locomotion Lab** at `/examples/locomotion/` and press **Demo** to run the course. Drag to orbit. Press **I** to inspect the rig, predicted path and search cost. Use WASD to move, Shift to sprint, Alt to walk, Q to face the camera heading while moving, C to crouch, Space to jump or vault, and E to lift or place the case. P pauses and R resets.
+Open **Locomotion Lab** at `/examples/locomotion/` and press **Demo** to run the course. Drag to orbit. Press **I** to inspect the rig, search cost, contact errors and cuts. Vaults warp the approach velocity to the landing point. Use WASD to move, Shift to sprint, Alt to walk, Q to face the camera heading while moving, C to crouch, Space to jump or vault, and E to lift or place the case. P pauses and R resets.
 
 The example owns the motor, controls, camera, rig and contact adjustments. It predicts movement at 0.2, 0.4 and 0.6 seconds and queries the public motion database at 15 Hz. The 60 Hz simulation blends the winning gait into the current pose. Cyclic strides share a left foot strike at phase zero. Starts and stops use separate takes. Jumps select standing, walking, jogging or sprinting motion at takeoff, mirror the lead foot for travel and return to the gait on landing. The hurdle and case use procedural reach targets.
+
+On Node 24+, `npm run analyze:locomotion` replays the course and writes interactive curves and JSON under `.artifacts/locomotion/`. Treat overlap and balance estimates as review cues. Floor depth includes stair edges.
 
 The example includes its cleaned animation data. MotionBricks supplied the forward gaits, starts, stops and four jump takes. Kimodo supplied the standing pose, lateral and backward travel and source poses for MotionBricks. On Node 24+, run `node examples/locomotion/tools/cook.mjs` to rebuild the search table from the included clips. The optional source directory argument is for replacing the takes with new SOMA30 exports.
 

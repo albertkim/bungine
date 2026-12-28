@@ -69,22 +69,26 @@ const hands=sides.map(side=>{
   return {s,hand,rail}
 })
 
-export function plantHand(p:Pose,bar:number,height:number,weight:number,side:1|-1,release:number){
+export type ObserveReach=(bone:string,solve:{target:Vec3,overflow:number,residual:number})=>void
+
+export function plantHand(p:Pose,bar:number,height:number,weight:number,side:1|-1,release:number,observe?:ObserveReach){
   const prop:InteractionTransform={position:[0,height,bar],rotation:[0,0,0,1]}
   const {s,hand,rail}=hands[side===1?1:0]
-  hand.solve(p,prop,{position:[s*.39,.028+.35*(1-weight)+.52*release*weight,-.066-.09*release],rotation:rail},
+  const result=hand.solve(p,prop,{position:[s*.39,.028+.35*(1-weight)+.52*release*weight,-.066-.09*release],rotation:rail},
     {pole:[.68*s,.22,-.24],weight,maxReach:.555,softZone:.074})
+  if(weight===1&&!release)observe?.(s===1?'LeftHand':'RightHand',result)
   // As pressure comes off the palm, let the wrist follow the forearm.
   const i=4*rig.index(s===1?'LeftHand':'RightHand')
   q.fromArray(p.rotations,i).slerp(r.identity(),MathUtils.smoothstep(release,0,.52)*weight).toArray(p.rotations,i)
 }
 
-export function hold(p:Pose,box:InteractionTransform,grip:number){
+export function hold(p:Pose,box:InteractionTransform,grip:number,observe?:ObserveReach){
   const angle=.63+.92*Math.min(1,box.position[1]/.76)
   for(const {s,hand} of hands){
     const rotation=q.setFromAxisAngle(axisX,-angle).multiply(r.setFromAxisAngle(axisZ,-s*Math.PI/2)).toArray()
-    hand.solve(p,box,{position:[s*crateGrip.x,crateGrip.y,crateGrip.z],rotation,palm:[s*.085,-.038,0]},
+    const result=hand.solve(p,box,{position:[s*crateGrip.x,crateGrip.y,crateGrip.z],rotation,palm:[s*.085,-.038,0]},
       {pole:[.41*s,.29,-.24],weight:grip})
+    if(grip===1)observe?.(s===1?'LeftHand':'RightHand',result)
   }
   fingers(p,.16+.84*grip)
 }

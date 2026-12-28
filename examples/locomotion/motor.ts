@@ -1,3 +1,5 @@
+import {createMotionWarp} from '@bungine/renderer/animation/warping'
+
 export const dt=1/60
 const gravity=17
 export const loadTicks=18
@@ -44,7 +46,7 @@ export type Motor={
   grounded:boolean,crouched:boolean,carrying:boolean,landingSpeed:number,
   crateX:number,crateY:number,crateZ:number,crateYaw:number,handling:number,
   /** Negative outside jumps, zero through takeoff and flight, then ticks since landing. */
-  runningJump:number,windup:number,vault:number|null,vaultStart:number,vaultTick:number,vaultTicks:number,vaultEnd:number,vaultSpeed:number,jumpSpeed:number
+  runningJump:number,windup:number,vault:number|null,vaultStart:number,vaultTick:number,vaultTicks:number,vaultEnd:number,vaultSpeed:number,vaultTravel?:(phase:number)=>number,jumpSpeed:number
 }
 
 export function createMotor():Motor{
@@ -127,6 +129,11 @@ function startVault(m:Motor){
   m.vaultTick=0
   const duration=.78-.07*Math.min(1,m.vaultSpeed/3.15)
   m.vaultTicks=Math.round(Math.min(duration,Math.max(.34,Math.abs(end-m.z)/m.vaultSpeed))/dt)
+  // Face the rail throughout support. Warp only travel along its normal.
+  const travel=Math.sign(end-m.z)*Math.min(m.vaultSpeed*m.vaultTicks*dt,2*Math.abs(end-m.z))
+  const {x,y,z,yaw}=m
+  const warp=createMotionWarp(0,1,{x,y,z:z+travel,yaw},{x,y,z:end,yaw})
+  m.vaultTravel=t=>warp(t,{x,y,z:z+travel*t,yaw}).z
   m.grounded=false
   m.vx=0
 }
@@ -143,10 +150,7 @@ export function pushPhase(m:Motor){
 function advanceVault(m:Motor){
   const t=++m.vaultTick/m.vaultTicks
   const distance=m.vaultEnd-m.vaultStart
-  // Cubic Hermite travel retains the incoming normal speed at both ends.
-  const slope=Math.min(2,m.vaultSpeed*m.vaultTicks*dt/Math.abs(distance))
-  const fraction=t+(1-slope)*t*(1-t)*(2*t-1)
-  const z=m.vaultStart+distance*fraction
+  const z=m.vaultTravel!(t)
   const push=pushPhase(m)
   const flight=Math.max(0,(t-push)/(1-push))
   const y=4*flight*(1-flight)*hurdle.height
@@ -157,6 +161,7 @@ function advanceVault(m:Motor){
   m.vault=t
   if(t===1){
     m.vault=null
+    m.vaultTravel=undefined
     m.grounded=true
     m.landingSpeed=-m.vy
     m.vy=0
