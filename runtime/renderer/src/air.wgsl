@@ -199,10 +199,7 @@ fn aerial(ray:vec3f,dist:f32) -> vec4f {
   let view=frame.forward.xyz+frame.right.xyz*xy.x*frame.lens.x+frame.up.xyz*xy.y*frame.lens.y;
   let ray=normalize(view);
   let dist=linearDepth(pixel,sz)*length(view);
-  var light=vec3f(0.);
-  for(var i=0u;i<4u;i++){
-    if(frame.beams[i]>0.){light+=spotScatter(localEmitters[u32(frame.beams[i])-1u],ray,dist);}
-  }
+  let light=spotlightScatter(ray,dist);
   let z=min(65000.,dist);
   if(frame.effects.x<=0.){return vec4f(light,z);}
   let reach=min(68.,dist);

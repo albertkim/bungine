@@ -275,7 +275,16 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
   const faceData=new Float32Array(80)
   let localLayers:{source:LocalLight,size:number,animated:boolean,movingDeformer:boolean,stationary:boolean,refresh:boolean,texture?:GPUTexture}[]=[]
   type Inputs={encoder:GPUCommandEncoder,dynamic:Plan,offset:number,movingOffset:number}
-  function shadows(inputs:Inputs,fixed:Plan,takeStart:()=>GPURenderPassTimestampWrites|undefined){
+  type Atlas=ReturnType<Awaited<ReturnType<typeof createLights>>['update']>
+  function renderShadows(inputs:Inputs & {
+    fixed:Plan,takeStart:()=>GPURenderPassTimestampWrites|undefined,
+    projection:ReturnType<typeof projectSun>,nearLayer:ReturnType<typeof nearDepth.prepare>,
+    uniforms:Float32Array,changed:boolean,sunActive:boolean,reuseDepth:boolean,canopyShafts:boolean,
+    objects:GPUBuffer,maskMaps:()=>GPUBindGroupEntry[],atlas:Atlas,time:number,
+    afterSun?:(moving:Plan)=>number
+  }){
+    const {fixed,takeStart,projection,nearLayer,uniforms,changed,sunActive,reuseDepth,canopyShafts,objects,maskMaps,atlas,time}=inputs
+    const start=cache.submittedTriangles
     let shadowCalls=0
     function cascade(
       {encoder,dynamic,offset,movingOffset}:Inputs,
@@ -374,7 +383,7 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
       canopyShadows(encoder,inputs.offset,canopyShafts,changed)
 
     }
-    function local(atlas:ReturnType<Awaited<ReturnType<typeof createLights>>['update']>,objects:GPUBuffer,maskMaps:()=>GPUBindGroupEntry[],currTime:number,localMoving?:Plan){
+    function local(atlas:Atlas,objects:GPUBuffer,maskMaps:()=>GPUBindGroupEntry[],currTime:number,localMoving?:Plan){
       const {encoder,dynamic,movingOffset}=inputs
       const {sources,dirty,baseDirty,size}=atlas
       const changed=lastFixed!==fixed
@@ -475,7 +484,16 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
         stats.localShadowTriangles[layer]=cache.submittedTriangles-startTriangles
       }
     }
-    return {nearShadows,landscape,local,get calls(){return shadowCalls}}
+    if(sunActive){
+      nearShadows(projection,nearLayer,uniforms,changed)
+      landscape(projection,uniforms,reuseDepth,changed,canopyShafts,objects,maskMaps)
+    }else middleDepth.prepare(uniforms,false,false)
+    stats.sunShadowTriangles=cache.submittedTriangles-start
+    const moving=inputs.afterSun?localCasters(inputs.dynamic):undefined
+    if(moving&&inputs.afterSun)shadowCalls+=inputs.afterSun(moving)
+    local(atlas,objects,maskMaps,time,moving)
+    stats.shadowCalls=shadowCalls
+    stats.shadowTriangles=cache.submittedTriangles-start
   }
 
   const occlusion=screenOcclusion(device,module,frame,'rgba16float')
@@ -557,7 +575,7 @@ async function initialize(options:WorldOptions,graphics:GraphicsSettings,adapter
   return {
     device,adapterInfo,samples,module,frame,cache,stats,timer,group,descriptor,occlusion,
     caster,sky,world,meshCaster,meshWorld,prime,standard,
-    nearDepth,middleDepth,shadows,bindShadows,projectSun,minRadius,sunLayers,sampler,noTransmission,shadowBindings,
+    nearDepth,renderShadows,bindShadows,projectSun,minRadius,sunLayers,sampler,noTransmission,shadowBindings,
     get shadowBytes(){
       return shadowSize*shadowSize*4*(1+(distantMap?.depthOrArrayLayers??0))
         +nearDepth.bytes+middleDepth.bytes+(canopyTex?512*512*4:0)

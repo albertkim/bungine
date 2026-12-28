@@ -182,7 +182,14 @@ export function changedShadows(lights:readonly LocalLight[],before:readonly Draw
     touch(after[i])
   }
   if(i===before.length&&i===after.length)return dirty
-  const previous=new Map(before.slice(i).map(d=>[d.id,d]))
+  const previous=new Map<string,Draw>()
+  for(let j=i;j<before.length;j++){
+    // Programmable hosts can share selection IDs across prefab parts.
+    // Invalidate any displaced part before it drops out of the diff.
+    const d=before[j],part=previous.get(d.id)
+    if(part)touch(part)
+    previous.set(d.id,d)
+  }
   for(;i<after.length;i++){
     const b=after[i]
     const a=previous.get(b.id)

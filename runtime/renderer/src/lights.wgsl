@@ -1,18 +1,3 @@
-struct LocalGrid { lowerWords:vec4f, scale:vec4f }
-struct LocalEmitter {
-  centerInvRange2:vec4f, emissionShadow:vec4f, axisOuter:vec4f,
-  acrossInner:vec4f, halfSize:vec4f, reflection:vec4f,
-}
-fn localEmission(light:LocalEmitter)->vec3f{
-  return select(light.emissionShadow.rgb,light.reflection.rgb,frame.high.w<0.);
-}
-@group(0) @binding(21) var<uniform> localGrid:LocalGrid;
-@group(0) @binding(22) var<storage,read> localEmitters:array<LocalEmitter>;
-@group(0) @binding(23) var<storage,read> localMasks:array<u32>;
-@group(0) @binding(24) var localDepth:texture_depth_2d_array;
-
-const localNear=.025;
-
 @vertex fn meshLocalCaster(v:VertexData,@builtin(instance_index) i:u32)->ShadowVertex{
   return ShadowVertex(localClip(instancePosition(v.pos,i,frame.grade.w)),v.uv,i);
 }

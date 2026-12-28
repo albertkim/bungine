@@ -101,6 +101,21 @@ fn surfaceNormal(n:vec3f,eye:vec3f,response:SurfaceResponse)->vec3f {
 
 // lights
 
+struct LocalGrid { lowerWords:vec4f, scale:vec4f }
+struct LocalEmitter {
+  centerInvRange2:vec4f, emissionShadow:vec4f, axisOuter:vec4f,
+  acrossInner:vec4f, halfSize:vec4f, reflection:vec4f,
+}
+fn localEmission(light:LocalEmitter)->vec3f{
+  return select(light.emissionShadow.rgb,light.reflection.rgb,frame.high.w<0.);
+}
+@group(0) @binding(21) var<uniform> localGrid:LocalGrid;
+@group(0) @binding(22) var<storage,read> localEmitters:array<LocalEmitter>;
+@group(0) @binding(23) var<storage,read> localMasks:array<u32>;
+@group(0) @binding(24) var localDepth:texture_depth_2d_array;
+
+const localNear=.025;
+
 fn localClip(p:vec3f)->vec4f{
   let delta=p-frame.eye.xyz;
   let face=u32(frame.eye.w);
@@ -200,15 +215,12 @@ fn lensEmission(world:vec3f,normal:vec3f,pixel:f32)->vec3f{
   return result;
 }
 
-fn localAir(color:vec3f,ray:vec3f,travel:f32)->vec3f{
-  var result=mix(vec3f(.085,.108,.14),color,fogTransmission(ray.y,travel));
+fn spotlightScatter(ray:vec3f,dist:f32)->vec3f{
+  var light=vec3f(0.);
   for(var i=0u;i<4u;i++){
-    if(frame.high.w<0.&&abs(frame.beams[i])>localGrid.scale.w){continue;}
-    if(frame.beams[i]>0.){
-      result+=spotScatter(localEmitters[u32(frame.beams[i])-1u],ray,travel);
-    }
+    if(frame.beams[i]>0.){light+=spotScatter(localEmitters[u32(frame.beams[i])-1u],ray,dist);}
   }
-  return result;
+  return light;
 }
 
 fn transmittedLight(response:SurfaceResponse,n:vec3f,v:vec3f,l:vec3f)->f32{

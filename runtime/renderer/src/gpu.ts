@@ -494,21 +494,11 @@ export async function createRenderer(
       const encoder=device.createCommandEncoder()
       const start=cache.deform(encoder,plans,timer?.begin(profile||playing||adaptive))
       const baked=probes.update(encoder,geometry,blockers,light,changed,start,p,fullDetail)
-      const shadowStart=cache.submittedTriangles
-      const cascadeInputs={encoder,dynamic,offset:0,movingOffset:persistent}
-
       let pendingStart=baked?undefined:start
       const takeStart=()=>{const s=pendingStart;pendingStart=undefined;return s}
 
-      const shadows=renderer.shadows(cascadeInputs,fixed,takeStart)
-      if(sunActive){
-        shadows.nearShadows(projection,nearLayer,uniforms,changed)
-        shadows.landscape(projection,uniforms,reuseDepth,changed,canopyShafts,objects!,maskMaps)
-      }else renderer.middleDepth.prepare(uniforms,false,false)
-      stats.sunShadowTriangles=cache.submittedTriangles-shadowStart
-      shadows.local(atlas,objects!,maskMaps,currTime)
-      stats.shadowCalls=shadows.calls
-      stats.shadowTriangles=cache.submittedTriangles-shadowStart
+      renderer.renderShadows({encoder,dynamic,offset:0,movingOffset:persistent,fixed,takeStart,projection,nearLayer,
+        uniforms,changed,sunActive,reuseDepth,canopyShafts,objects:objects!,maskMaps,atlas,time:currTime})
 
       const recapture=changed||atlas.probeChanged||lastEnvironment!==environmentKey
       lastEnvironment=environmentKey
