@@ -5,6 +5,7 @@ import {rotate} from './math.ts'
 import {inspectJointLimits} from './limits.ts'
 import {createMotionAnalysis,type MotionAnalysisFrame,type MotionAnalysisOptions} from './analysis.ts'
 export * from './analysis.ts'
+export * from './coordination.ts'
 
 export type Diagnostic={
   kind:'joint-limit'|'invalid'|'joint-speed'|'slide'|'penetration'|'drift'|'loop-angle'|'loop-distance'|'rapid-cut'

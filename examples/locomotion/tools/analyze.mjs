@@ -15,8 +15,9 @@ import {createCoordination} from './coordination.mjs'
 import {report} from './report.mjs'
 
 const {values:args,positionals}=parseArgs({allowPositionals:true,options:{
-  stress:{type:'boolean'},scenario:{type:'string'},gait:{type:'string'},trace:{type:'boolean'}
+  stress:{type:'boolean'},scenario:{type:'string'},gait:{type:'string'},trace:{type:'boolean'},chains:{type:'string'}
 }})
+const rules=args.chains===undefined?undefined:JSON.parse(readFileSync(args.chains,'utf8').replace(/^\uFEFF/,''))
 const preview=args.gait!==undefined
 const names=args.stress?Object.keys(scenarios):[args.gait??args.scenario??'course']
 if(positionals.length>1||[args.stress,args.scenario,args.gait].filter(v=>v!==undefined).length>1||
@@ -92,9 +93,9 @@ function scenarioReplay(name,m){
 function replay(scenario){
   const m=createMotor(),playback=preview?gaitPreview(scenario,m):scenarioReplay(scenario,m)
   const metrics=createMetrics(),frames=[],poses=[],issues=[],monitor=createLabMonitor(issue=>issues.push(issue))
-  const coordination=createCoordination(rig,dt)
+  const coordination=createCoordination(rig,dt,frames,issues,rules)
   let cuts=0
-  const motion=createMotionAnalysis(rig,{bones:rig.names.slice(0,30),root:'Hips',floor:ground,contacts})
+  const motion=createMotionAnalysis(rig,{bones:[...rig.names.slice(0,30),...coordination.bones],root:'Hips',floor:ground,contacts})
   const dir=folder(scenario)
   mkdirSync(dir,{recursive:true})
   const trace=args.trace?openSync(resolve(dir,'stages.ndjson'),'w'):null
@@ -118,7 +119,7 @@ function replay(scenario){
         }
       }
       const count=playback.stats().Cuts
-      coordination.add(frame,sample.stages,values,issues,count!==cuts)
+      coordination.add(frame,sample.stages,count!==cuts)
       cuts=count
       const support=sample.contacts.filter(c=>c.supported).map(c=>c.name)
       const crate=playback.crate(m),{translations,rotations}=playback.pose

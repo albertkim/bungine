@@ -1,4 +1,4 @@
-import {MathUtils,Quaternion,Vector3} from 'three'
+import {createCoordinationAnalysis} from '@bungine/renderer/animation/diagnostics'
 
 // The Lab's review thresholds, in degrees. A responder is a serial chain of
 // local rotations. Driver motion may include actor placement or exclude twist.
@@ -11,78 +11,31 @@ export const chains=[
   ])
 ]
 
-const round=x=>Math.round(x*1000)/1000
-function read(joints,rule){
-  const driver=new Quaternion().fromArray(joints[rule.driver][rule.world?'worldRotation':'rotation']).normalize()
-  const response=new Quaternion(),local=new Quaternion()
-  for(const bone of rule.response)response.multiply(local.fromArray(joints[bone].rotation))
-  return {driver:rule.axis?new Vector3(...rule.axis).normalize().applyQuaternion(driver):driver,
-    response:response.normalize()}
-}
+const degrees=x=>Math.round(x*180000/Math.PI)/1000
 
-// Furthest excursion captures a reversal without accumulating frame jitter.
-function excursion(window,key,start,end){
-  // Compare both extremes, even when the first pose is midway between them.
-  const rotation=window[start][key].isQuaternion
-  let cosine=1
-  for(let i=start;i<end;i++)for(let j=i+1;j<=end;j++){
-    const dot=window[i][key].dot(window[j][key])
-    cosine=Math.min(cosine,rotation?Math.abs(dot):dot)
-  }
-  return MathUtils.radToDeg(Math.acos(Math.max(-1,cosine)))*(rotation?2:1)
-}
-
-export function createCoordination(rig,dt,rules=chains){
-  if(!(dt>0&&Number.isFinite(dt)))throw Error('Invalid coordination timestep')
-  const radius=Math.max(1,Math.round(.125/dt)),pad=Math.round(.1/dt)
+export function createCoordination(rig,dt,frames,issues,rules=chains){
+  if(!Array.isArray(rules))throw Error('Expected a JSON array of coordination rules')
+  const keys=['name','driver','world','axis','response','minimum','ratio']
   for(const rule of rules){
-    rig.index(rule.driver)
-    if(!(rule.minimum>0&&rule.ratio>0&&Number.isFinite(rule.minimum+rule.ratio))||
-      rule.axis&&!(rule.axis.length===3&&rule.axis.every(Number.isFinite)&&Math.hypot(...rule.axis)>0)){
-      throw Error('Invalid coordination rule: '+rule.name)
+    if(!rule||typeof rule!=='object'||Object.keys(rule).some(key=>!keys.includes(key))||
+      !Number.isFinite(rule.minimum)||rule.name?.includes?.(' / '))throw Error('Invalid coordination rule: '+JSON.stringify(rule))
+  }
+  const byName=new Map(rules.map(r=>[r.name,r]))
+  const analysis=createCoordinationAnalysis(rig,rules.map(r=>({...r,minimum:r.minimum*Math.PI/180})),dt)
+  function emit(rows){
+    for(const {name,frame,first,last,from,to,driver,response,evidence} of rows){
+      const {minimum,ratio}=byName.get(name),values=frames[frame].values
+      const label='Coordination / '+name
+      values[label+' driver (°)']=degrees(driver)
+      values[label+' response (°)']=degrees(response)
+      values[label+' response/driver (%)']=driver>=minimum*Math.PI/180?Math.round(100000*response/driver)/1000:null
+      if(!evidence)continue
+      const value=driver*180/Math.PI
+      issues.push({frame,kind:'low coordination',bone:name,unit:'°',value,limit:minimum,
+        score:value/minimum+1-response/(driver*ratio),
+        coordination:{first,last,from,to,ratio,evidence:Object.fromEntries(
+          Object.entries(evidence).map(([key,pair])=>[key,pair.map(degrees)]))}})
     }
-    const ids=rule.response.map(name=>rig.index(name))
-    if(!ids.length||ids.some((id,i)=>i&&rig.parents[id]!==ids[i-1]))throw Error('Expected serial response: '+rule.name)
   }
-  // Keep only a short window of stage references, never the full replay.
-  const history=[]
-  let cursor=0
-  function measure(){
-    const {frame,values,issues}=history[cursor]
-    const start=Math.max(0,cursor-radius),end=Math.min(history.length-1,cursor+radius)
-    if(end-start>=radius)for(const [index,rule] of rules.entries()){
-      const window=history.map(h=>h.final[index])
-      const driver=excursion(window,'driver',start,end)
-      const response=excursion(window,'response',0,window.length-1)
-      const label='Coordination / '+rule.name
-      values[label+' driver (°)']=round(driver)
-      values[label+' response (°)']=round(response)
-      values[label+' response/driver (%)']=driver>=rule.minimum?round(100*response/driver):null
-      if(driver<rule.minimum||response>=rule.ratio*driver)continue
-
-      // Compare only stages present throughout the same window. A low
-      // response can be intentional, especially during a braced hold.
-      const evidence={}
-      for(const name of Object.keys(history[cursor].stages)){
-        if(!history.every(h=>Object.hasOwn(h.stages,name)))continue
-        const rows=name==='final'?window:history.map(h=>read(h.stages[name].joints,rule))
-        evidence[name]=[round(excursion(rows,'driver',start,end)),round(excursion(rows,'response',0,rows.length-1))]
-      }
-      issues.push({frame,kind:'low coordination',bone:rule.name,unit:'°',value:driver,limit:rule.minimum,
-        score:driver/rule.minimum+1-response/(driver*rule.ratio),
-        coordination:{first:history[start].frame,last:history[end].frame,
-          from:history[0].frame,to:history.at(-1).frame,ratio:rule.ratio,evidence}})
-    }
-    if(++cursor>radius+pad){history.shift();cursor--}
-  }
-  function flush(){
-    while(cursor<history.length)measure()
-    history.length=cursor=0
-  }
-  function add(frame,stages,values,issues,cut=false){
-    if(cut)flush()
-    history.push({frame,stages,values,issues,final:rules.map(rule=>read(stages.final.joints,rule))})
-    if(history.length>cursor+radius+pad)measure()
-  }
-  return {add,flush}
+  return {bones:analysis.bones,add:(...args)=>emit(analysis.add(...args)),flush:()=>emit(analysis.flush())}
 }

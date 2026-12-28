@@ -20,7 +20,7 @@ The [MIT licence](LICENSE) covers Bungine code and documentation. It excludes th
 | `@bungine/renderer/animation/limits` | Inspecting and enforcing joint rotation limits |
 | `@bungine/renderer/animation/warping` | Root motion targets, stride length and direction |
 | `@bungine/renderer/animation/interactions` | Tracking moving grips and measuring reach |
-| `@bungine/renderer/animation/diagnostics` | Analyzing clips, pose stages, joint limits, acceleration and contacts |
+| `@bungine/renderer/animation/diagnostics` | Analyzing clips, pose stages, joint limits, coordination, acceleration and contacts |
 | `@bungine/renderer/animation/three` | Three.js skeleton binding and clip import and export |
 
 The renderer does not load animation. For standalone animation, pack `runtime/animation` and replace `@bungine/renderer/animation` with `@bungine/animation` in any import above.
@@ -37,7 +37,7 @@ Open **Locomotion Lab** at `/examples/locomotion/` and press **Demo** to run the
 
 The example owns the motor, controls, camera, rig and contact adjustments. It predicts movement at 0.2, 0.4 and 0.6 seconds and queries the public motion database at 15 Hz. The 60 Hz simulation blends the winning gait into the current pose. Cyclic strides share a left foot strike at phase zero. Starts and stops use separate takes. Jumps select standing, walking, jogging or sprinting motion at takeoff, mirror the lead foot for travel and return to the gait on landing. The hurdle and case use procedural reach targets.
 
-On Node 24+, `npm run analyze:locomotion` writes ranked incidents, interactive curves and five-frame pose strips with skeleton overlays and PNG export under `.artifacts/locomotion/`. Append `-- --stress` for turns, taps, stops and stairs or `-- --scenario stairs-up --trace` for a full stage trace. Support, balance, overlap and likely causes are estimates. Coordination flags large turns or swings with little movement in related joints and compares playback stages. Floor depth includes stair edges.
+On Node 24+, `npm run analyze:locomotion` writes ranked incidents, interactive curves and five-frame pose strips with skeleton overlays and PNG export under `.artifacts/locomotion/`. Append `-- --stress` for turns, taps, stops and stairs or `-- --scenario stairs-up --trace` for a full stage trace. Support, balance, overlap and likely causes are estimates. Coordination flags large turns or swings with little movement in related joints and compares playback stages. Use `--chains rules.json` to replace the runner defaults with an array of coordination rules. The CLI uses degrees for `minimum`, the diagnostics API uses radians. Floor depth includes stair edges.
 
 The example includes its cleaned animation data. MotionBricks supplied the forward gaits, starts, stops and four jump takes. Kimodo supplied the standing pose, lateral and backward travel and source poses for MotionBricks. To add a runner gait, declare one in-place GLB or glTF cycle and its [left, forward] velocity in metres per second in `examples/locomotion/gaits.ts`. Run `npm run cook:locomotion` on Node 24+, then `npm run analyze:locomotion -- --gait "Diagonal jog"` with your clip name. Only regenerating the base captures needs the original SOMA30 directory.
 
