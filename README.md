@@ -2,7 +2,7 @@
 
 A browser game engine with a WebGPU renderer and a separate headless animation runtime. Games own cameras, controls, content, gameplay, editors and animation decisions. Bungine owns GPU resources, lighting, shadows, motion-vector temporal anti-aliasing and post-processing. The optional Render Lab and example scenes use the same public API as games.
 
-The [MIT licence](LICENSE) covers Bungine code and documentation. It excludes the sample assets in `public/`. See the scene manifests for scan licences. Keep the Locomotion Lab motion data private.
+The [MIT licence](LICENSE) covers Bungine code and documentation. It excludes the sample assets in `public/`. See the scene manifests for scan licences.
 
 ## Public modules
 
@@ -31,7 +31,7 @@ On Node 24+, run `node pipeline/animation-clips/src/cli.ts input.glb output.bin`
 
 Use Node 22.12+ and a desktop browser with WebGPU enabled. Run `npm ci` and `npm run dev`. The lab opens at `/examples/` with Lighting Lab, Grasslands and Forest ready to use.
 
-Run `npm run build` then `npm run preview` to preview the scenes and Locomotion Lab in production mode. The build includes the Grasslands and Forest assets from `public/nature/`. The scene manifests identify the [Poly Haven CC0](https://polyhaven.com/license) scans. Keep lab builds private. The renderer package excludes the labs and sample assets.
+Run `npm run build` then `npm run preview` to preview the scenes and Locomotion Lab in production mode. The build includes the Grasslands and Forest assets from `public/nature/`. The scene manifests identify the [Poly Haven CC0](https://polyhaven.com/license) scans. The renderer package excludes the labs and sample assets.
 
 Open **Locomotion Lab** at `/examples/locomotion/` and press **Demo** to run the course. Drag to orbit. Press **I** to inspect the rig, search cost, contact errors and cuts. Vaults warp the approach velocity to the landing point. Use WASD to move, Shift to sprint, Alt to walk, Q to face the camera heading while moving, C to crouch, Space to jump or vault, and E to lift or place the case. P pauses and R resets.
 
