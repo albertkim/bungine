@@ -50,7 +50,7 @@ function rank(issues,frames){
 
 function replay(scenario){
   const m=createMotor(),next=scenarios[scenario](m),playback=createPlayback(library,database)
-  const metrics=createMetrics(),frames=[],issues=[],monitor=createLabMonitor(issue=>issues.push(issue))
+  const metrics=createMetrics(),frames=[],poses=[],issues=[],monitor=createLabMonitor(issue=>issues.push(issue))
   const motion=createMotionAnalysis(rig,{bones:rig.names.slice(0,30),root:'Hips',floor:ground,contacts})
   const dir=folder(scenario)
   mkdirSync(dir,{recursive:true})
@@ -77,6 +77,9 @@ function replay(scenario){
         }
       }
       const support=sample.contacts.filter(c=>c.supported).map(c=>c.name)
+      const crate=playback.crate(m),{translations,rotations}=playback.pose
+      // Copy final transforms before the next tick overwrites the pose.
+      poses.push(Buffer.from(new Float32Array([x,y,z,yaw,crate.x,crate.y,crate.z,crate.yaw,...translations,...rotations]).buffer))
       frames.push({clip:playback.status().clip,values,support,events:sample.events})
     }
   }finally{if(trace!==null)closeSync(trace)}
@@ -84,7 +87,7 @@ function replay(scenario){
   const links=names.map(name=>({name,href:relative(dir,resolve(folder(name),'analysis.html')).replaceAll('\\','/')}))
   const data={fps:1/dt,scenario,scenarios:links,frames,issues,incidents}
   writeFileSync(resolve(dir,'analysis.json'),JSON.stringify(data))
-  writeFileSync(resolve(dir,'analysis.html'),report(data))
+  writeFileSync(resolve(dir,'analysis.html'),report(data,Buffer.concat(poses)))
   const href=relative(output,resolve(dir,'analysis.html')).replaceAll('\\','/')
   const kinds=Object.fromEntries(Object.entries(Object.groupBy(incidents,i=>i.kind)).map(([kind,list])=>{
     const rank=incidents.indexOf(list[0])+1

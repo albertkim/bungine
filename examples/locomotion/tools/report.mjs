@@ -1,4 +1,12 @@
-export function report({fps,frames,incidents,scenario,scenarios}){
+import {buildSync} from 'esbuild'
+import {fileURLToPath} from 'node:url'
+import {gzipSync} from 'node:zlib'
+
+// Bundle once for all scenarios. The report opens directly from disk.
+const viewer=buildSync({entryPoints:[fileURLToPath(new URL('./strip.mjs',import.meta.url))],
+  bundle:true,write:false,minify:true,format:'iife',globalName:'poseStrip'}).outputFiles[0].text
+
+export function report({fps,frames,incidents,scenario,scenarios},poses){
   // Store each metric once with its samples, including holes in sparse captures.
   const keys=new Set()
   for(const {values} of frames)for(const key of Object.keys(values))keys.add(key)
@@ -39,14 +47,21 @@ figure { position:relative; margin:0 }
 figure::after { content:""; position:absolute; left:var(--cursor); inset-block:8px 22px; width:1px; background:var(--gold); pointer-events:none }
 p { font-weight:400; margin:6px 0; max-width:85ch }
 @media(max-width:600px) { #issue { flex-basis:100%; order:-1 } }
-@media(max-height:520px) { header { position:static } }
+@media(max-height:520px),(max-width:600px) { header { position:static } }
+#strip { overflow-x:auto; margin:10px 0 14px }
+#strip canvas { width:100%; min-width:840px; height:auto; cursor:pointer; touch-action:auto }
+#angles { margin-top:12px }
+#angles label { display:flex; align-items:center; gap:5px }
+#angles a { margin-left:auto }
+#angles span { color:#67dfda }
+#angles b { color:#ff927e }
 </style>
 <small>Bungine · Locomotion Lab</small>
 <h1>Motion diagnostics</h1>
 <nav id="scenarios" aria-label="Scenarios"></nav>
 <div id="summary"></div>
-<p>Choose a type to jump to its highest peak. Scores are multiples of each threshold. Stage changes are clues to investigate. Gold shading marks the interval. Drag across the timeline or a plot to inspect nearby frames. Each plot has its own scale. Gaps indicate missing samples.</p>
-<p>Support is inferred from ground clearance and horizontal speed. Estimated overlap uses capsule proxies for body parts. The estimated body centre approximates the centre of mass.</p>
+<p>Choose a type to jump to its highest peak. Scores are multiples of each threshold. Stage changes are clues to investigate. Gold shading marks the interval. Select a pose or drag across a plot to inspect nearby frames. Each plot has its own scale. Gaps indicate missing samples.</p>
+<p>The strip uses the runner mesh and simplified scenery. Ground clearance and speed suggest support. Body overlap and balance are estimates.</p>
 <header>
   <nav>
     <select id="group" aria-label="Metric group"></select>
@@ -60,15 +75,25 @@ p { font-weight:400; margin:6px 0; max-width:85ch }
     <input type="range" min="0" id="scrub" aria-label="Selected frame">
   </section>
 </header>
+<section id="angles">
+  <label>View <select id="angle"><option value="-70">Three-quarter</option><option value="-90">Side</option><option value="90">Opposite side</option><option value="0">Front</option><option value="180">Back</option></select></label>
+  <label>Spacing <select id="spacing"><option value="1">1 frame</option><option value="3" selected>3 frames</option><option value="6">6 frames</option></select></label>
+  <label><input id="bones" type="checkbox" checked> Skeleton</label>
+  <span>Left</span><b>Right</b>
+  <a id="save" hidden>Save PNG</a>
+</section>
+<div id="strip"><canvas id="poses" aria-label="Pose samples around the selected frame"></canvas></div>
+<p id="notice" role="status"></p>
 <p id="evidence" aria-live="polite"></p>
 <figure><canvas id="timeline" aria-label="Clips, support and contact changes"></canvas></figure>
 <nav id="nearby" aria-label="Related incidents"></nav>
 <main id="plots"></main>
-<script>(${inspectMotion})(${data})</script>
+<script>${viewer.replaceAll('</script','<\\/script')}</script>
+<script>(${inspectMotion})(${data},'${gzipSync(poses).toString('base64')}')</script>
 </html>`
 }
 
-function inspectMotion({fps,timeline,columns,incidents=[],scenario,scenarios=[]}){
+function inspectMotion({fps,timeline,columns,incidents=[],scenario,scenarios=[]},poses){
   const el=id=>document.getElementById(id)
   const group=el('group'),issue=el('issue'),zoom=el('zoom'),plots=el('plots')
   const scrub=el('scrub'),frame=el('frame'),last=timeline.length-1
@@ -104,6 +129,11 @@ function inspectMotion({fps,timeline,columns,incidents=[],scenario,scenarios=[]}
   })
 
   let current=0,start=0,end=last,rows=[]
+  let updateStrip
+  poseStrip.create(poses,timeline,scenario,i=>select(i)).then(update=>{
+    updateStrip=update
+    update(current)
+  }).catch(error=>{el('notice').textContent='Could not draw poses. '+error.message})
   const left=74,right=24
   const fraction=i=>(i-start)/Math.max(1,end-start)
   function drawTimeline(ctx,x){
@@ -187,6 +217,7 @@ function inspectMotion({fps,timeline,columns,incidents=[],scenario,scenarios=[]}
   function select(i,recenter=false){
     current=Math.max(0,Math.min(last,Math.round(i)))
     scrub.value=frame.value=current
+    updateStrip?.(current)
     const {clip,support,events}=timeline[current]
     el('clip').textContent=clip
     const contacts=support?['Inferred support '+(support.join(' + ')||'none')]:[]
@@ -235,7 +266,7 @@ function inspectMotion({fps,timeline,columns,incidents=[],scenario,scenarios=[]}
   frame.onchange=()=>select(+frame.value)
   scrub.oninput=()=>select(+scrub.value)
   function jump(){
-    const rank=new URLSearchParams(location.hash.slice(1)).get('incident')
+    const rank=new URLSearchParams(location.hash.slice(1)).get('incident')??(incidents.length&&!location.hash?'1':'')
     const item=incidents[Number(rank)-1]
     if(item&&filter.value&&item.kind!==filter.value){
       filter.value=''
@@ -248,7 +279,7 @@ function inspectMotion({fps,timeline,columns,incidents=[],scenario,scenarios=[]}
     nearby.replaceChildren()
     if(!item)return showGroup(0)
     const {start,end,frame,value,unit,limit,stage,stages}=item
-    const details=['Frames '+start+'–'+end,'Peak at '+frame+' · '+format(value)+' '+unit,'Limit '+format(limit)+' '+unit]
+    const details=['Incident #'+rank,'Frames '+start+'–'+end,'Peak at '+frame+' · '+format(value)+' '+unit,'Limit '+format(limit)+' '+unit]
     if(stage)details.push('Largest increase at '+stage)
     for(const [name,n] of Object.entries(stages??{}))details.push(name+' '+format(n)+' '+unit)
     evidence.textContent=details.join(' · ')
@@ -263,7 +294,7 @@ function inspectMotion({fps,timeline,columns,incidents=[],scenario,scenarios=[]}
     if(zoom.value==='0')zoom.value='2'
     showGroup(frame)
   }
-  issue.onchange=()=>{location.hash=issue.value?'incident='+issue.value:''}
+  issue.onchange=()=>{location.hash=issue.value?'incident='+issue.value:'overview'}
   window.onhashchange=jump
   window.onresize=()=>select(current,true)
   jump()
