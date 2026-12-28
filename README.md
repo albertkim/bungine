@@ -10,6 +10,7 @@ The [MIT licence](LICENSE) covers Bungine code and documentation. It excludes th
 | --- | --- |
 | `@bungine/renderer` | WebGPU rendering, materials, lighting, shadows and post-processing |
 | `@bungine/renderer/data` | Shader-free asset loading, geometry, terrain and lighting tools |
+| `@bungine/renderer/baker` | Offline lightmaps, directional probes and placement occlusion |
 | `@bungine/renderer/programmable` | Custom world shaders and render passes |
 | `@bungine/renderer/animation` | Skeletons, clips, blending, inertialization, retargeting, basic IK and in-memory motion matching |
 | `@bungine/renderer/animation/matching` | Loading and searching motion databases built offline |
@@ -40,6 +41,10 @@ The example owns the motor, controls, camera, rig and contact adjustments. It pr
 On Node 24+, `npm run analyze:locomotion` writes ranked incidents, interactive curves and five-frame pose strips with skeleton overlays and PNG export under `.artifacts/locomotion/`. Append `-- --stress` for turns, taps, stops and stairs or `-- --scenario stairs-up --trace` for a full stage trace. Support, balance, overlap and likely causes are estimates. Coordination flags large turns or swings with little movement in related joints and compares playback stages. Use `--chains rules.json` to replace the runner defaults with an array of coordination rules. The CLI uses degrees for `minimum`, the diagnostics API uses radians. Floor depth includes stair edges.
 
 The example includes its cleaned animation data. MotionBricks supplied the forward gaits, starts, stops and four jump takes. Kimodo supplied the standing pose, lateral and backward travel and source poses for MotionBricks. To add a runner gait, declare one in-place GLB or glTF cycle and its [left, forward] velocity in metres per second in `examples/locomotion/gaits.ts`. Run `npm run cook:locomotion` on Node 24+, then `npm run analyze:locomotion -- --gait "Diagonal jog"` with your clip name. Only regenerating the base captures needs the original SOMA30 directory.
+
+Use `bake(snapshot)` and `encodeBakedLighting` from `@bungine/renderer/baker` offline. Set `options.sourceRevision` to identify authored inputs. A contributor can use a coarser mesh LOD when it receives probes instead of a UV chart. An occlusion-only snapshot can include a directional R8 probe grid for meshes without UV2. Keep light volumes inside the grid with room for falloff.
+
+Decode the BGL with `decodeBakedLighting` from `@bungine/renderer/data`. The standard renderer accepts `bakedLighting`. Programmable worlds use `bakedShader` and `createBakedGpu`, passing the returned entries and coordinates to `lighting.bindSurfaces`. An undefined bake supplies neutral bindings. Use the same unique part IDs for baking, scene validation and packing. Release replaced maps with `dispose()`.
 
 In Lighting Lab, compare **Placement AO** with the baseline to see contact shading around fixed objects under identical live lighting. The included atlas uses one byte per texel. Regenerate it with `npm run bake:ao` on Node 24+.
 

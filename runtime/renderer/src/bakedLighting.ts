@@ -9,6 +9,8 @@ export type BakedInstance={
 }
 export type BakedLighting={
   width:number,height:number
+  /** Optional authoring revision for inputs outside the renderer. */
+  sourceRevision?:string
   instances:BakedInstance[],meshes:Record<string,{uv2:number[],hash:string}>
   lights:Record<string,string>,direct:boolean
   probes?:{origin:V,step:V,counts:V,charts:Chart[]}
@@ -57,7 +59,8 @@ export function validateBakedLighting(b:BakedLighting){
     !size(b.width)||!size(b.height)||typeof b.direct!=='boolean'||
     !(b.pixels instanceof (standalone?Uint8Array:Uint16Array))||b.pixels.length!==(standalone?1:4)*b.width*b.height||
     !Array.isArray(b.instances)||!b.meshes||!b.lights)fail()
-  if(standalone&&(b.direct||b.probes||Object.keys(b.lights).length))fail()
+  if(b.sourceRevision!==undefined&&!validId(b.sourceRevision))fail()
+  if(standalone&&(b.direct||Object.keys(b.lights).length))fail()
   const p=b.probes
   if(p&&(!vector(p.origin)||!vector(p.step)||!p.step.every(x=>x>0)||!vector(p.counts)||
     !p.counts.every(x=>size(x)&&x>=2)||p.counts[0]>b.width||p.counts[1]*p.counts[2]>b.height||!charts(p.charts,6)))fail()

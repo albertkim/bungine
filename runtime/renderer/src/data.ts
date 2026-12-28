@@ -1,5 +1,6 @@
 // Shader-free entry point for asset tools and dedicated servers.
 export * from './api'
+export {decodeBakedLighting,lightHash,type BakedLighting} from './bakedLighting'
 export * from './mesh'
 export * from './terrain'
 export * from './view'

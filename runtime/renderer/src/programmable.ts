@@ -1,3 +1,5 @@
+export {createBakedGpu} from './bakedGpu'
+export {default as bakedShader} from './baked.wgsl?raw'
 export {createWorldRenderer} from './world'
 export {snapshotCaster,sameCaster} from './lights'
 export {batch,boundCasters,sunVolume,localCasters,shadowBatches,type Plan} from './batch'

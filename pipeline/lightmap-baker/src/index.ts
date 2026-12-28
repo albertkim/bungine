@@ -7,7 +7,7 @@ import {createSolver,triangles} from './solver.ts'
 import {meshPainter} from './raster.ts'
 
 export {bakeVertexAO} from './solver.ts'
-export {encodeBakedLighting} from '../../../runtime/renderer/src/bakedLighting.ts'
+export {encodeBakedLighting,decodeBakedLighting,meshHash,drawHash,lightHash,type BakedLighting} from '../../../runtime/renderer/src/bakedLighting.ts'
 
 export type Placement=Draw & {
   mobility?:'static'|'movable'
@@ -22,6 +22,7 @@ export type Snapshot={
   uv2?:Record<string,ArrayLike<number>>
   probes?:{origin:V,step:V,counts:V}
   options?:{
+    sourceRevision?:string
     direct?:boolean,bounceSamples?:number,lightSamples?:number,texelsPerMeter?:number,
     maxAtlasSize?:number,receivers?:string[],occlusion?:{radius?:number,samples?:number}
   }
@@ -44,6 +45,7 @@ function checkMesh(m:Mesh,id:string){
 export function bake(scene:Snapshot):BakedLighting{
   const {meshes={},instances,probes,options={}}=scene
   const {direct=false,bounceSamples=8,lightSamples=4,texelsPerMeter=8,maxAtlasSize=2048,receivers}=options
+  if(options.sourceRevision!==undefined&&!options.sourceRevision.trim())throw Error('Empty bake source revision')
   const lights=validateLights(scene.lights)
   const {occlusion}=options
   if(occlusion!==undefined&&(!occlusion||typeof occlusion!=='object'||Array.isArray(occlusion)))
@@ -53,7 +55,7 @@ export function bake(scene:Snapshot):BakedLighting{
   integer('occlusion.samples',samples,1,4096)
   if(typeof direct!=='boolean'||(lights.length?!direct&&!bounceSamples:!occlusion))
     throw Error('No light contribution to bake')
-  if(!lights.length&&(direct||probes))throw Error('Direct lighting and probes require lights')
+  if(!lights.length&&direct)throw Error('Direct lighting requires lights')
   integer('bounceSamples',bounceSamples,0,4096)
   integer('lightSamples',lightSamples,1,1024)
   const pack=atlas(integer('maxAtlasSize',maxAtlasSize,8,4096))
@@ -93,7 +95,7 @@ export function bake(scene:Snapshot):BakedLighting{
           checkMesh(m,d.mesh)
           assets[d.mesh]={hash:meshHash(m),uv2:[]}
         }
-        if(d.lod)throw Error('Export full-detail geometry for '+d.id)
+        if(d.lod&&(!m.lods[d.lod]||mode==='lightmap'))throw Error('Invalid contributor LOD for '+d.id)
         if(mode==='lightmap'&&!assets[d.mesh].uv2.length){
           const uv=scene.uv2?.[d.mesh]
           if(!uv||uv.length!==m.vertices.length/vertexFloats*2)throw Error('Missing UV2 for '+d.mesh)
@@ -141,13 +143,13 @@ export function bake(scene:Snapshot):BakedLighting{
       grid.charts.push(pack.add(nx,ny*nz,put=>{
         for(let z=0;z<nz;z++)for(let y=0;y<ny;y++)for(let x=0;x<nx;x++){
           const p:V=[origin[0]+step[0]*x,origin[1]+step[1]*y,origin[2]+step[2]*z]
-          put(x,y+z*ny,{color:irradiance(p,n),visibility:1})
+          put(x,y+z*ny,lights.length?{color:irradiance(p,n),visibility:1}:surface(p,n))
         }
       }))
     }
   }
   const {width,height,pixels}=pack.render(!lights.length)
-  const manifest={direct,instances:bindings,meshes:assets,probes:grid,
+  const manifest={sourceRevision:options.sourceRevision,direct,instances:bindings,meshes:assets,probes:grid,
     lights:Object.fromEntries(lights.map(l=>[l.id,lightHash(l)])),width,height}
   if(pixels instanceof Uint8Array)return {version:2,occlusion:'r8',...manifest,pixels}
   if(occlusion)return {version:2,occlusion:'alpha',...manifest,pixels}

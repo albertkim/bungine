@@ -52,77 +52,121 @@ export function triangles(draw:Draw,mesh?:Mesh):Triangle[]{
   return result
 }
 
-type Primitive={triangle:Triangle,albedo:V,ab:V,ac:V,center:V}
 type Bounds={lo:V,hi:V}
-type Tree=Bounds&({items:Primitive[]}|{left:Tree,right:Tree,axis:number})
-
-function build(items:Primitive[]):Tree{
+type Tree<T>=Bounds&({items:T[]}|{left:Tree<T>,right:Tree<T>,axis:number})
+function build<T extends Bounds>(items:T[]):Tree<T>{
   const lo:V=[Infinity,Infinity,Infinity],hi:V=[-Infinity,-Infinity,-Infinity]
-  for(const item of items)for(const p of item.triangle.p)for(let k=0;k<3;k++){
-    lo[k]=Math.min(lo[k],p[k])
-    hi[k]=Math.max(hi[k],p[k])
+  for(const item of items)for(let k=0;k<3;k++){
+    lo[k]=Math.min(lo[k],item.lo[k])
+    hi[k]=Math.max(hi[k],item.hi[k])
   }
   if(items.length<=6)return {lo,hi,items}
   const span=sub(hi,lo),axis=span.indexOf(Math.max(...span)),mid=items.length>>1
-  items.sort((a,b)=>a.center[axis]-b.center[axis])
+  items.sort((a,b)=>a.lo[axis]+a.hi[axis]-b.lo[axis]-b.hi[axis])
   return {lo,hi,axis,left:build(items.slice(0,mid)),right:build(items.slice(mid))}
 }
 
 const bias=.0001
+type Face=Bounds&{a:V,ab:V,ac:V,n:Triangle['n']}
+function shape(mesh?:Mesh,lod=0){
+  const unitDraw:Draw={id:'unit',p:[0,0,0],s:[1,1,1],color:'#ffffff',lod}
+  return build(triangles(unitDraw,mesh).map(({p:[a,b,c],n}):Face=>({
+    a,n,ab:sub(b,a),ac:sub(c,a),
+    lo:a.map((x,i)=>Math.min(x,b[i],c[i])) as V,hi:a.map((x,i)=>Math.max(x,b[i],c[i])) as V
+  })))
+}
+
+function crosses(box:Bounds,o:V,d:V,limit:number){
+  let near=-bias*.1
+  for(let k=0;k<3;k++){
+    const a=box.lo[k]-o[k],b=box.hi[k]-o[k]
+    if(!d[k]){
+      if(a>0||b<0)return false
+      continue
+    }
+    const x=a/d[k],y=b/d[k]
+    near=Math.max(near,Math.min(x,y))
+    limit=Math.min(limit,Math.max(x,y))
+    if(near>limit)return false
+  }
+  return true
+}
+
+// One object-space tree per mesh LOD. Repeated placements only store their
+// transform, albedo and world bounds. Ray parameters stay in world units.
 function acceleration(draws:Draw[],meshes:Record<string,Mesh>){
-  const root=build(draws.flatMap(draw=>{
+  const shapes=new Map<Mesh|undefined,Map<number,Tree<Face>>>()
+  const placements=draws.map(draw=>{
+    const mesh=draw.mesh?meshes[draw.mesh]:undefined,lod=draw.lod??0
+    let levels=shapes.get(mesh)
+    if(!levels)shapes.set(mesh,levels=new Map())
+    if(!levels.has(lod))levels.set(lod,shape(mesh,lod))
+    const tree=levels.get(lod)!
+    const {p,s}=draw,angle=-(draw.yaw??0)/2
+    const [x,y,z,w]=draw.rotation??[0,Math.sin(angle),0,Math.cos(angle)]
+    const q:V=[x,y,z]
+    const spin=(v:V,r:number)=>addScaled(v,cross(q,addScaled(cross(q,v),v,r)),2)
+    const divide=(v:V):V=>[v[0]/s[0],v[1]/s[1],v[2]/s[2]]
+    const inverse=(v:V)=>divide(spin(v,-w))
+    const normal=(v:V)=>unit(spin(divide(v),w))
+    const lo:V=[Infinity,Infinity,Infinity],hi:V=[-Infinity,-Infinity,-Infinity]
+    for(let i=0;i<8;i++){
+      const v=spin(s.map((k,j)=>k*((i>>j)&1?tree.hi[j]:tree.lo[j])) as V,w)
+      for(let j=0;j<3;j++){
+        lo[j]=Math.min(lo[j],p[j]+v[j])
+        hi[j]=Math.max(hi[j],p[j]+v[j])
+      }
+    }
     const rgb=parseInt(draw.color.slice(1),16)
-    // The solid material in world.wgsl squares the tint.
     const channel=(c:number)=>((c&255)/255)**2*(1-(draw.metallic??0))
     const albedo:V=[channel(rgb>>16),channel(rgb>>8),channel(rgb)]
-    return triangles(draw,draw.mesh?meshes[draw.mesh]:undefined).map(triangle=>{
-      const [a,b,c]=triangle.p,ab=sub(b,a),ac=sub(c,a)
-      return {triangle,albedo,ab,ac,center:addScaled(addScaled(a,ab,1/3),ac,1/3)}
-    })
-  }))
+    return {lo,hi,p,inverse,normal,tree,albedo}
+  })
+  type Instance=typeof placements[number]
+  const root=build(placements)
   return function trace(origin:V,d:V,limit:number,any:boolean,contacts=false){
-    const inverse:V=[1/d[0],1/d[1],1/d[2]]
-    let hit:Primitive|undefined,u=0,v=0
-    function visit(node:Tree){
-      let near=contacts?-bias*.1:0,far=limit
-      for(let k=0;k<3;k++){
-        const a=node.lo[k]-origin[k],b=node.hi[k]-origin[k]
-        if(!d[k]){
-          if(a>0||b<0)return
-          continue
-        }
-        const x=a*inverse[k],y=b*inverse[k]
-        near=Math.max(near,Math.min(x,y))
-        far=Math.min(far,Math.max(x,y))
-        if(near>far)return
-      }
+    let hit:Instance|undefined,face:Face|undefined,u=0,v=0
+    function visit(node:Tree<Face>,item:Instance,o:V,dir:V){
+      if(!crosses(node,o,dir,limit))return
       if(!('items' in node)){
-        const forward=d[node.axis]>=0
-        visit(forward?node.left:node.right)
-        if(!any||!hit)visit(forward?node.right:node.left)
+        const forward=dir[node.axis]>=0
+        visit(forward?node.left:node.right,item,o,dir)
+        if(!any||!hit)visit(forward?node.right:node.left,item,o,dir)
         return
       }
-      for(const item of node.items){
-        const {ab,ac,triangle}=item
-        const h=cross(d,ac),det=dot(ab,h)
+      for(const tri of node.items){
+        const {ab,ac,a}=tri
+        const h=cross(dir,ac),det=dot(ab,h)
         if(!det)continue
-        const s=sub(origin,triangle.p[0]),x=dot(s,h)/det
+        const s=sub(o,a),x=dot(s,h)/det
         if(x<0||x>1)continue
-        const q=cross(s,ab),y=dot(d,q)/det
+        const q=cross(s,ab),y=dot(dir,q)/det
         if(y<0||x+y>1)continue
         const t=dot(ac,q)/det
         if(t>=limit)continue
-        // A chart edge can lie exactly on a wall. Only rays entering that wall are blocked.
-        if(t<=bias*.1&&(!contacts||t< -bias*.1||dot(d,triangle.n[0])>=0))continue
-        hit=item;limit=t;u=x;v=y
+        if(t<=bias*.1&&(!contacts||t< -bias*.1||dot(dir,tri.n[0])>=0))continue
+        hit=item;face=tri;limit=t;u=x;v=y
         if(any)return
       }
     }
-    visit(root)
-    return hit&&{item:hit,t:limit,u,v}
+    function world(node:Tree<Instance>){
+      if(!crosses(node,origin,d,limit))return
+      if(!('items' in node)){
+        const forward=d[node.axis]>=0
+        world(forward?node.left:node.right)
+        if(!any||!hit)world(forward?node.right:node.left)
+        return
+      }
+      for(const item of node.items){
+        if(!crosses(item,origin,d,limit))continue
+        visit(item.tree,item,item.inverse(sub(origin,item.p)),item.inverse(d))
+        if(any&&hit)return
+      }
+    }
+    world(root)
+    return hit&&{item:hit,face:face!,t:limit,u,v}
   }
 }
-
 // Spiral points on a disk, projected onto the cosine-weighted hemisphere.
 function hemisphere(samples:number){
   const local=Array.from({length:samples},(_,i):V=>{
@@ -197,7 +241,7 @@ export function createSolver(draws:Draw[],meshes:Record<string,Mesh>,lights:Loca
     sample(n,d=>{
       const hit=trace(origin,d,Infinity,false)
       if(!hit)return
-      const {item,t,u,v}=hit,[a,b,c]=item.triangle.n
+      const {item,t,u,v,face}=hit,[a,b,c]=face.n.map(item.normal)
       const normal=unit(addScaled(addScaled(a,sub(b,a),u),sub(c,a),v))
       if(dot(normal,d)>=0)return
       const incoming=direct(addScaled(origin,d,t),normal)

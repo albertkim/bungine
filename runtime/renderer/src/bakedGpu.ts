@@ -9,7 +9,11 @@ function sameVector(a?:number[],b?:number[]){
   return true
 }
 
-export function createBakedGpu(device:GPUDevice,bake:BakedLighting,library:MeshLibrary){
+// Keep the same bindings in editors that swap levels or invalidate a bake.
+const neutral:BakedLighting={version:2,occlusion:'r8',direct:false,lights:{},meshes:{},instances:[],
+  width:1,height:1,pixels:new Uint8Array([255])}
+
+export function createBakedGpu(device:GPUDevice,bake:BakedLighting=neutral,library:MeshLibrary){
   validateBakedLighting(bake)
   const {width,height,pixels,instances,meshes,lights,direct,probes}=bake
   // One read-only buffer holds the probe grid, charts and per-mesh UVs.
@@ -66,20 +70,20 @@ export function createBakedGpu(device:GPUDevice,bake:BakedLighting,library:MeshL
     }
     return Array.from(byId.values())
   }
-  function pack(d:Draw,out:Float32Array,offset:number){
-    const r=receivers.get(d.id)
+  function pack(d:Draw,out:Float32Array,offset:number,id=d.id){
+    const r=receivers.get(id)
     const prev=r?.source
     if(r?.hash&&(!prev||prev.color!==d.color||prev.metallic!==d.metallic||prev.mesh!==d.mesh||prev.yaw!==d.yaw||
       !sameVector(prev.p,d.p)||!sameVector(prev.s,d.s)||!sameVector(prev.rotation,d.rotation))){
-      if(drawHash(d)!==r.hash)throw Error('Stale baked lighting for draw '+d.id)
+      if(drawHash(id===d.id?d:{...d,id})!==r.hash)throw Error('Stale baked lighting for draw '+d.id)
       r.source={color:d.color,metallic:d.metallic,mesh:d.mesh,p:[...d.p],s:[...d.s],yaw:d.yaw,rotation:d.rotation&&[...d.rotation]}
     }
     out[offset]=r?.chart??(probes?-1:0)
     out[offset+1]=r?.uv??0
   }
-  function checkScene(geometry:Draw[],scenery?:Draw[]){
-    const fixed=new Set(geometry.map(d=>d.id))
-    for(const d of scenery??[])fixed.add(d.id)
+  function checkScene<D extends Draw>(geometry:D[],scenery?:D[],key:(d:D)=>string=d=>d.id){
+    const fixed=new Set(geometry.map(key))
+    for(const d of scenery??[])fixed.add(key(d))
     for(const [id,r] of receivers)if(r.hash&&!fixed.has(id))
       throw Error('Missing fixed placement in baked scene '+id)
   }

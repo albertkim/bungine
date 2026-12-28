@@ -2,3 +2,4 @@ node_modules/
 dist/
 .artifacts/
 /data.js
+/baker.js

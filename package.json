@@ -10,6 +10,10 @@
       "types": "./runtime/renderer/src/data.ts",
       "default": "./data.js"
     },
+    "./baker": {
+      "types": "./pipeline/lightmap-baker/src/index.ts",
+      "default": "./baker.js"
+    },
     "./programmable": "./runtime/renderer/src/programmable.ts",
     "./animation": "./runtime/animation/src/index.ts",
     "./animation/matching": "./runtime/animation/src/matching.ts",
@@ -26,6 +30,8 @@
   "files": [
     "runtime/renderer/src",
     "data.js",
+    "baker.js",
+    "pipeline/lightmap-baker/src",
     "runtime/animation/src"
   ],
   "scripts": {
@@ -37,7 +43,7 @@
     "bake:ao": "node pipeline/lightmap-baker/src/cli.ts examples/lighting/ao.ts public/lighting/ao.bgl",
     "cook:locomotion": "node examples/locomotion/tools/cook.mjs",
     "analyze:locomotion": "node examples/locomotion/tools/analyze.mjs",
-    "prepare": "esbuild runtime/renderer/src/data.ts --bundle --format=esm --packages=external --outfile=data.js"
+    "prepare": "esbuild runtime/renderer/src/data.ts --bundle --format=esm --packages=external --outfile=data.js && esbuild pipeline/lightmap-baker/src/index.ts --bundle --format=esm --packages=external --outfile=baker.js"
   },
   "dependencies": {
     "three": "^0.185.1"
