@@ -1,17 +1,19 @@
 import {Euler,Matrix4,MathUtils,Quaternion,Vector3} from 'three'
-import {blend as blendPose,copyPose,createAnimator,createInertializer,createPose,forwardKinematics,type Pose} from '@bungine/renderer/animation'
+import {boneMask,layer,lookAt,type Vec3,blend as blendPose,copyPose,createAnimator,createInertializer,createPose,forwardKinematics,type Pose} from '@bungine/renderer/animation'
 import {applyJointLimits} from '@bungine/renderer/animation/limits'
 import {createContactLock} from '@bungine/renderer/animation/contacts'
 import {createLimbSolver,pelvisOffset,pivotContact,softenReach,transportPole} from '@bungine/renderer/animation/ik'
 import {createMotionWarp,warpStride} from '@bungine/renderer/animation/warping'
 import {createInteraction} from '@bungine/renderer/animation/interactions'
-import {capsuleRadius,probeLedge,sampleRootGround,sampleFootSurface,resolveCapsule} from './course.ts'
+import {foregrip,grip,inHand,onTable,palm,reach,type Weapon} from './props.ts'
+import {pedestal,capsuleRadius,probeLedge,sampleRootGround,sampleFootSurface,resolveCapsule} from './course.ts'
 import type {createRig} from './rig.ts'
 import type {loadLibrary,Take} from './library.ts'
 
 type Rig=ReturnType<typeof createRig>
 export type Gait=Exclude<Take['gait'],'idle'>
-export type MoveInput={x:number,z:number,gait:Gait,facingYaw?:number,jump?:boolean}
+export type MoveInput={x:number,z:number,gait:Gait,facingYaw?:number,jump?:boolean,
+  aim?:boolean,pitch?:number,equip?:Weapon|'unarmed',interact?:boolean,fire?:boolean}
 const dt=1/60,blendSeconds=.2,degree=Math.PI/180
 const wrap=(a:number)=>Math.atan2(Math.sin(a),Math.cos(a))
 const clamp=(a:number,max:number)=>MathUtils.clamp(a,-max,max)
@@ -78,8 +80,165 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
   let x=0,y=0,z=0,yaw=0,look=0,bank=0,turnRate=0,steer=0
   let vy=0,slopeLean=0,groundingWeight=1,stride=1,responsiveness=0
   let lateral=0,lastHeading=0,lastGait:Gait='run',moving=false
+
+  const ready=required('combatReady'),slash=required('katanaSlash')
+  const upperBodyMask=boneMask(skeleton,{spine:1})
+  const upperBlend=createInertializer(skeleton,{duration:.16})
+  const upper=createPose(skeleton),over=createPose(skeleton),scratch=createPose(skeleton)
+  const neutral=required('carbineAimNeutral').bound.sample(0)
+  const upAim=required('carbineAimUp').bound.sample(0),downAim=required('carbineAimDown').bound.sample(0)
+  const leftHand=createInteraction(skeleton,['leftShoulder','leftElbow','leftWrist'])
+  const rightHand=createInteraction(skeleton,['rightShoulder','rightElbow','rightWrist'])
+  const armMask=boneMask(skeleton,{rightShoulder:1})
+  const spineIndex=4*skeleton.index('spine'),chestIndex=4*skeleton.index('chest')
+  const spine=new Quaternion(),chest=new Quaternion(),mid=new Quaternion()
+  let weapon:Weapon|'unarmed'='unarmed',lastWeapon:Weapon='katana'
+  let pickup:{id:Weapon,tick:number}|undefined
+  let aiming=false,aimYaw=0,aimPitch=0,warp=0,turning=false
+  let recoil=Infinity,upperWeight=0,shoulder=0
+  let upperTake:Bound|undefined
+
+  function equip(id:typeof weapon){
+    weapon=id
+    if(id!=='unarmed')lastWeapon=id
+    recoil=Infinity
+  }
+
+  function nearTable(){
+    return y<.2&&Math.abs(x-pedestal.x)<pedestal.width/2+.66&&
+      Math.abs(z-pedestal.z-pedestal.depth/2)<pedestal.depth/2+.83
+  }
+
+  function command(input:MoveInput){
+    aiming=!!input.aim
+    aimYaw=input.facingYaw??yaw
+    aimPitch=clamp(input.pitch??0,35*degree)
+    recoil++
+    if(input.equip){
+      if(take===slash&&input.equip!==weapon)tick=slash.ticks
+      pickup=undefined
+      equip(input.equip)
+    }
+    if((take===slash&&tick<slash.ticks)||take.family==='traversal')return
+    if(!input.equip&&input.interact&&!pickup){
+      if(nearTable()){
+        const front=z<=pedestal.z+pedestal.depth/2
+        const id=weapon==='katana'?'carbine':weapon==='carbine'?'katana':front?'katana':'carbine'
+        pickup={id,tick:0}
+        recoil=Infinity
+      }else equip(weapon==='unarmed'?lastWeapon:'unarmed')
+    }
+    if(pickup){
+      pickup.tick++
+      if(pickup.tick===16)equip(pickup.id)
+      if(pickup.tick===33)pickup=undefined
+    }else if(input.fire&&weapon==='carbine'&&recoil>=7)recoil=0
+  }
+
+  // Split the pelvis-to-target twist across two joints, preserving the exact
+  // model rotation of the chest. The spine alone has a 30 degree twist stop.
+  function distributeTwist(){
+    spine.fromArray(pose.rotations,spineIndex)
+    chest.fromArray(pose.rotations,chestIndex).premultiply(spine)
+    const angle=wrap(2*Math.atan2(spine.y,spine.w))
+    mid.setFromAxisAngle(up,-.49*angle).multiply(spine)
+    mid.toArray(pose.rotations,spineIndex)
+    chest.premultiply(mid.invert()).toArray(pose.rotations,chestIndex)
+  }
+
+  function composeUpper(seconds:number){
+    const active=take!==slash&&take.family!=='traversal'
+    const reaching=pickup&&pickup.tick<=18
+    const next=!active?undefined:reaching?required('tablePickup'):
+      weapon==='carbine'?required('carbineAimNeutral'):
+      weapon==='katana'?required(aiming||nearTable()?'katanaGuard':'katanaCarry'):aiming?ready:undefined
+    // Stage 2. Record the full body on either side of a cut, so a dash can
+    // return straight to a moving guard without restarting the legs.
+    if(!next){
+      if(upperTake&&active){
+        upperBlend.transition(pose,.14)
+        upperWeight=1
+      }
+      upperTake=undefined
+      upperBlend.update(pose,seconds,upper)
+      upperWeight=active?Math.max(0,upperWeight-seconds/.14):0
+      if(upperWeight)layer(pose,upper,{weight:upperWeight,mask:upperBodyMask,space:'model',curves:false},pose)
+      shoulder=0
+      return
+    }
+    next.bound.sample(pickup&&reaching?pickup.tick*dt:0,over)
+    if(next!==upperTake){
+      upperBlend.transition(over,reaching?.105:pickup?.235:.16)
+      upperTake=next
+    }
+    upperBlend.update(over,seconds,upper)
+    upperWeight=Math.min(1,upperWeight+seconds*12)
+    const offset=aiming&&!pickup?wrap(aimYaw-yaw):0
+    adjustment.setFromAxisAngle(up,offset).toArray(upper.rotations,0)
+    layer(pose,upper,{weight:upperWeight,mask:upperBodyMask,space:'model',curves:false},pose)
+
+    // Stage 3. Keep a single reference for both signed pitch and the recoil
+    // delta. Pitch is positive looking up, whereas local +X looks down.
+    const armed=weapon==='carbine'&&!reaching
+    shoulder+=clamp(Number(armed&&aiming)-shoulder,seconds*7)
+    if(armed){
+      const pitch=MathUtils.lerp(-23*degree,aimPitch,shoulder)
+      const weight=Math.abs(pitch)/(35*degree)*upperWeight
+      layer(pose,pitch>0?upAim:downAim,{additiveFrom:neutral,weight,mask:upperBodyMask},pose)
+      if(recoil<=14){
+        required('carbineRecoil').bound.sample(recoil*dt,over)
+        layer(pose,over,{additiveFrom:neutral,mask:upperBodyMask},pose)
+      }
+    }
+    distributeTwist()
+    if(aiming&&!pickup){
+      const gaze:Vec3=[Math.sin(offset)*20,1.57+Math.tan(aimPitch)*20,Math.cos(offset)*20]
+      lookAt(pose,'neck',gaze,{weight:.43*upperWeight,scratch})
+      lookAt(pose,'head',gaze,{weight:upperWeight,scratch})
+    }
+
+    // Stage 4. Reach in model space, then derive the secondary socket from
+    // the actual primary hand. The terrain pass moves both hands together.
+    if(pickup&&pickup.tick>=6&&pickup.tick<26){
+      const table=onTable(pickup.id)
+      const p=new Vector3(...table.position).sub(new Vector3(x,y,z)).applyAxisAngle(up,-yaw)
+      // An approach from the side, a moving pickup or a swap across the
+      // pedestal can put the socket behind the shoulder. Keep the reach
+      // inside the common arm span and snap the prop to the hand there.
+      const front=pickup.id==='katana',facing=front?0:Math.PI
+      p.x=MathUtils.clamp(p.x,-.30,front?-.10:-.19)
+      p.z=MathUtils.clamp(p.z,.35,.48)
+      const lift=Math.max(0,pickup.tick-16)
+      p.y+=Math.min(.28,.046*lift)
+      p.z-=Math.min(.14,.021*lift)
+      const q=new Quaternion().setFromAxisAngle(up,-facing-clamp(wrap(yaw-facing),.12))
+        .multiply(new Quaternion(...table.rotation))
+        .multiply(adjustment.setFromAxisAngle(up,-lift*.036))
+        .multiply(grip[pickup.id].clone().invert())
+      const weight=Math.min(1,(pickup.tick-6)/9,(26-pickup.tick)/7)
+      copyPose(pose,over)
+      reach(over,'right',p,q,palm,front?new Vector3(-1.5,1.2,-.65):new Vector3(-.3,.1,-.65))
+      applyJointLimits(over,limits)
+      // Preserve the projected wrist at its natural stop, then close any
+      // remaining palm gap before the rigid snap at peak extension.
+      const wrist=4*skeleton.index('rightWrist')
+      for(let i=0;i<2;i++){
+        q.fromArray(forwardKinematics(over,scratch).rotations,wrist)
+        rightHand.solve(over,{position:p.toArray(),rotation:q.toArray()},
+          {position:[0,0,0],rotation:[0,0,0,1],palm},{limits:true})
+      }
+      layer(pose,over,{weight,mask:armMask},pose)
+    }
+    if(armed){
+      const prop=inHand(forwardKinematics(pose,scratch),'carbine')
+      leftHand.solve(pose,prop,foregrip,{limits:true,weight:pickup?(pickup.tick-18)/15:upperWeight})
+    }
+  }
+
   function sample(){
-    return take.bound.sample(tick*dt,target,{loop:take.loop,inPlace:'root'})
+    take.bound.sample(tick*dt,target,{loop:take.loop,inPlace:'root'})
+    if(take.family==='strafe')adjustment.setFromAxisAngle(up,warp).toArray(target.rotations,0)
+    return target
   }
   function update(seconds:number,angle:number,spin:number){
     sample()
@@ -101,12 +260,15 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
       joint.fromArray(pose.rotations,j).multiply(adjustment.setFromEuler(euler.set(i===0?slopeLean:i===2?slopeLean*.35:0,twist,lean,'YXZ')))
         .toArray(pose.rotations,j)
     }
+    composeUpper(seconds)
     applyJointLimits(pose,limits)
     // During the landing blend, adapt to terrain relative to the incoming
     // floor. Including the remaining flight height here pulls the legs
     // straight and lowers the pelvis before contact.
     const groundY=inFlight&&groundingWeight?sampleRootGround(x,z,y).height:y
-    const lockScale=responsiveness?MathUtils.clamp(1-responsiveness*(.32+.65*MathUtils.smoothstep(Math.abs(steer),1.2,6)),.08,1):1
+    // A new side step must not inherit a world anchor from the old stance.
+    const changing=(take.family==='strafe'||take===ready)&&age<=9
+    const lockScale=changing?0:responsiveness?MathUtils.clamp(1-responsiveness*(.32+.65*MathUtils.smoothstep(Math.abs(steer),1.2,6)),.08,1):1
     ground.update(pose,x,groundY,z,yaw,seconds,groundingWeight,stride,take.grade,lockScale)
   }
   function reset(startX=0,startZ=0,heading=0){
@@ -116,7 +278,10 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     y=sampleRootGround(x,z,Infinity).height
     groundingWeight=stride=1
     inFlight=false;obstacle=undefined;impact=0
-    moving=false
+    moving=turning=aiming=false
+    weapon='unarmed';lastWeapon='katana';pickup=upperTake=undefined
+    aimPitch=upperWeight=shoulder=warp=0;aimYaw=yaw;recoil=Infinity
+    upperBlend.reset()
     ground.reset()
     blend.reset()
     update(0,0,0)
@@ -127,7 +292,7 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     const trajectory=predict(vx,vz,yaw,goal,angle)
     const result=db.search({pose,previous,dt,trajectory},{
       eligible:(clip,time)=>allow(required(clip.name),time),
-      continuation:take.family==='traversal'||take.family==='slope'?undefined:{clipId:take.clip.name,time:tick*dt},
+      continuation:['traversal','slope','combat','strafe'].includes(take.family)?undefined:{clipId:take.clip.name,time:tick*dt},
       transitionCost:MathUtils.lerp(.32,.08,responsiveness),
       weights:{positions:1.4,velocities:.8,curves:1.8,trajectory:.7,facing:.32}
     })
@@ -332,6 +497,8 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
   let obstacle:ReturnType<typeof crossing>|undefined
   let inFlight=false,impact=0
   function begin(ledge:Obstacle|null,fall:boolean){
+    turning=false
+    warp=0
     take=ledge?required(ledge.kind==='vault'?'speedVault':ledge.height-y>1.3?'chestClamber':'waistClamber'):
       fall?heavy:speed>=3.8?sprinting:speed>=.8?running:light
     obstacle=ledge?crossing(ledge):undefined
@@ -446,6 +613,79 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     return match(pace[input.gait]*strength,angle,t=>t.loop&&t.family===input.gait)
   }
 
+  // Stage 1. A diagonal is a side step rotated as a unit at the ground
+  // frame. Both knee planes, shoe headings and contact curves follow it.
+  function tactical(input:MoveInput,strength:number,desired:number){
+    const error=wrap(aimYaw-yaw)
+    const sector=Math.round(wrap(desired-aimYaw)/(Math.PI/4))
+    const side=Math.abs(sector)>0&&Math.abs(sector)<4
+    const gait=input.gait==='walk'?'walk':'run'
+    const step=side?sector>0?'StrafeLeft':'StrafeRight':sector?'Back':'Forward'
+    const direction=side?(sector-Math.sign(sector)*2)*Math.PI/4:0
+    const startTurn=!strength&&!turning&&Math.abs(error)>50*degree
+    const next=strength?required(gait+step):startTurn?required(error>0?'turnLeft90':'turnRight90'):
+      turning&&tick<96?take:ready
+    const nextWarp=strength?direction:0
+    if(next!==take||warp!==nextWarp||startTurn){
+      // Launch laterally from the gathered phase, so the leading leg opens first.
+      const start=startTurn?16:strength&&side&&sector>0?next.ticks/2:0
+      const time=next.family==='strafe'&&take.family==='strafe'?walkPhase(next).time:start*dt
+      take=next
+      turning=take.family==='turn'
+      tick=Math.round(time/dt)
+      age=0
+      warp=nextWarp
+      blend.transition(sample(),.15)
+    }
+    // Play the two loaded steps of the SOMA turn and omit the idle tail.
+    // A faster camera pan can consume the remaining twist reserve first.
+    const turn=turning?heading(take.bound.rootMotion('root',tick*dt,(tick+2)*dt).rotation):0
+    yaw+=strength?error:error-clamp(error-turn,51*degree)
+    tick+=turning?2:1
+    if(take===ready||take.loop&&tick>=take.ticks)tick=0
+    speed=take.speed*strength
+    lastHeading=desired
+    lastGait=input.gait
+    moving=!!strength
+    return desired
+  }
+
+  function combatStep(input:MoveInput,strength:number,desired:number){
+    copyPose(pose,previous)
+    if((take!==slash||tick>=take.ticks)&&weapon==='katana'&&input.fire&&!pickup){
+      // Cut from the displayed guard, including the outgoing arm layer.
+      blend.update(pose,0)
+      take=slash
+      age=tick=warp=0
+      turning=false
+      if(aiming)yaw+=wrap(aimYaw-yaw)
+      blend.transition(sample(),.11)
+    }
+    let travel=yaw
+    if(take===slash&&tick<take.ticks){
+      const delta=take.bound.rootMotion('root',tick*dt,(tick+1)*dt)
+      speed=Math.abs(delta.translation[2])/dt
+      if(delta.translation[2]<0)travel+=Math.PI
+      tick++
+    }else travel=tactical(input,strength,desired)
+    const stairs=sampleRootGround(x,z,y).kind==='stairs'
+    stride+=((stairs&&speed>1.3?.64:1)-stride)*.22
+    vx=Math.sin(travel)*speed*stride
+    vz=Math.cos(travel)*speed*stride
+    const next=resolveCapsule(x+vx*dt,y,z+vz*dt,capsuleRadius,1.78)
+    const floor=sampleRootGround(next.x,next.z,y).height
+    if(y-floor>.09){
+      begin(null,true)
+      advance(input,strength,travel)
+      return
+    }
+    x=next.x;y=floor;z=next.z
+    groundingWeight=Math.min(1,groundingWeight+12*dt)
+    age++
+    slopeLean=bank=look=steer=turnRate=lateral=0
+    update(dt,0,0)
+  }
+
   reset()
 
   // The two demo rigs share the source take and time, but solve their own
@@ -455,14 +695,28 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     const strength=Math.min(1,Math.hypot(input.x,input.z))
     const desired=strength?Math.atan2(input.x,input.z):input.facingYaw??yaw
     const angle=wrap(desired-yaw),change=moving&&strength?wrap(desired-lastHeading):0
+    command(input)
     const leaving=take.family==='traversal'
-    if(!leaving&&input.jump)begin(probeLedge(x,y,z,yaw),false)
+    if(take===slash&&tick<take.ticks){
+      combatStep(input,strength,desired)
+      return {}
+    }
+    if(!leaving&&input.jump&&!pickup)begin(probeLedge(x,y,z,yaw),false)
     if(take.family==='traversal'&&!done(input)){
       advance(input,strength,desired)
       return {}
     }
+    const exiting=take===slash||take.family==='strafe'||take===ready||turning
+    if(aiming||weapon==='katana'&&input.fire&&!pickup&&!leaving){
+      obstacle=undefined
+      vy=impact=0
+      combatStep(input,strength,desired)
+      return {}
+    }
+    turning=false
+    warp=0
     turnRate+=.22*((Math.abs(change)<.12?change/dt:0)-turnRate)
-    const cut=shared?shared.cut:leaving?resume(input,strength,angle):decide(input,strength,angle,change)
+    const cut=shared?shared.cut:exiting?{name:strength?input.gait:'idle',time:0}:leaving?resume(input,strength,angle):decide(input,strength,angle,change)
     if(cut){
       obstacle=undefined
       vy=impact=0
@@ -548,6 +802,9 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
   }
   return {
     step,reset,pose,
+    get weapon(){return weapon},get aiming(){return aiming},get aimYaw(){return aimYaw},get pitch(){return aimPitch},
+    get flash(){return weapon==='carbine'&&recoil<4?1-recoil/4:0},
+    get action(){return pickup?'tablePickup':recoil<14?'carbineRecoil':undefined},
     get x(){return x},get y(){return y},get z(){return z},get yaw(){return yaw},get speed(){return speed*stride},
     get groundingWeight(){return groundingWeight},
     get responsiveness(){return responsiveness},
@@ -663,7 +920,7 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
         {heading:0,yaw:0,maxYaw:0,scale:stride,scaleRange:[.5,1]}))
       point.copy(target).add(roll).applyAxisAngle(up,yaw).add(root).setY(y)
       origin.copy(start).applyAxisAngle(up,yaw).add(root).setY(y)
-      const signal=!grade&&!lock.state.planted&&lift>.012?0:pose.curves[i]
+      const signal=!lockScale||!grade&&!lock.state.planted&&lift>.012?0:pose.curves[i]
       const {anchor,weight:lockWeight,swivelDelta,planted:active}=lock.update(point.toArray(),origin.toArray(),yaw+heading,
         signal,seconds,[0,0,ball[2]])
       const contact=active?lockWeight*lockScale:0

@@ -155,5 +155,5 @@ export function createCharacter(kind:Kind){
     mesh.revision!++
   }
   update(skeleton.rest)
-  return {...rig,mesh,draw,update}
+  return {...rig,mesh,draw,update,model:world}
 }

@@ -13,6 +13,9 @@
     <nav id="paces" aria-label="Movement speed">
       <button id="walk"><kbd>1</kbd> Walk</button><button id="run"><kbd>2</kbd> Run</button><button id="sprint"><kbd>3</kbd> Sprint</button>
     </nav>
+    <nav id="weapons" aria-label="Weapon">
+      <button id="unarmed"><kbd>4</kbd> Unarmed</button><button id="katana"><kbd>5</kbd> Katana</button><button id="carbine"><kbd>6</kbd> Carbine</button>
+    </nav>
     <nav id="modes" aria-label="Studio mode">
       <button id="demo">Demo</button><button id="male">Male</button><button id="female">Female</button>
     </nav>
@@ -20,6 +23,7 @@
   <main>
     <figure>
       <canvas aria-label="Male and female characters side by side"></canvas>
+      <div id="reticle" aria-hidden="true" hidden></div>
       <figcaption>
         <div><strong>Male · Trainers</strong><output></output></div>
         <div><strong>Female · Heels</strong><output></output></div>
@@ -46,6 +50,11 @@
       <input id="frame" type="range" min="0" value="0" aria-label="Demo frame">
       <time></time>
     </section>
+    <nav id="actions" aria-label="Actions">
+      <button id="pickup" title="Pick up or swap at the table, equip or holster elsewhere"><kbd>E</kbd> Equip</button>
+      <button id="aim" title="Toggle aim or hold the right mouse button"><kbd>Q</kbd> Aim</button>
+      <button id="attack" title="Attack or click the left mouse button"><kbd>F</kbd> Attack</button>
+    </nav>
     <div id="guide"><span><kbd>WASD</kbd> / arrows / left stick</span><span><kbd>Alt</kbd> Walk</span><span><kbd>Shift</kbd> Sprint</span><span>Drag to orbit</span><span><kbd>Space</kbd> Jump, vault or climb</span><span><kbd>P</kbd> Pause</span><span><kbd>R</kbd> Reset</span></div>
     <button id="touch" hidden>Hold to move forward</button>
   </footer>

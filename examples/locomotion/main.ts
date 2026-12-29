@@ -10,6 +10,13 @@ const status=document.querySelector('p')!
 async function start(){
   const canvas=document.querySelector('canvas')!
   const scene=await studio(canvas)
+  const reticle=document.getElementById('reticle')!
+  const weapons=document.querySelectorAll('#weapons button')
+  function updateHud(visible:Mode){
+    const actor=scene.actors[visible==='female'?1:0].controller
+    reticle.hidden=!actor.aiming||actor.weapon!=='carbine'
+    for(const button of weapons)button.setAttribute('aria-pressed',String(button.id===actor.weapon))
+  }
   let tick=0
   // Centre the recorded 11 × 16 m path, leaving both lanes clear.
   const demoStart={x:-5.5,z:3.85,yaw:0}
@@ -41,6 +48,7 @@ async function start(){
       if(visible!=='demo'&&!scene.actors.some(actor=>actor.kind===visible))throw RangeError('Invalid mode')
       seek(target,inputs)
       scene.render(visible,view)
+      updateHud(visible)
     }
     Object.assign(window,{studio:{duration,frame,trajectory,responsiveness:(v:number)=>scene.setResponsiveness(v)}})
     return
@@ -120,6 +128,7 @@ async function start(){
     accumulator+=paused?0:Math.min((now-last)*.06,6)*rate
     last=now
     while(accumulator>=1){
+      if(preset==='overview'&&controlsState.aiming())setView('rear')
       const input=controlsState.input()
       if(mode==='demo'&&tick===duration)rewind()
       scene.step(mode,mode==='demo'?demo(tick):input)
@@ -127,10 +136,11 @@ async function start(){
       accumulator--
     }
     scene.render(mode,preset,camera)
+    updateHud(mode)
     for(const [i,{kind,controller}] of scene.actors.entries()){
       if(mode!=='demo'&&mode!==kind)continue
       const {take,speed}=controller
-      const label=take.clip.name.replace('Fwd','').replace(/([A-Z])/g,' $1').replace(/(90|180)/,' $1°')
+      const label=(controller.action??take.clip.name).replace('Fwd','').replace(/([A-Z])/g,' $1').replace(/(90|180)/,' $1°')
       labels[i].value=label+' · '+speed.toFixed(2)+' m/s'
     }
     slider.value=String(tick)

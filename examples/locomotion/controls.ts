@@ -11,6 +11,23 @@ export function controls(stage:HTMLElement,camera:{yaw:number,pitch:number},togg
   const touch=document.getElementById('touch')!
   const buttons=paces.map(gait=>document.getElementById(gait)!)
   let pace:Gait='run',pending:string|undefined,orbit:PointerEvent|undefined,jump=false
+  let equip:MoveInput['equip'],interact=false,fire=false,toggled=false,rmb=false,drag=0
+  const aim=document.getElementById('aim')!
+  const aiming=()=>toggled||rmb
+  function updateAim(){
+    aim.setAttribute('aria-pressed',String(aiming()))
+    stage.classList.toggle('aim',aiming())
+    if(aiming())camera.pitch=Math.max(-35*Math.PI/180,Math.min(35*Math.PI/180,camera.pitch))
+  }
+  const commands=['unarmed','katana','carbine','pickup','aim','attack'] as const
+  function command(id:typeof commands[number]){
+    play()
+    if(id==='aim'){toggled=!toggled;updateAim()}
+    else if(id==='pickup')interact=true
+    else if(id==='attack')fire=true
+    else equip=id
+  }
+  for(const id of commands)document.getElementById(id)!.onclick=()=>command(id)
   function gait(){
     if(held.has('ShiftLeft')||held.has('ShiftRight'))return 'sprint'
     if(held.has('AltLeft')||held.has('AltRight'))return 'walk'
@@ -24,7 +41,9 @@ export function controls(stage:HTMLElement,camera:{yaw:number,pitch:number},togg
   select(pace)
   function clear(){
     held.clear()
-    jump=false
+    jump=toggled=rmb=interact=fire=false
+    equip=undefined
+    updateAim()
     pending=orbit=undefined
     select(pace)
   }
@@ -50,7 +69,9 @@ export function controls(stage:HTMLElement,camera:{yaw:number,pitch:number},togg
       select(pace)
     }else if(!event.repeat){
       const index=['Digit1','Digit2','Digit3'].indexOf(key)
-      if(index>=0)select(paces[index])
+      const action=['Digit4','Digit5','Digit6','KeyE','KeyQ','KeyF'].indexOf(key)
+      if(action>=0)command(commands[action])
+      else if(index>=0)select(paces[index])
       else if(key==='KeyR')reset()
       else if(key==='KeyP')toggle()
       else if(key==='Space'&&!(event.target instanceof HTMLButtonElement||event.target instanceof HTMLSelectElement)){
@@ -69,19 +90,54 @@ export function controls(stage:HTMLElement,camera:{yaw:number,pitch:number},togg
     press('touch')
   }
   touch.onpointerup=touch.onpointercancel=touch.onlostpointercapture=()=>held.delete('touch')
+  stage.oncontextmenu=event=>event.preventDefault()
   stage.onpointerdown=event=>{
-    if(orbit||event.button!==0)return
+    if(event.button===2){
+      play()
+      rmb=true
+      updateAim()
+    }else if(event.button===0)drag=0
+    else return
     stage.setPointerCapture(event.pointerId)
     orbit=event
   }
   stage.onpointermove=event=>{
-    if(orbit?.pointerId!==event.pointerId)return
-    camera.yaw-=(event.clientX-orbit.clientX)*.008
-    camera.pitch=Math.max(-1.15,Math.min(-.05,camera.pitch+(event.clientY-orbit.clientY)*.005))
-    orbit=event
+    if(orbit?.pointerId!==event.pointerId&&!aiming())return
+    const dx=orbit?event.clientX-orbit.clientX:event.movementX
+    const dy=orbit?event.clientY-orbit.clientY:event.movementY
+    drag+=Math.hypot(dx,dy)
+    if(aiming()){
+      camera.yaw+=dx*.005
+      camera.pitch-=dy*.004
+      updateAim()
+    }else{
+      camera.yaw-=dx*.008
+      camera.pitch=Math.max(-1.15,Math.min(.61,camera.pitch+dy*.005))
+    }
+    if(orbit)orbit=event
   }
-  stage.onpointerup=stage.onpointercancel=stage.onlostpointercapture=event=>{
-    if(orbit?.pointerId===event.pointerId)orbit=undefined
+  function release(event:MouseEvent){
+    if(event.button===2){rmb=false;updateAim()}
+    else if(event.button===0&&drag<5)command('attack')
+  }
+  // Mouse chords (aim held while firing) only emit pointerup on the last button.
+  stage.onmousedown=event=>{
+    if(event.button!==0)return
+    // Aiming already owns mouse movement. Fire on press even while tracking.
+    if(aiming()){
+      command('attack')
+      drag=Infinity
+    }else drag=0
+  }
+  stage.onmouseup=release
+  stage.onpointerup=event=>{
+    if(event.pointerType!=='mouse')release(event)
+    orbit=undefined
+  }
+  stage.onpointercancel=stage.onlostpointercapture=()=>{
+    orbit=undefined
+    rmb=false
+    updateAim()
   }
 
   function input():MoveInput{
@@ -106,9 +162,12 @@ export function controls(stage:HTMLElement,camera:{yaw:number,pitch:number},togg
       }
     }
     const c=Math.cos(camera.yaw),s=Math.sin(camera.yaw)
-    const input={x:side*c+forward*s,z:side*s-forward*c,gait:gait(),jump}
-    jump=false
+    const aim=aiming()
+    const input={x:side*c+forward*s,z:side*s-forward*c,gait:gait(),jump,aim,
+      facingYaw:aim?Math.PI-camera.yaw:undefined,pitch:camera.pitch,equip,interact,fire}
+    jump=interact=fire=false
+    equip=undefined
     return input
   }
-  return {input,clear}
+  return {input,clear,aiming}
 }

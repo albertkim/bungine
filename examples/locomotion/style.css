@@ -31,7 +31,7 @@ input { flex:1; min-width:0; margin:0 14px; cursor:pointer; accent-color:var(--a
 .feel { display:flex; align-items:center; gap:6px; padding:0 10px; min-height:36px; border:1px solid var(--line); border-radius:7px; font-size:12px; color:#43556a; white-space:nowrap }
 .feel input { flex:0 0 92px; margin:0 }
 .feel output { min-width:86px; text-align:right; color:#14293f }
-#guide, #touch { margin-top:14px; gap:clamp(10px,2vw,32px); color:#43556a; flex-wrap:wrap; font-size:13px }
+#guide, #touch { margin-top:14px; gap:clamp(8px,1.1vw,22px); color:#43556a; flex-wrap:wrap; font-size:13px }
 #guide span { white-space:nowrap }
 kbd { border:1px solid var(--line); border-radius:4px; padding:2px 5px; background:white; color:#172c42 }
 p { position:fixed; inset:0; margin:auto; display:grid; place-items:center; padding:24px; background:#e2e9f1 }
@@ -42,9 +42,10 @@ nav kbd { font:500 11px ui-monospace,monospace; margin-right:4px }
 nav [aria-pressed=true] kbd { background:#304961; color:white; border-color:#526a82 }
 #paces [aria-pressed=true] { background:var(--accent) }
 #paces [aria-pressed=true] kbd { background:#ffffff20; border-color:#ffffff60 }
-@media (max-width:960px) {
+
+@media (max-width:1240px) {
   h1 span, nav kbd { display:none }
-  button { padding:0 12px }
+  button { padding:0 11px }
 }
 .capture :is(header,footer,figcaption), [hidden] { display:none !important }
 @media (max-width:760px), (max-height:530px) {
@@ -62,7 +63,6 @@ nav [aria-pressed=true] kbd { background:#304961; color:white; border-color:#526
   header { flex-wrap:wrap; gap:6px }
   #paces { order:1; flex-basis:100% }
   #paces button { flex:1 }
-  nav kbd { display:inline }
   h1 { font-size:15px }
   figcaption div { max-width:48% }
   section { gap:4px }
@@ -82,4 +82,28 @@ nav [aria-pressed=true] kbd { background:#304961; color:white; border-color:#526
   #guide { display:none }
   #touch { display:block; width:100%; margin-top:6px; touch-action:none; user-select:none }
   #touch:active { color:white; background:var(--accent) }
+}
+
+#actions { float:right; margin-top:8px; background:transparent; padding:0; gap:4px }
+#actions button { border:1px solid var(--line); min-height:32px; padding:0 10px; font-size:13px }
+main.aim { cursor:crosshair }
+#reticle { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); width:22px; height:22px; pointer-events:none; filter:drop-shadow(0 1px 1px #102238);
+  background:radial-gradient(circle,white 1.5px,transparent 2px),linear-gradient(transparent 10px,white 10px 12px,transparent 12px),linear-gradient(90deg,transparent 10px,white 10px 12px,transparent 12px);
+  mask:radial-gradient(circle,black 2px,transparent 2px 5px,black 5px) }
+
+@media (max-width:900px) {
+  header { flex-wrap:wrap }
+  #weapons { order:2; flex:1 1 100% }
+  #weapons button, #actions button { flex:1 }
+  #actions { float:none }
+}
+@media (max-width:670px) {
+  #paces, #weapons { flex:1 1 45% }
+  #paces button, #weapons button { padding:0 6px }
+}
+@media (max-width:490px) {
+  #paces, #weapons { flex-basis:100% }
+  #paces button, #weapons button { min-height:28px }
+  nav kbd { display:inline }
+  #actions button { padding:0 5px }
 }

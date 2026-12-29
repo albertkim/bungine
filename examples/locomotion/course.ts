@@ -66,7 +66,8 @@ deck('stair-deck',0,entry+count*tread,4,4,stair.top,'#9ec9ed')
 deck('vault',0,-11,3,.45,.9,'#ffae50','vault')
 deck('waist',-12,-5,4,3,1.1,'#73c6c0','clamber')
 deck('chest',-12,2,4,3,1.5,'#edab65','clamber')
-deck('pedestal',11.5,-.45,1.65,.9,.85,'#c2d8ed')
+export const pedestal={x:11.5,y:.85,z:-.45,width:1.65,depth:.9}
+deck('pedestal',pedestal.x,pedestal.z,pedestal.width,pedestal.depth,pedestal.y,'#c2d8ed')
 
 function sample(x:number,z:number,refY:number):Surface{
   for(const b of blocks){

@@ -8,8 +8,8 @@ import type {Take} from '../library.ts'
 
 // Keys are on the 60 Hz game clock. Slopes are degrees or metres per frame.
 // A fourth number breaks the outgoing tangent (a plant can stop in one frame).
-type Key=[frame:number,value:number,inSlope:number,outSlope?:number]
-function track(f:number,...keys:Key[]){
+export type Key=[frame:number,value:number,inSlope:number,outSlope?:number]
+export function track(f:number,...keys:Key[]){
   let i=0
   while(i+1<keys.length&&keys[i+1][0]<=f)i++
   const [start,a,m0,out=m0]=keys[i]

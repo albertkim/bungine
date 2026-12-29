@@ -11,6 +11,7 @@ import {applyJointLimits,inspectJointLimits} from '@bungine/renderer/animation/l
 import {bindGround,type GroundConstraint} from '../../../pipeline/animation-clips/src/cook.ts'
 import {createRig} from '../rig.ts'
 import {gaits,type Take} from '../library.ts'
+import {authorCombat} from './combat.ts'
 import {traversal} from './traversal.ts'
 import {profile} from './transfer.ts'
 
@@ -121,10 +122,11 @@ const packs=(['male','female'] as const).map(kind=>{
   })
   // Keep constrained limbs in FP32. Snorm16 rounding can push a joint past its limit.
   const quantizeRotations=new Set(skeleton.names.filter(n=>!/(Ankle|Toe|Hip|Knee|Elbow|Shoulder|Wrist|Clavicle)$/.test(n)))
-  const {pack,database,clips,size}=cookMotionPack(skeleton,[...entries,...ramps,...traversal(rig)],{
+  const authored=[...traversal(rig),...authorCombat(rig,ground)]
+  const {pack,database,clips,size}=cookMotionPack(skeleton,[...entries,...ramps,...authored],{
     root:'root',positions,velocities:positions,curves:skeleton.curves,horizons:[.2,.4,.6],facing:true
-  },{rate:source.fps,quantizeRotations,searchable:entry=>entry.metadata.family!=='traversal'&&entry.metadata.family!=='slope'})
-  const actions=clips.slice(entries.length+ramps.length).map(clip=>({clip,loop:false}))
+  },{rate:source.fps,quantizeRotations,searchable:entry=>!['traversal','slope','combat','strafe'].includes(entry.metadata.family)})
+  const actions=authored.map(({metadata,loop},i)=>({clip:clips[entries.length+ramps.length+i],loop,family:metadata.family}))
   const decoded=clips.slice(0,entries.length).map(clip=>({clip,loop:source.takes[clip.name].loop}))
   const contacts=ground.feet
   const reports=auditClips({
@@ -149,6 +151,12 @@ const packs=(['male','female'] as const).map(kind=>{
       console.log(kind,fps,formatClipAudit(report))
       assertClipAudit(report,{violations:0,penetrationMm:0,driftMm:2,maxAirborneFrames:0,rejectDuplicates:true})
     }
+  }
+  const strafes=actions.filter(({family})=>family==='strafe')
+  for(const fps of [30,60,120,240]){
+    const report=auditClips({skeleton,root:'root',contacts,fps},strafes)
+    assertClipAudit(report,{violations:0,penetrationMm:0,driftMm:2})
+    if(fps===60)console.log(kind,formatClipAudit(report))
   }
   // A ledge and a ballistic arc have different support surfaces from
   // level locomotion. Audit decoded articulation on the full authoring grid.
