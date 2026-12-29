@@ -84,7 +84,8 @@ export function sampleFootSurface(x:number,z:number,refY:number){return sample(x
 // Centre the shoe on a tread, leaving room for the toe roll before
 // the next riser. The trailing end may overhang the open edge.
 export function treadCentre(x:number,z:number){
-  if(x<stair.left||x>stair.right||z<stair.start||z>=stair.end)return z
+  if(x<stair.left||x>stair.right||z<stair.start-tread||z>=stair.end)return z
+  if(z<stair.start)return Math.min(z,stair.start-.155)
   return stair.start+(Math.floor((z-stair.start)/tread)+.5)*tread-.04
 }
 
@@ -128,12 +129,14 @@ export function resolveCapsule(x:number,y:number,z:number,radius:number,height:n
   return {x,z}
 }
 
+export const capsuleRadius=.28
 export function probeLedge(x:number,y:number,z:number,yaw:number){
-  const dx=Math.sin(yaw),dz=Math.cos(yaw),radius=.28
+  const dx=Math.sin(yaw),dz=Math.cos(yaw),radius=capsuleRadius
   for(const b of blocks){
     const h=b.top-y
     if(!b.action||(b.action==='vault'?Math.abs(h-.9)>.08:h<.95||h>1.65))continue
     const side=Math.abs(dx)>Math.abs(dz)
+    if(side&&b.action==='vault')continue // The long axis is not a low hurdle.
     const dist=side?((dx>0?b.left:b.right)-x)/dx:((dz>0?b.start:b.end)-z)/dz
     if(dist<0||dist>1.2)continue
     const ex=x+dx*dist,ez=z+dz*dist
@@ -145,7 +148,7 @@ export function probeLedge(x:number,y:number,z:number,yaw:number){
     const tx=ex-nx*travel,tz=ez-nz*travel
     const clear=blocks.every(other=>other===b||other.top<=b.top||
       tx+radius<=other.left||tx-radius>=other.right||tz+radius<=other.start||tz-radius>=other.end)
-    if(clear)return {kind:b.action,edge:[ex,b.top,ez] as Vec3,height:b.top,normal:[nx,0,nz] as Vec3,clear}
+    if(clear)return {kind:b.action,depth,edge:[ex,b.top,ez] as Vec3,height:b.top,normal:[nx,0,nz] as Vec3,clear}
   }
   return null
 }

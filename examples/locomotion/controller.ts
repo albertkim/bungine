@@ -1,9 +1,11 @@
-import {Euler,MathUtils,Quaternion,Vector3} from 'three'
-import {blend,copyPose,createAnimator,createInertializer,createPose,forwardKinematics,type Pose} from '@bungine/renderer/animation'
+import {Euler,Matrix4,MathUtils,Quaternion,Vector3} from 'three'
+import {blend as blendPose,copyPose,createAnimator,createInertializer,createPose,forwardKinematics,type Pose} from '@bungine/renderer/animation'
 import {applyJointLimits} from '@bungine/renderer/animation/limits'
 import {createContactLock} from '@bungine/renderer/animation/contacts'
 import {createLimbSolver,pelvisOffset,pivotContact,softenReach,transportPole} from '@bungine/renderer/animation/ik'
-import {sampleRootGround,sampleFootSurface,swingHeight,treadCentre,riserOverlap,resolveCapsule} from './course.ts'
+import {createMotionWarp,warpStride} from '@bungine/renderer/animation/warping'
+import {createInteraction} from '@bungine/renderer/animation/interactions'
+import {capsuleRadius,probeLedge,sampleRootGround,sampleFootSurface,swingHeight,treadCentre,riserOverlap,resolveCapsule} from './course.ts'
 import type {createRig} from './rig.ts'
 import type {loadLibrary,Take} from './library.ts'
 
@@ -64,13 +66,21 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
   const limits={soft:false,scratch:new Float32Array(12)}
   let take=idle,tick=0,age=0,speed=0,vx=0,vz=0
   let x=0,y=0,z=0,yaw=0,look=0,bank=0,turnRate=0,steer=0
-  let vy=0,slopeLean=0,groundingWeight=1,stride=1,airborne=false
+  let vy=0,slopeLean=0,groundingWeight=1,stride=1
   let lateral=0,lastHeading=0,lastGait:Gait='run',moving=false
   function sample(){
     return take.bound.sample(tick*dt,target,{loop:take.loop,inPlace:'root'})
   }
   function update(seconds:number,angle:number,spin:number){
-    blend.update(sample(),seconds,pose)
+    sample()
+    if(take===heavy&&!inFlight&&impact<1){
+      light.bound.sample(tick*dt,impactPose,{inPlace:'root'})
+      blendPose(impactPose,target,impact,target)
+    }else if(impact&&take.family==='traversal'&&take!==heavy){
+      heavy.bound.sample(tick*dt,impactPose,{inPlace:'root'})
+      blendPose(target,impactPose,impact,target)
+    }
+    blend.update(target,seconds,pose)
     pose.curves.set(target.curves)
     const response=1-Math.exp(-seconds*10)
     look+=(clamp(angle*.38,.46)-look)*response
@@ -78,7 +88,7 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     for(const [i,j] of aim.entries()){
       const twist=look*(i===0?.23:i===1?.42:.35)
       const lean=bank*(i===0?1:-.28)
-      joint.fromArray(pose.rotations,j).multiply(adjustment.setFromEuler(euler.set(i===0?slopeLean:0,twist,lean,'YXZ')))
+      joint.fromArray(pose.rotations,j).multiply(adjustment.setFromEuler(euler.set(i===0?slopeLean:i===2?slopeLean*.35:0,twist,lean,'YXZ')))
         .toArray(pose.rotations,j)
     }
     applyJointLimits(pose,limits)
@@ -90,20 +100,19 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     x=startX;z=startZ;yaw=heading
     y=sampleRootGround(x,z,Infinity).height
     groundingWeight=stride=1
-    airborne=false
+    inFlight=false;obstacle=undefined;impact=0
     moving=false
     ground.reset()
     blend.reset()
     update(0,0,0)
     copyPose(pose,previous)
   }
-  reset()
 
   function match(goal:number,angle:number,allow:(t:Bound,time:number)=>boolean){
     const trajectory=predict(vx,vz,yaw,goal,angle)
     const result=db.search({pose,previous,dt,trajectory},{
       eligible:(clip,time)=>allow(required(clip.name),time),
-      continuation:{clipId:take.clip.name,time:tick*dt},transitionCost:.32,
+      continuation:take.family==='traversal'?undefined:{clipId:take.clip.name,time:tick*dt},transitionCost:.32,
       weights:{positions:1.4,velocities:.8,curves:1.8,trajectory:.7,facing:.32}
     })
     if(!result)throw Error('No eligible locomotion sample after '+take.clip.name)
@@ -182,6 +191,176 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
       (t.family==='arc'?t.angle*curve>0:Math.abs(turnRate)<.24))
   }
 
+  type Obstacle=NonNullable<ReturnType<typeof probeLedge>>
+  const gravity=9.81
+  const light=required('standingJump'),heavy=required('drop'),impactPose=createPose(skeleton)
+  const armModel=createPose(skeleton),freeArm=createPose(skeleton)
+  const hands=(['left','right'] as const).map(side=>({
+    side,
+    s:side==='left'?1:-1,clavicle:4*skeleton.index(side+'Clavicle'),
+    solve:createInteraction(skeleton,[side+'Shoulder',side+'Elbow',side+'Wrist']).solve
+  }))
+  function crossing(ledge:Obstacle){
+    const vault=ledge.kind==='vault'
+    const origin={x,y,z,yaw},[nx,,nz]=ledge.normal,[ex,top,ez]=ledge.edge
+    const facing=yaw+wrap(Math.atan2(-nx,-nz)-yaw)
+    const distance=vault?.82:.79
+    function path(frame:number){
+      const [,rise,travel]=take.bound.rootMotion('root',0,frame*dt).translation
+      return {x:origin.x+travel*Math.sin(origin.yaw),y:origin.y+rise,z:origin.z+travel*Math.cos(origin.yaw),yaw:origin.yaw}
+    }
+    // Finish steering before loading the palm, then keep the lip fixed.
+    const plant=vault?20:14
+    // When already against the wall, make room for the knees on the
+    // loading step, before the free shoe swings past the near corner.
+    const gap=(x-ex)*nx+(z-ez)*nz
+    const approach=MathUtils.lerp(10,plant,MathUtils.smoothstep(gap,capsuleRadius,distance))
+    const entry=path(approach)
+    const offset=Math.hypot(entry.x-x,entry.z-z)-distance
+    const align=createMotionWarp(0,approach,entry,{x:ex-nx*offset,y:entry.y,z:ez-nz*offset,yaw:facing})
+    const exit=vault?41:take.ticks
+    const clearance=vault?ledge.depth+capsuleRadius+.29:capsuleRadius+.01
+    const settle=createMotionWarp(vault?29:plant,exit,align(exit,path(exit)),
+      {x:ex-nx*clearance,y:vault?origin.y:top,z:ez-nz*clearance,yaw:facing})
+    function support(){
+      const forward=(ex-x)*Math.sin(yaw)+(ez-z)*Math.cos(yaw)
+      const across=(ex-x)*Math.cos(yaw)-(ez-z)*Math.sin(yaw)
+      const prop={position:[across,top-y,forward],rotation:new Quaternion().setFromAxisAngle(up,facing-yaw).toArray()} as const
+      for(const {s,clavicle,solve,side} of hands){
+        if(vault&&s===1)continue
+        const contact=plant+(s===1?-1:0),release=vault?28:s===1?51:57
+        const weight=MathUtils.smoothstep(tick,1,contact-2)*(1-MathUtils.smoothstep(tick,release,release+11))
+        if(!weight)continue
+        copyPose(pose,freeArm)
+        const load=weight*clamp((vy+.9)*.05,.1)
+        joint.fromArray(pose.rotations,clavicle).multiply(adjustment.setFromEuler(euler.set(-.3*load,0,-s*load)))
+          .toArray(pose.rotations,clavicle)
+        const palm=new Quaternion().setFromEuler(euler.set(-Math.PI/2,0,s*Math.PI/2,'ZXY'))
+        const reach=1-MathUtils.smoothstep(tick,contact-7,contact)
+        const push=MathUtils.smoothstep(tick,release-1,release+9)
+        const clearance=.14*reach+.24*push
+        const width=.28,depth=(vault?.163:.095)-reach*.32
+        const wrist=new Vector3(s*width,.047+clearance,depth-.07).applyQuaternion(new Quaternion(...prop.rotation)).add(new Vector3(...prop.position))
+        forwardKinematics(pose,armModel)
+        const upper=skeleton.index(side+'Shoulder'),mid=skeleton.index(side+'Elbow'),end=skeleton.index(side+'Wrist')
+        const a=position(pose,mid),b=position(pose,end)
+        const goal=wrist.sub(position(armModel,upper))
+        const flex=Math.acos(MathUtils.clamp((goal.lengthSq()-a.lengthSq()-b.lengthSq()-2*a.x*b.x)/(2*a.y*b.y),-.86,.997))
+        const elbow=new Quaternion().setFromAxisAngle(pitchAxis,-flex)
+        const axis=a.clone().add(b.applyQuaternion(elbow))
+        function plane(line:Vector3,hint:Vector3){
+          const z=line.clone().normalize(),x=hint.clone().cross(z).normalize()
+          return new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(x,z.clone().cross(x),z))
+        }
+        const pole=new Vector3(s*.54,-.27,-.55)
+        const shoulder=new Quaternion().fromArray(armModel.rotations,clavicle).invert()
+          .multiply(plane(goal,pole)).multiply(plane(axis,a).invert())
+        shoulder.toArray(pose.rotations,4*upper)
+        elbow.toArray(pose.rotations,4*mid)
+        // Roll onto the fingertips when the forearm approaches vertical.
+        // The wrist stops at its own range, so shift the socket by the
+        // remaining projected finger length instead of forcing more flexion.
+        const socket={position:[s*width,.036+clearance,depth],rotation:palm.toArray(),palm:[0,-.07,0]} as const
+        solve(pose,prop,socket,{limits:true,softZone:.01})
+        forwardKinematics(pose,armModel)
+        const finger=new Vector3(0,-.165,0).applyQuaternion(joint.fromArray(armModel.rotations,4*end))
+        const height=Math.max(.025,.017-finger.y*.60)+clearance
+        solve(pose,prop,{position:[s*width-finger.x*.43,height,depth-finger.z*.43],rotation:palm.toArray()},
+          {limits:true,softZone:.01})
+        blendPose(freeArm,pose,weight,pose)
+      }
+    }
+    return {vault,support,advance(frame:number){return settle(frame,align(frame,path(frame)))}}
+  }
+
+  let obstacle:ReturnType<typeof crossing>|undefined
+  let inFlight=false,impact=0,impulse=0
+  function begin(ledge:Obstacle|null,fall:boolean){
+    const name=ledge?ledge.kind==='vault'?'speedVault':ledge.height-y>1.3?'chestClamber':'waistClamber':
+      fall?'drop':speed>.6?'runningJump':'standingJump'
+    take=required(name)
+    obstacle=ledge?crossing(ledge):undefined
+    impulse=2.12+Math.min(.52,Math.hypot(vx,vz)*.093)
+    tick=fall?18:0
+    inFlight=fall
+    vy=impact=0
+    age=0
+    stride=1
+    turnRate=steer=lateral=0
+    blend.transition(sample(),fall?.16:.14)
+  }
+  function advance(input:MoveInput,strength:number,desired:number){
+    copyPose(pose,previous)
+    const oldX=x,oldZ=z,oldY=y
+    let support=0
+    if(obstacle){
+      tick++
+      const root=obstacle.advance(tick)
+      x=root.x;y=root.y;z=root.z;yaw=root.yaw
+      vy=(y-oldY)/dt
+      support=1-MathUtils.smoothstep(tick,1,9)+MathUtils.smoothstep(tick,obstacle.vault?40:83,obstacle.vault?46:90)
+    }else{
+      if(!inFlight&&tick===16){
+        vy=impulse
+        inFlight=true
+      }
+      // Carry takeoff momentum. The player can brake into the landing.
+      if(!inFlight&&tick>=50){
+        const retention=Math.max(0,1-(strength&&take!==heavy?.9:8)*dt)
+        vx*=retention;vz*=retention
+      }
+      const next=resolveCapsule(x+vx*dt,y,z+vz*dt,capsuleRadius,1.78)
+      x=next.x;z=next.z
+      const floor=sampleRootGround(x,z,y).height
+      if(inFlight){
+        y+=dt*(vy-.5*gravity*dt)
+        vy-=gravity*dt
+        if(y<=floor&&vy<0){
+          impact=MathUtils.clamp((-vy-3)/2.3,0,1)
+          inFlight=false
+          y=floor;vy=0;tick=50
+        }else{
+          // Rise follows vertical speed. Start unfolding for the predicted
+          // surface under the incoming feet, including when jumping off a deck.
+          const horizon=(vy+Math.sqrt(Math.max(0,vy*vy+2*gravity*(y-floor))))/gravity
+          const landing=sampleRootGround(x+vx*horizon,z+vz*horizon,y).height
+          const remain=(vy+Math.sqrt(Math.max(0,vy*vy+2*gravity*(y-landing))))/gravity
+          const phase=take===heavy?50-60*remain:vy>0?33-17*vy/impulse:Math.max(33,50-60*remain)
+          tick+=MathUtils.clamp(phase-tick,0,1.8)
+        }
+      }else if(y-floor>.09){
+        begin(null,true)
+      }else{
+        tick++
+        y=floor
+      }
+      support=tick<17?1-MathUtils.smoothstep(tick,11,16):MathUtils.smoothstep(tick,49,55)
+    }
+    groundingWeight+=clamp(support-groundingWeight,.22)
+    speed=Math.hypot(x-oldX,z-oldZ)/dt
+    slopeLean*=.78
+    moving=strength>0;lastHeading=desired;lastGait=input.gait
+    age++
+    update(dt,0,0)
+    obstacle?.support()
+    applyJointLimits(pose,limits)
+  }
+  function done(input:MoveInput){
+    if(inFlight)return false
+    if(obstacle)return tick>=(obstacle.vault?51:take.ticks)
+    return tick>=(input.x||input.z?58+Math.round(impact*10):take.ticks)
+  }
+  function resume(input:MoveInput,strength:number,angle:number){
+    const cruise=speed>1.7?'run':'walk'
+    if(!strength&&speed<.6)return {name:'idle',time:0}
+    if(!strength)return match(0,angle,(t,time)=>t.family==='stop'&&t.gait===cruise&&time+.18<t.closure*dt)
+    if(speed<.8)return match(pace[input.gait]*strength,angle,(t,time)=>t.family==='start'&&
+      t.gait===(input.gait==='walk'?'walk':'run')&&Math.abs(t.angle)<.1&&time<=.28)
+    return match(pace[input.gait]*strength,angle,t=>t.loop&&t.family===input.gait)
+  }
+
+  reset()
+
   // The two demo rigs share the source take and time, but solve their own
   // bodies and contacts. Either rig can also drive the matcher independently.
   type Cut={name:string,time:number}
@@ -189,9 +368,17 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     const strength=Math.min(1,Math.hypot(input.x,input.z))
     const desired=strength?Math.atan2(input.x,input.z):input.facingYaw??yaw
     const angle=wrap(desired-yaw),change=moving&&strength?wrap(desired-lastHeading):0
+    const leaving=take.family==='traversal'
+    if(!leaving&&input.jump)begin(probeLedge(x,y,z,yaw),false)
+    if(take.family==='traversal'&&!done(input)){
+      advance(input,strength,desired)
+      return {}
+    }
     turnRate+=.22*((Math.abs(change)<.12?change/dt:0)-turnRate)
-    const cut=shared?shared.cut:decide(input,strength,angle,change)
+    const cut=shared?shared.cut:leaving?resume(input,strength,angle):decide(input,strength,angle,change)
     if(cut){
+      obstacle=undefined
+      vy=impact=0
       take=required(cut.name)
       tick=Math.round(cut.time/dt)
       age=0
@@ -242,24 +429,23 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     // Shorten the approach as well as the step. Keep cadence and the
     // matcher's gait speed independent of the available tread depth.
     const stairs=here.kind==='stairs'||sampleRootGround(x+.58*dx,z+.58*dz,y).kind==='stairs'
-    stride+=((stairs?(velocity<2?.36:.52):1)-stride)*.24
+    stride+=((stairs?(input.gait==='walk'?.65:.52):1)-stride)*.24
     vx=velocity*dx
     vz=velocity*dz
-    const next=resolveCapsule(x+vx*dt*stride,y,z+vz*dt*stride,.28,1.78)
-    x=next.x;z=next.z
-    const surface=sampleRootGround(x,z,y)
-    if(input.jump&&!airborne){vy=3.1;airborne=true}
-    if(y-surface.height>.09)airborne=true
-    if(airborne){
-      vy-=9.81*dt
-      y+=vy*dt
-      if(y<=surface.height){airborne=false;vy=0}
+    const next=resolveCapsule(x+vx*dt*stride,y,z+vz*dt*stride,capsuleRadius,1.78)
+    const surface=sampleRootGround(next.x,next.z,y)
+    if(y-surface.height>.09){
+      vx*=stride;vz*=stride
+      begin(null,true)
+      advance(input,strength,desired)
+      return {}
     }
-    if(!airborne)y=surface.height
-    groundingWeight=MathUtils.clamp(groundingWeight+(airborne?-10:12)*dt,0,1)
+    x=next.x;z=next.z;y=surface.height
+    groundingWeight=Math.min(1,groundingWeight+12*dt)
     const [nx,,nz]=surface.normal
     const incline=-(nx*Math.sin(yaw)+nz*Math.cos(yaw))
-    slopeLean+=((airborne?0:incline*.23*Math.min(1,velocity))-slopeLean)*.15
+    const lean=incline<0?Math.min(4*degree,-incline*.26):incline*.26
+    slopeLean+=(lean*Math.min(1,velocity)-slopeLean)*.15
     speed=velocity
     yaw+=dyaw
     tick++
@@ -396,12 +582,14 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
       const pivot=pitch<0?heelPoint:hinge
       roll.copy(pivot).applyAxisAngle(pitchAxis,pitch).sub(pivot).applyAxisAngle(up,heading)
       target.copy(end)
-      target.z=start.z+(target.z-start.z)*stride
+      if(stride!==1)target.fromArray(warpStride(end.toArray(),start.toArray(),
+        {heading:0,yaw:0,maxYaw:0,scale:stride,scaleRange:[.5,1]}))
       point.copy(target).add(roll).applyAxisAngle(up,yaw).add(root).setY(y)
       origin.copy(start).applyAxisAngle(up,yaw).add(root).setY(y)
       const middle=(heel[2]+toe[2])*.5*Math.cos(yaw+heading)
       const centre=point.z+middle
-      const shift=treadCentre(point.x,centre)-centre
+      let shift=treadCentre(point.x,centre)-centre
+      if(shift&&c<0)shift+=.046*c
       if(!lock.state.planted)point.z+=shift
       const signal=!lock.state.planted&&lift>.012?0:pose.curves[i]
       const {anchor,weight:lockWeight,swivelDelta,planted:active}=lock.update(point.toArray(),origin.toArray(),yaw+heading,
@@ -462,10 +650,10 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
       }
       // Ease the free shoe towards the next footprint. Limit its travel
       // across the riser while rolling off the previous tread.
-      if(!contact&&stride<.99&&Number.isFinite(foot.level)){
-        const approach=shift*MathUtils.smoothstep(target.z-start.z,-.04,.1)
+      if(stride<.99&&Number.isFinite(foot.level)){
+        const approach=(contact?0:shift)*MathUtils.smoothstep(target.z-start.z,-.04,.1)
         const pz=z-s*target.x+c*target.z
-        const pace=MathUtils.lerp(2.5,5,MathUtils.smoothstep(stride,.36,.52))
+        const pace=stride>.56?MathUtils.lerp(2.75,6,MathUtils.smoothstep(stride,.7,.95)):5
         const dz=foot.progress+clamp(pz+approach-foot.progress,pace*seconds)-pz
         target.x-=s*dz
         target.z+=c*dz
@@ -487,9 +675,10 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
       const surfaceGap=clearance(foot,target,anticipate)
       const floor=target.y+margin-surfaceGap
       const swing=Math.max(0,lift-margin,target.y-end.y+lift-margin)
-      target.y=floor+(1-contact)*swing
-      if(!contact&&stride<.99&&Number.isFinite(foot.level)){
-        const limit=foot.level+3.4*seconds
+      const extra=surface.kind==='stairs'&&stride>.56&&stride<.99?.11*anticipate:0
+      target.y=floor+(1-contact)*(swing+extra)
+      if(stride<.99&&Number.isFinite(foot.level)){
+        const limit=foot.level+(stride>.56?2.4:3.4)*seconds
         if(target.y+y>limit){
           // Keep the toe behind the vertical face until the swing has
           // cleared it. Raising to the whole tread in one tick would pop.
@@ -497,7 +686,7 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
           target.y=Math.max(limit-y,target.y+margin-clearance(foot,target))
         }
       }
-      target.y=Math.max(target.y,foot.level-y-(contact?4.5:3.4)*seconds)
+      target.y=Math.max(target.y,foot.level-y-(stride>.56&&stride<.99?2.35:contact?4.5:3.4)*seconds)
       // A free shoe must not chase the bottom of a drop.
       if(surface.height<y-.45)target.y=Math.max(target.y,end.y)
       else if(surface.height<y){
@@ -512,14 +701,14 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
       options.pole[0]=pole[0];options.pole[1]=pole[1];options.pole[2]=pole[2]
       orientation.toArray(options.orientation)
     }
-    const lower=pelvisOffset(supports,drop,seconds,{maxDrop:.38,response:65})
+    const lower=pelvisOffset(supports,drop,seconds,{maxDrop:.38,response:stride<.99?26:65})
     drop=Math.min(lower,drop*Math.exp(-12*seconds))
     pose.translations[3*pelvis+1]+=drop
     for(const {support,length,chain,options} of feet){
       support.hip[1]+=drop
       solve(pose,chain,softenReach(support.hip,support.target,length,softZone),options)
     }
-    if(weight<1)blend(ungrounded,pose,weight,pose)
+    if(weight<1)blendPose(ungrounded,pose,weight,pose)
     // Limit projection can change the support point. Correct the affected
     // leg first so the other foot stays down, including on a descent.
     forwardKinematics(pose,model)
@@ -527,12 +716,13 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
     for(const foot of feet){
       let d=solvedGap(pose,foot)
       if(d<-.001){
-        if(stride<.99&&!foot.lock.state.planted&&d<-.04){
+        if(stride<.99&&d<-.04){
           end.y=Math.max(end.y,foot.level-y+3.4*seconds)
           behindRiser(foot,end,y+end.y)
           d=clearance(foot,end)
         }
         end.y+=Math.max(0,.0006-d)
+        if(weight<1)orientation.toArray(foot.options.orientation)
         solve(pose,foot.chain,end.toArray(),foot.options)
         forwardKinematics(pose,model)
         d=solvedGap(pose,foot)

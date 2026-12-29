@@ -3,7 +3,7 @@ import {loadMotionDatabase} from '@bungine/renderer/animation/matching'
 import {loadClipPack} from '@bungine/renderer/animation/clips'
 
 export const gaits=['idle','walk','run','sprint'] as const
-export const families=[...gaits,'arc','turn','start','transition','stop','cut','pivot'] as const
+export const families=[...gaits,'arc','turn','start','transition','stop','cut','pivot','traversal'] as const
 
 type Provenance={sourceSha256:string,model:string,profile:string}
 export type Take={
@@ -26,7 +26,7 @@ export function loadTakes(skeleton:Skeleton,pack:Uint8Array):Take[]{
     const steady=gaits.some(name=>name===family)
     const cyclic=family==='arc'||steady
     if(!family||!gait||loop!==cyclic||(lead!==1&&lead!==-1)||
-       (steady&&family!==gait)||((family==='idle'||family==='turn')!==(gait==='idle'))||
+       (steady&&family!==gait)||(family!=='traversal'&&(family==='idle'||family==='turn')!==(gait==='idle'))||
        typeof offset!=='number'||!Number.isFinite(offset)||offset<0||offset>clip.duration||
        typeof angle!=='number'||!Number.isFinite(angle)||typeof speed!=='number'||!Number.isFinite(speed)||speed<0||
        (provenance!==undefined&&!validTrace(provenance)))

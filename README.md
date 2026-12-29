@@ -34,9 +34,9 @@ Use the [MotionBricks pipeline](pipeline/motion-bricks/README.md) to generate SO
 
 Use Node 22.12+ and a desktop browser with WebGPU enabled. Run `npm ci` and `npm run dev`. The lab opens at `/examples/` with Lighting Lab, Grasslands and Forest ready to use.
 
-Open **Motion Studio** at `/examples/locomotion/` to compare the same movement in trainers and heels. Select Male or Female to explore the ramps, stairs and ledges. Choose Course in the camera menu for an overview. Move with WASD, the arrow keys or the left stick. Choose Walk (1), Run (2) or Sprint (3). Hold Alt to walk or Shift to sprint. Drag to orbit, press Space to jump, P to pause or R to reset.
+Open **Motion Studio** at `/examples/locomotion/` to compare the same movement in trainers and heels. Select Male or Female to explore the ramps, stairs and ledges. Choose Course in the camera menu for an overview. Move with WASD, the arrow keys or the left stick. Choose Walk (1), Run (2) or Sprint (3). Hold Alt to walk or Shift to sprint. Drag to orbit. Press Space to jump, vault the low barrier or climb a ledge in front of you. Press P to pause or R to reset.
 
-The example uses one athletic performance generated offline with [NVIDIA MotionBricks SOMA](https://huggingface.co/nvidia/MotionBricks/blob/main/soma/README.md). On Node 24+, run `npm run cook:motion` to retarget the saved motion for each rig and shoe, rebuild both clip packs in `public/locomotion/` and inspect the decoded clips. Only generating new source motion requires the model.
+The example pairs hand-authored traversal clips with athletic locomotion generated offline with [NVIDIA MotionBricks SOMA](https://huggingface.co/nvidia/MotionBricks/blob/main/soma/README.md). On Node 24+, run `npm run cook:motion` to retarget the saved motion for each rig and shoe, rebuild both clip packs in `public/locomotion/` and inspect the decoded clips. Only generating new source motion requires the model.
 
 Run `npm run build` then `npm run preview` to preview the scenes in production mode. The build includes the Grasslands and Forest assets from `public/nature/`. The scene manifests identify the [Poly Haven CC0](https://polyhaven.com/license) scans. The renderer package excludes the labs and sample assets.
 

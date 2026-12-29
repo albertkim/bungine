@@ -6,6 +6,7 @@ import {assertClipAudit,auditClips,clipFromPoses,formatClipAudit,type SomaSource
 import {cookMotionPack} from '../../../pipeline/motion-database/src/index.ts'
 import {createRig} from '../rig.ts'
 import {gaits,type Take} from '../library.ts'
+import {traversal} from './traversal.ts'
 import {profile} from './transfer.ts'
 
 const directory=new URL('../../../public/locomotion/',import.meta.url)
@@ -31,17 +32,18 @@ function describe(name:string,{first,last,path}:SomaTake):Omit<Take,'clip'|'loop
 const packs=(['male','female'] as const).map(kind=>{
   const rig=createRig(kind),{skeleton}=rig
   const {transfer,ground,profile:profileName}=profile(rig,kind)
+  const provenance={sourceSha256,model:source.model,profile:profileName}
   const entries=Object.entries(source.takes).map(([name,take])=>{
     const clip=clipFromPoses(skeleton,name,transfer(source,take),source.fps,{ground})
-    return {clip,loop:take.loop,metadata:describe(name,take)}
+    return {clip,loop:take.loop,metadata:{...describe(name,take),provenance}}
   })
   // Keep constrained limbs in FP32. Snorm16 rounding can push a joint past its limit.
   const quantizeRotations=new Set(skeleton.names.filter(n=>!/(Ankle|Toe|Hip|Knee|Elbow|Shoulder|Wrist|Clavicle)$/.test(n)))
-  const provenance={sourceSha256,model:source.model,profile:profileName}
-  const {pack,database,clips,size}=cookMotionPack(skeleton,entries,{
+  const {pack,database,clips,size}=cookMotionPack(skeleton,[...entries,...traversal(rig)],{
     root:'root',positions,velocities:positions,curves:skeleton.curves,horizons:[.2,.4,.6],facing:true
-  },{rate:source.fps,quantizeRotations,provenance})
-  const decoded=clips.map(clip=>({clip,loop:source.takes[clip.name].loop}))
+  },{rate:source.fps,quantizeRotations,searchable:entry=>entry.metadata.family!=='traversal'})
+  const actions=clips.slice(entries.length).map(clip=>({clip,loop:false}))
+  const decoded=clips.slice(0,entries.length).map(clip=>({clip,loop:source.takes[clip.name].loop}))
   const contacts=ground.feet
   const reports=auditClips({
     skeleton,root:'root',contacts,fps:source.fps,torso:{pelvis:'pelvis',neck:'neck'},
@@ -57,6 +59,11 @@ const packs=(['male','female'] as const).map(kind=>{
     assertClipAudit(samples,{penetrationMm:0,violations:0})
     console.log(kind,fps,'Hz checked',samples.length,'takes')
   }
+  // A ledge and a ballistic arc have different support surfaces from
+  // level locomotion. Audit decoded articulation on the full authoring grid.
+  const traversalReports=auditClips({skeleton,root:'root',contacts,fps:240},actions)
+  assertClipAudit(traversalReports,{violations:0})
+  for(const r of traversalReports)console.log(kind,r.name,r.frames,'samples, limits',r.violations)
   return {kind,pack,database}
 })
 
