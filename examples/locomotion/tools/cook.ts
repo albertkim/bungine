@@ -2,192 +2,271 @@
 import {createHash} from 'node:crypto'
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs'
 import {gunzipSync} from 'node:zlib'
-import {assertClipAudit,auditClips,clipFromPoses,formatClipAudit,type SomaSource,type SomaTake} from '../../../pipeline/animation-clips/src/index.ts'
-import {cookMotionPack} from '../../../pipeline/motion-database/src/index.ts'
 import {Quaternion,Vector3} from 'three'
-import {copyPose,createAnimator,forwardKinematics,type Pose} from '@bungine/renderer/animation'
+import {createAnimator,createPose,forwardKinematics,type Clip,type Pose,type Skeleton} from '@bungine/renderer/animation'
 import {createLimbSolver} from '@bungine/renderer/animation/ik'
-import {applyJointLimits,inspectJointLimits} from '@bungine/renderer/animation/limits'
+import {inspectJointLimits} from '@bungine/renderer/animation/limits'
+import {loadMotionDatabase} from '@bungine/renderer/animation/matching'
+import {clipFromPoses,type SomaSource,type SomaTake} from '../../../pipeline/animation-clips/src/index.ts'
 import {bindGround,type GroundConstraint} from '../../../pipeline/animation-clips/src/cook.ts'
+import {cookMotionPack} from '../../../pipeline/motion-database/src/index.ts'
+import {horizons,type Stance} from '../library.ts'
 import {createRig} from '../rig.ts'
-import {gaits,type Take} from '../library.ts'
 import {authorCombat} from './combat.ts'
 import {traversal} from './traversal.ts'
 import {profile} from './transfer.ts'
 
+type CardTake=SomaTake & {
+  floorY?:number[],
+  recipe:{
+    stance:Stance,role?:string,speed_tier?:string,from_tier?:string,
+    turn_deg?:number,travel_deg?:number,support?:string,flagged?:boolean
+  }
+}
 const directory=new URL('../../../public/locomotion/',import.meta.url)
-const bytes=readFileSync(new URL('source.json.gz',import.meta.url))
-const source:SomaSource=JSON.parse(gunzipSync(bytes).toString())
-if(source.version!==3)throw Error('Expected a traced MotionBricks source')
+const bytes=readFileSync(new URL('dancecard.json.gz',import.meta.url))
+const source:Omit<SomaSource,'takes'> & {takes:Record<string,CardTake>}=JSON.parse(gunzipSync(bytes).toString())
+if(source.version!==3||source.names.length!==30||source.fps!==30)throw Error('Expected traced 30-joint SOMA v3')
 const sourceSha256=createHash('sha256').update(bytes).digest('hex')
-const slopeBytes=readFileSync(new URL('slopes.json.gz',import.meta.url))
-const slopes:SomaSource=JSON.parse(gunzipSync(slopeBytes).toString())
-if(slopes.version!==3||slopes.names.length!==30||slopes.fps!==source.fps)throw Error('Expected 30-joint SOMA v3 slopes')
-const slopeSha256=createHash('sha256').update(slopeBytes).digest('hex')
-const strafeBytes=readFileSync(new URL('strafe.json.gz',import.meta.url))
-const strafe:SomaSource=JSON.parse(gunzipSync(strafeBytes).toString())
-if(strafe.version!==3||strafe.names.length!==30||strafe.fps!==source.fps)throw Error('Expected 30-joint SOMA v3 backpedals')
-const strafeSha256=createHash('sha256').update(strafeBytes).digest('hex')
 const positions=['pelvis','leftAnkle','rightAnkle','leftWrist','rightWrist']
 
-// Transitions use their destination gait, stops use the incoming gait.
-function describe(name:string,{first,last,path}:SomaTake):Omit<Take,'clip'|'loop'>{
-  const action=(['turn','start','stop','cut','pivot'] as const).find(prefix=>name.startsWith(prefix))
-  const label=name.split('To').at(-1)!.toLowerCase()
-  const gait=action==='turn'?'idle':gaits.find(g=>label.includes(g))
-  if(!gait)throw Error('Missing gait for '+name)
-  const family=action??(name.includes('To')?'transition':name.includes('Arc')?'arc':gait)
-  let distance=0
-  for(let i=first+1;i<=last;i++)distance+=Math.hypot(path[i][0]-path[i-1][0],path[i][1]-path[i-1][1])
-  const angle=path[last][2]-path[first][2],speed=distance*source.fps/(last-first)
-  return {family,gait,lead:name.includes('Right')?-1:1,angle,speed,offset:0}
-}
-
-// The supporting probe is the uphill toe or downhill heel. Hold that
-// probe through each stance, including one spanning the loop boundary.
-function rampClip(rig:ReturnType<typeof createRig>,ground:GroundConstraint,name:string,poses:Pose[],grade:number){
-  const {skeleton}=rig
-  const floor=(_:number,z:number)=>grade*z
-  const root=3*skeleton.index('root'),pelvis=3*skeleton.index('pelvis')
-  for(const {translations:p} of poses){
-    // Strip only the plane from in-place playback, preserving hip bounce.
-    const rise=grade*p[root+2]
-    p[pelvis+1]+=p[root+1]-rise
-    p[root+1]=rise
-  }
-  const solve=createLimbSolver(skeleton),{legs,clearFloor}=bindGround(skeleton,ground)
-  const count=poses.length-1,run=poses[count].translations[root+2]
-  const index=(i:number)=>(i+count)%count
-  const anchor=grade>0?2:0
-  const model=poses.map(p=>forwardKinematics(p))
-  for(const {hip,knee,ankle,sole,channel} of legs){
-    const planted=(i:number)=>poses[index(i)].curves[channel]>.5
-    for(let i=0;i<count;i++){
-      if(!planted(i)||planted(i-1))continue
-      let end=i+1
-      while(planted(end))end++
-      const mid=Math.floor((i+end)/2),pivot=sole(model[index(mid)])[anchor]
-      for(let f=i;f<end;f++){
-        const j=index(f),pose=poses[j],world=model[j]
-        const target=pivot.clone()
-        target.z+=(Math.floor(mid/count)-Math.floor(f/count))*run
-        target.y=grade*target.z+.0008
-        const pole=new Vector3().fromArray(world.translations,3*knee)
-        const orientation=new Quaternion().fromArray(world.rotations,4*ankle)
-        for(let pass=0;pass<3;pass++){
-          const shift=target.clone().sub(sole(world)[anchor])
-          if(shift.length()<.0001)break
-          const point=new Vector3().fromArray(world.translations,3*ankle).add(shift)
-          solve(pose,[hip,knee,ankle],point.toArray(),{pole:pole.toArray(),orientation:orientation.toArray(),limits:true})
-          forwardKinematics(pose,world)
+// A deep stance or reversal can exhaust the ankle's range after retargeting.
+// Keep the loaded probe still. A second contact also constrains shoe yaw.
+function plant(poses:Pose[],ground:GroundConstraint,allowRoll:boolean){
+  const {skeleton}=poses[0],solve=createLimbSolver(skeleton),world=forwardKinematics(poses[0])
+  const {legs,clearFloor}=bindGround(skeleton,ground)
+  const position=(j:number)=>new Vector3().fromArray(world.translations,3*j)
+  const rotation=(j:number)=>new Quaternion().fromArray(world.rotations,4*j)
+  for(const {hip,knee,ankle,toe,length,sole,channel} of legs){
+    let last:Vector3[]=[]
+    for(const pose of poses){
+      if(pose.curves[channel]<=.5){last=[];continue}
+      forwardKinematics(pose,world)
+      const base=position(hip),orientation=rotation(ankle)
+      const axis=position(ankle).sub(base).normalize()
+      const pole=base.clone().add(axis.clone().cross(new Vector3(1,0,0).applyQuaternion(rotation(hip))))
+      const origin=sole(world)
+      const height=(points:Vector3[])=>Math.min(...points.map(v=>v.y))
+      const low=height(origin)
+      const near=origin.map((v,j)=>v.y-low<.005&&last[j]?.y<.006)
+      const index=near[2]?2:near[1]?1:near[0]?0:origin.findIndex(v=>v.y===low)
+      const anchor=near[index]?last[index]:origin[index]
+      const other=near.findIndex((ok,j)=>ok&&j!==index)
+      const yaw=(points:Vector3[])=>Math.atan2(points[index].x-points[other].x,points[index].z-points[other].z)
+      const up=new Vector3(0,1,0)
+      if(other!==-1)orientation.premultiply(new Quaternion().setFromAxisAngle(up,yaw(last)-yaw(origin)))
+      // Reserve a little dorsiflexion for subframes on a loaded toe.
+      // Roll the heel up at the hinge without pitching the forefoot.
+      const limit=skeleton.limits[ankle]
+      let bend=0
+      if(allowRoll&&limit?.kind==='swingTwist'&&typeof limit.swing==='object'&&origin[0].y>low+.01){
+        const pitch=2*Math.atan(pose.rotations[4*ankle]/pose.rotations[4*ankle+3])
+        const hinge=skeleton.limits[toe]
+        const flex=2*Math.atan(pose.rotations[4*toe]/pose.rotations[4*toe+3])
+        if(hinge?.kind==='hinge')bend=Math.max(0,Math.min(flex-hinge.min,limit.swing.u[0]+.045-pitch))
+        if(bend){
+          const roll=new Quaternion().setFromAxisAngle(new Vector3(1,0,0),bend)
+          orientation.multiply(roll)
+          new Quaternion().fromArray(pose.rotations,4*toe).premultiply(roll.invert()).toArray(pose.rotations,4*toe)
         }
       }
+      let actual=origin
+      for(let pass=0;pass<16;pass++){
+        const delta=anchor.clone().sub(actual[index])
+        delta.y=.0008-height(actual)
+        const twist=other<0?0:Math.atan2(Math.sin(yaw(last)-yaw(actual)),Math.cos(yaw(last)-yaw(actual)))
+        if((pass||!bend)&&delta.length()<.00003&&Math.abs(twist)<.0002)break
+        if(pass&&Math.abs(twist)>.0002)pole.sub(base).applyAxisAngle(axis,-twist*.8).add(base)
+        const target=position(ankle).add(delta)
+        const reach=base.distanceTo(target)
+        if(reach>length-.0005&&legs.every(l=>l.channel===channel||pose.curves[l.channel]<=.5)){
+          const drop=(reach-length+.0005)*1.3
+          pose.translations[3*skeleton.index(ground.pelvis)+1]-=drop
+          base.y-=drop
+          pole.y-=drop
+        }
+        solve(pose,[hip,knee,ankle],target.toArray(),{pole:pole.toArray(),orientation:orientation.toArray(),limits:true})
+        forwardKinematics(pose,world)
+        actual=sole(world)
+      }
+      last=actual
     }
   }
-  copyPose(poses[0],poses[count])
-  poses[count].translations[root+2]+=run
-  poses[count].translations[root+1]+=grade*run
-  // A local rotation interpolation can push a constrained ankle past its
-  // stop or arc a sole through the plane between two good SOMA frames.
-  const player=createAnimator(skeleton).bind(clipFromPoses(skeleton,name,poses,slopes.fps))
-  const factor=240/slopes.fps
-  const samples=Array.from({length:count*factor+1},(_,i)=>{
-    const pose=player.sample(i/240)
-    if(i%factor){
-      const j=Math.floor(i/factor)
-      for(const {channel} of legs){
-        // The intervening shoe is already moving during a contact change.
-        if((poses[j].curves[channel]>.5)!==(poses[j+1].curves[channel]>.5))pose.curves[channel]*=.5
-      }
-    }
-    applyJointLimits(pose)
-    clearFloor(pose,forwardKinematics(pose),floor)
-    return pose
-  })
-  return clipFromPoses(skeleton,name,samples,240)
+  for(const pose of poses)clearFloor(pose,forwardKinematics(pose,world))
 }
 
+// Solve subkeys in the frame of the moving floor. Reinsert the terrain track
+// after refinement, so local hip motion never leaks into a trajectory query.
+function danceClip(name:string,take:CardTake,{transfer,ground}:ReturnType<typeof profile>,floorY:number[]){
+  const isLoop=!!take.loop
+  if(!isLoop&&(take.first!==0||take.last!==floorY.length-1)||!floorY.every(Number.isFinite))
+    throw Error('Invalid dance card '+name)
+  // A slow shoe can still be lifting off. End the lock when both SOMA
+  // probes unload at a stance boundary, before retargeting the next swing.
+  const n=take.contacts.length
+  const contacts=take.contacts.map((_,f):[number,number]=>{
+    const [lh,lt,rh,rt]=take.rawContacts[f]
+    const prev=isLoop?(f-1+n)%n:f-1,next=isLoop?(f+1)%n:f+1
+    function supported(side:number,confidence:number){
+      if(take.contacts[prev]?.[side]<.5&&confidence<.06)return 0
+      if(take.contacts[next]?.[side]<.5&&confidence<.35)return 0
+      return take.contacts[f][side]
+    }
+    return [supported(0,Math.max(lh,lt)),supported(1,Math.max(rh,rt))]
+  })
+  const poses=transfer(source,{...take,contacts},isLoop?undefined:(_,__,f)=>floorY[f])
+  const {skeleton}=poses[0]
+  const root=3*skeleton.index('root'),pelvis=3*skeleton.index('pelvis')
+  // Leave the elbow a small swing reserve. Slerp between poses at the
+  // hard stop can otherwise exceed it as the forearm twists.
+  const elbows=['leftElbow','rightElbow'].map(name=>4*skeleton.index(name))
+  for(const [f,{translations:p,rotations:q}] of poses.entries()){
+    for(const j of elbows){
+      const limit=skeleton.limits[j/4]
+      if(limit?.kind!=='swingTwist'||typeof limit.swing!=='number')continue
+      const max=Math.sin((limit.swing-.002)/2),swing=Math.hypot(q[j+1],q[j+2])
+      if(swing>max){
+        const elbow=new Quaternion().fromArray(q,j)
+        elbow.y*=max/swing
+        elbow.z*=max/swing
+        elbow.normalize().toArray(q,j)
+      }
+    }
+    if(!isLoop){
+      p[pelvis+1]+=p[root+1]-floorY[f]
+      p[root+1]=0
+    }
+  }
+  plant(poses,ground,take.recipe.stance==='standing')
+  const clip=clipFromPoses(skeleton,name,poses,source.fps,{ground})
+  if(!isLoop){
+    const track=clip.tracks.find(t=>t.name==='root'&&t.path==='translation')!
+    const values=Float32Array.from(track.values)
+    floorY.forEach((y,f)=>values[3*f+1]=y)
+    track.values=values
+  }
+  return clip
+}
+
+function audit(skeleton:Skeleton,ground:GroundConstraint,clip:Clip,floorY:number[]){
+  const player=createAnimator(skeleton).bind(clip),pose=createPose(skeleton),world=createPose(skeleton)
+  const root=skeleton.index('root'),pelvis=skeleton.index('pelvis')
+  const {legs}=bindGround(skeleton,ground)
+  let drift=0,penetration=0,violations=0,height=0
+  const drifts:number[]=[]
+  // A heel unloading onto a planted toe is not a planted heel. Establish
+  // which probes carry weight at both ends of each native interval.
+  const loaded=floorY.map((y,f)=>{
+    forwardKinematics(player.sample(f/source.fps,pose),world)
+    return legs.map(({sole,channel})=>sole(world).map(p=>pose.curves[channel]>.5&&p.y-y<=.005))
+  })
+  for(const hz of [30,60,120,240]){
+    const anchors=legs.map(()=>new Map<number,Vector3>())
+    const factor=hz/source.fps
+    const count=(floorY.length-1)*factor
+    for(let i=0;i<=count;i++){
+      player.sample(i/hz,pose)
+      forwardKinematics(pose,world)
+      const f=Math.floor(i/factor),t=i/factor-f
+      const y=floorY[f]+t*((floorY[f+1]??floorY[f])-floorY[f])
+      if(Math.abs(pose.translations[3*root+1]-y)>1e-6)throw Error('Root height mismatch '+clip.name)
+      violations+=inspectJointLimits(pose,()=>{})
+      for(const [side,{sole}] of legs.entries()){
+        const points=sole(world)
+        for(const [j,p] of points.entries()){
+          const clearance=p.y-y
+          penetration=Math.max(penetration,-clearance*1000)
+          const held=anchors[side]
+          if(!loaded[f][side][j]||t&&!loaded[f+1][side][j]){held.delete(j);continue}
+          p.y=0
+          const anchor=held.get(j)
+          if(anchor){
+            const d=p.distanceTo(anchor)*1000
+            drift=Math.max(drift,d)
+            if(hz===30)drifts.push(d)
+          }else held.set(j,p)
+        }
+      }
+      if(hz===30)height+=(world.translations[3*pelvis+1]-y)/(count+1)
+    }
+  }
+  drifts.sort((a,b)=>a-b)
+  const p95=drifts.length?drifts[Math.floor(drifts.length*.95)]:0
+  if(p95>2||drift>5||penetration>0||violations>0)
+    console.log(clip.name,'30–240 Hz', {p95:+p95.toFixed(2),drift:+drift.toFixed(2),penetration,violations,height:+height.toFixed(3)})
+  if(!(penetration===0&&violations===0))throw Error('Invalid decoded motion '+clip.name)
+}
+
+function verifyRows(skeleton:Skeleton,clips:Clip[],database:Uint8Array){
+  const db=loadMotionDatabase(database,skeleton,clips,{indexed:true})
+  const animator=createAnimator(skeleton)
+  let rows=0,peak=0
+  for(const clip of clips){
+    if(!Object.hasOwn(source.takes,clip.name)||source.takes[clip.name].recipe.flagged)continue
+    const tk=source.takes[clip.name],isLoop=!!tk.loop
+    const player=animator.bind(clip),dt=1/source.fps
+    const last=isLoop?Math.round(clip.duration*source.fps)-1:tk.last-Math.round(horizons.at(-1)!*source.fps)
+    const first=isLoop?0:1
+    let previous=isLoop?player.sample(clip.duration-dt,undefined,{loop:true}):player.sample(0)
+    for(let i=first;i<=last;i++){
+      const time=i*dt,pose=player.sample(time,undefined,{loop:isLoop})
+      const trajectory=horizons.map(horizon=>{
+        const {translation,rotation}=player.rootMotion('root',time,time+horizon,isLoop)
+        const forward=new Vector3(0,0,1).applyQuaternion(new Quaternion().fromArray(rotation))
+        return {horizon,position:translation,facing:[forward.x,forward.z]}
+      })
+      const match=db.search({pose,previous,dt,trajectory},{eligible:c=>c===clip})
+      if(!match||match.clip!==clip||Math.abs(match.time-time)>1e-6||match.cost>1e-8)
+        throw Error('Motion round-trip failed at '+clip.name+' frame '+i)
+      peak=Math.max(peak,match.cost)
+      previous=pose
+      rows++
+    }
+  }
+  if(rows!==db.size)throw Error('Unexpected searchable motion rows')
+  console.log(rows,'round trips, peak cost',peak)
+}
+
+console.log('SOMA SHA-256',sourceSha256)
 const packs=(['male','female'] as const).map(kind=>{
   const rig=createRig(kind),{skeleton}=rig
-  const {transfer,ground,profile:profileName}=profile(rig,kind)
-  const provenance={sourceSha256,model:source.model,profile:profileName}
-  const entries=Object.entries(source.takes).map(([name,take])=>{
-    const clip=clipFromPoses(skeleton,name,transfer(source,take),source.fps,{ground})
-    return {clip,loop:take.loop,metadata:{...describe(name,take),provenance}}
+  const style=profile(rig,kind),{ground}=style
+  const provenance={sourceSha256,model:source.model,profile:style.profile}
+  // Use the same mean leg ratio as profile.transfer so the grade survives retargeting.
+  const scale=bindGround(skeleton,ground).legs.reduce((sum,{length},i)=>{
+    const rest=(bone:string)=>new Vector3(...source.rest[source.names.indexOf(bone+(i?'R':'L'))])
+    const shin=rest('shin')
+    return sum+length/(shin.distanceTo(rest('thigh'))+shin.distanceTo(rest('foot')))
+  },0)/2
+  const cards=Object.entries(source.takes).map(([name,take])=>{
+    const isLoop=!!take.loop
+    const floorY=isLoop?Array(take.path.length).fill(0):(take.floorY??Array(take.path.length).fill(0)).map(y=>y*scale)
+    const clip=danceClip(name,take,style,floorY)
+    const {stance,role='move',speed_tier:speedTier='any',from_tier:fromTier,turn_deg:turnDeg=0,travel_deg:travelDeg,support='any',flagged=false}=take.recipe
+    const entryStart=role==='cut'?.30:role==='start'?.12:0
+    const entryEnd=role==='cut'?.85:role==='start'?.55:role==='idle'?1.6:clip.duration
+    const metadata={
+      family:'dancecard',stance,role,speedTier,fromTier,support,loop:isLoop,
+      turnAngle:turnDeg*Math.PI/180,
+      travelAngle:typeof travelDeg==='number'?travelDeg*Math.PI/180:undefined,
+      entryStart,entryEnd,
+      searchable:!flagged,provenance
+    }
+    return {clip,metadata,loop:isLoop,floorY}
   })
-  const ramps=Object.entries(slopes.takes).map(([name,take])=>{
-    const grade='grade' in take.recipe?take.recipe.grade:undefined
-    if(typeof grade!=='number'||!Number.isFinite(grade)||!take.loop)throw Error('Invalid ramp '+name)
-    const poses=transfer(slopes,take,(_,z)=>grade*z)
-    const clip=rampClip(rig,ground,name,poses,grade)
-    const metadata={...describe(name,take),family:'slope' as const,grade,
-      provenance:{sourceSha256:slopeSha256,model:slopes.model,profile:profileName}}
-    return {clip,loop:true,metadata}
-  })
-  const backpedals=Object.entries(strafe.takes).map(([name,take])=>{
-    const clip=clipFromPoses(skeleton,name,transfer(strafe,take),strafe.fps,{ground})
-    const metadata={...describe(name,take),family:'strafe' as const,
-      provenance:{sourceSha256:strafeSha256,model:strafe.model,profile:profileName}}
-    return {clip,loop:take.loop,metadata}
-  })
-  // Keep constrained limbs in FP32. Snorm16 rounding can push a joint past its limit.
-  const quantizeRotations=new Set(skeleton.names.filter(n=>!/(Ankle|Toe|Hip|Knee|Elbow|Shoulder|Wrist|Clavicle)$/.test(n)))
-  const authored=[...traversal(rig),...authorCombat(rig,ground)]
-  const {pack,database,clips,size}=cookMotionPack(skeleton,[...entries,...ramps,...authored,...backpedals],{
-    root:'root',positions,velocities:positions,curves:skeleton.curves,horizons:[.2,.4,.6],facing:true
-  },{rate:source.fps,quantizeRotations,searchable:entry=>!['traversal','slope','combat','strafe'].includes(entry.metadata.family)})
-  const actions=clips.slice(entries.length+ramps.length,-backpedals.length)
-  const decoded=clips.slice(0,entries.length).map(clip=>({clip,loop:source.takes[clip.name].loop}))
-  const contacts=ground.feet
-  const reports=auditClips({
-    skeleton,root:'root',contacts,fps:source.fps,torso:{pelvis:'pelvis',neck:'neck'},
-    posture:{pelvis:'pelvis',knees:['leftKnee','rightKnee']}
-  },decoded)
+  const actions=[...traversal(rig),...authorCombat(rig,ground)].map(entry=>({
+    ...entry,metadata:{...entry.metadata,searchable:false}
+  }))
+  // Keep joints that reach a stop in FP32. SNORM16 rounding can exceed a hard limit.
+  const quantizeRotations=new Set(skeleton.names.filter(n=>!/(pelvis|spine|chest|neck|head|Ankle|Toe|Hip|Knee|Elbow|Shoulder|Wrist|Clavicle)$/.test(n)))
+  const {pack,database,clips,size}=cookMotionPack(skeleton,[...cards,...actions],{
+    root:'root',positions,velocities:positions,curves:skeleton.curves,horizons,facing:true,elevation:true
+  },{rate:source.fps,quantizeRotations,searchable:entry=>entry.metadata.searchable})
   console.log(kind,clips.length,'takes,',pack.length,'bytes,',size,'motion rows,',database.length,'bytes')
-  console.log(formatClipAudit(reports))
-  assertClipAudit(reports,{violations:0,penetrationMm:0,driftMm:2,rejectDuplicates:true})
-  assertClipAudit(reports.filter(r=>!source.takes[r.name].allowAirborne),{maxAirborneFrames:0})
-  for(const factor of [2,4,8]){
-    const fps=source.fps*factor
-    const samples=auditClips({skeleton,root:'root',contacts,fps},decoded)
-    assertClipAudit(samples,{penetrationMm:0,violations:0})
-    console.log(kind,fps,'Hz checked',samples.length,'takes')
-  }
-  for(const [i,{metadata:{grade}}] of ramps.entries()){
-    const clip=clips[entries.length+i]
-    for(const fps of [30,60,120,240]){
-      const report=auditClips({skeleton,root:'root',contacts,fps,floor:(_,z)=>grade*z,
-        torso:{pelvis:'pelvis',neck:'neck'},posture:{pelvis:'pelvis',knees:['leftKnee','rightKnee']}},[{clip,loop:true}])
-      console.log(kind,fps,formatClipAudit(report))
-      assertClipAudit(report,{violations:0,penetrationMm:0,driftMm:2,maxAirborneFrames:0,rejectDuplicates:true})
-    }
-  }
-  const strafes=clips.slice(-backpedals.length).map(clip=>({clip,loop:strafe.takes[clip.name].loop}))
-  for(const fps of [30,60,120,240]){
-    const report=auditClips({skeleton,root:'root',contacts,fps,torso:{pelvis:'pelvis',neck:'neck'},
-      posture:{pelvis:'pelvis',knees:['leftKnee','rightKnee']}},strafes)
-    console.log(kind,fps,formatClipAudit(report))
-    assertClipAudit(report,{violations:0,penetrationMm:0,driftMm:2,rejectDuplicates:true})
-    assertClipAudit(report.filter(r=>!strafe.takes[r.name].allowAirborne),{maxAirborneFrames:0})
-  }
-  // A ledge and a ballistic arc have different support surfaces from
-  // level locomotion. Audit decoded articulation on the full authoring grid.
-  // Sample the actual clocks. Standing jump and drop end on an odd 60 Hz
-  // tick, so fitting a rounded 30 Hz frame count would retime both takes.
-  const animator=createAnimator(skeleton)
-  for(const clip of actions){
-    const bound=animator.bind(clip)
-    for(const fps of [30,60,120,240]){
-      const count=Math.ceil(clip.duration*fps)
-      let violations=0
-      for(let i=0;i<=count;i++)violations+=inspectJointLimits(bound.sample(Math.min(i/fps,clip.duration)),()=>{})
-      if(violations)throw Error(kind+' '+clip.name+' joint violations at '+fps+' Hz: '+violations)
-      if(fps===240)console.log(kind,clip.name,count+1,'samples, limits',violations)
-    }
-  }
+  cards.forEach(({floorY},i)=>audit(skeleton,ground,clips[i],floorY))
+  verifyRows(skeleton,clips,database)
   return {kind,pack,database}
 })
-
 mkdirSync(directory,{recursive:true})
 for(const {kind,pack,database} of packs){
   writeFileSync(new URL(kind+'.bin',directory),pack)

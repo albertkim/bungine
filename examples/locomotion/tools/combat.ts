@@ -4,7 +4,6 @@ import {createLimbSolver} from '@bungine/renderer/animation/ik'
 import {applyJointLimits} from '@bungine/renderer/animation/limits'
 import {bindGround,clipFromPoses,type GroundConstraint} from '../../../pipeline/animation-clips/src/cook.ts'
 import type {createRig} from '../rig.ts'
-import type {Take} from '../library.ts'
 import {foregrip,grip,palm,reach} from '../props.ts'
 import {track,type Key} from './traversal.ts'
 
@@ -206,7 +205,7 @@ export function authorCombat(rig:Rig,ground:GroundConstraint){
       return pose
     })
     const clip=clipFromPoses(skeleton,name,poses,240)
-    const metadata:Omit<Take,'clip'|'loop'>={family:'combat',gait:'idle',lead:1,angle:0,speed:0,offset:0}
+    const metadata={family:'combat',gait:'idle',lead:1,angle:0,speed:0,offset:0}
     return {clip,loop:false,metadata}
   }
   return [

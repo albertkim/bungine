@@ -1,16 +1,16 @@
-import {CubicInterpolant,Euler,MathUtils,Quaternion,Vector3,WrapAroundEnding} from 'three'
+import {Euler,MathUtils,Quaternion,Vector3} from 'three'
 import {boneMask,layer,lookAt,type Vec3,copyPose,createInertializer,createPose,forwardKinematics,type Pose} from '@bungine/renderer/animation'
 import {applyJointLimits} from '@bungine/renderer/animation/limits'
 import {createInteraction} from '@bungine/renderer/animation/interactions'
-import {foregrip,grip,inHand,onTable,palm,reach,type Weapon} from '../locomotion/props.ts'
-import {pedestal} from '../locomotion/course.ts'
+import {foregrip,grip,inHand,onTable,palm,reach,type Weapon} from './props.ts'
+import {pedestal} from './course.ts'
 import type {Library,Take} from './library.ts'
 import type {MoveInput} from './controller.ts'
 
 const dt=1/60,degree=Math.PI/180,up=new Vector3(0,1,0),pitchAxis=new Vector3(1,0,0)
 const wrap=(a:number)=>Math.atan2(Math.sin(a),Math.cos(a))
 const clamp=(a:number,max:number)=>MathUtils.clamp(a,-max,max)
-export const slashRecovery=.22
+const slashBlend=.22
 
 export function createCombat(pose:Pose,{required,idleTake}:Library){
   const {skeleton}=pose
@@ -28,27 +28,6 @@ export function createCombat(pose:Pose,{required,idleTake}:Library){
   const turnOut=new Quaternion().setFromAxisAngle(up,-96*degree)
   adjustment.setFromEuler(new Euler(-6*degree,0,0)).toArray(sword.rotations,4*skeleton.index('rightElbow'))
   adjustment.setFromEuler(new Euler(27*degree,-76*degree,47*degree,'ZXY')).toArray(sword.rotations,4*skeleton.index('rightWrist'))
-
-  // Additive degrees over the live idle. The ribs open first, the shoulders
-  // follow, and the free hand settles last. Keep the gaze downrange.
-  const breath=3.2
-  function track(bone:string,times:number[],angles:number[]){
-    const curve=new CubicInterpolant(new Float32Array([...times,breath]),new Float32Array([...angles,...angles.slice(0,3)]),3)
-    curve.settings={endingStart:WrapAroundEnding,endingEnd:WrapAroundEnding}
-    return {index:4*skeleton.index(bone),curve}
-  }
-  const poise=[
-    track('spine',[0,.84,1.55,2.75],[7,-5,1, 4,-6,-.5, 4.5,-5,-1, 7.2,-4,.7]),
-    track('chest',[0,1.1,1.67,2.8],[2,-4,0, -.6,-6,-1, .2,-6,0, 2.1,-4,.4]),
-    track('neck',[0,1.28,2.9],[-6,8,-.5, -3,10,1, -6,8,0]),
-    track('rightClavicle',[0,1.25,2.95],[0,0,0, 0,1,-2, 0,-1,.2]),
-    track('leftClavicle',[0,1.38,2.7],[0,-2,0, 0,-1,2.5, 0,-3,0]),
-    track('leftShoulder',[0,1.4,2.65],[-7,0,0, -10,0,0, -6,0,0]),
-    track('leftElbow',[0,1.65,2.93],[-27,0,0, -33,0,0, -27,0,0]),
-    track('rightShoulder',[0,1.56,2.96],[-5,0,6, -8,1,11, -4,0,6]),
-    track('rightWrist',[0,.35,1.72,2.8],[0,0,0, .5,0,0, -6,0,1, -1,0,0])
-  ]
-  let idleTime=0,idleWeight=0
   const upperBodyMask=boneMask(skeleton,{spine:1})
   const upperBlend=createInertializer(skeleton,{duration:.16})
   const upper=createPose(skeleton),over=createPose(skeleton),scratch=createPose(skeleton)
@@ -135,7 +114,7 @@ export function createCombat(pose:Pose,{required,idleTake}:Library){
     chest.premultiply(mid.invert()).toArray(pose.rotations,chestIndex)
   }
 
-  function carrySword(seconds:number,resting:boolean,speed:number){
+  function carrySword(speed:number){
     layer(pose,sword,{mask:carryMask},pose)
     mid.fromArray(pose.rotations,armIndex).multiply(turnOut).toArray(pose.rotations,armIndex)
     // Sweep the sword arm further back during running & sprinting so the blade trails sleekly.
@@ -143,18 +122,6 @@ export function createCombat(pose:Pose,{required,idleTake}:Library){
     if(runSweep>.01){
       adjustment.setFromEuler(cross.set(22*degree*runSweep,-16*degree*runSweep,-10*degree*runSweep,'YXZ'))
       mid.fromArray(pose.rotations,armIndex).multiply(adjustment).toArray(pose.rotations,armIndex)
-    }
-    idleWeight+=clamp(Number(resting)-idleWeight,seconds*(resting?2.4:4))
-    if(!idleWeight){
-      idleTime=0
-      return
-    }
-    idleTime=(idleTime+seconds)%breath
-    const w=degree*idleWeight
-    for(const {index,curve} of poise){
-      const [pitch,yaw,roll]=curve.evaluate(idleTime)
-      adjustment.setFromEuler(carry.set(pitch*w,yaw*w,roll*w,'YXZ'))
-      mid.fromArray(pose.rotations,index).multiply(adjustment).toArray(pose.rotations,index)
     }
   }
 
@@ -171,16 +138,14 @@ export function createCombat(pose:Pose,{required,idleTake}:Library){
     // Compose carry locally before the transition so the free arm and torso
     // continue their stride. Raise just the sword while clearing the table.
     const local=active&&!next&&weapon==='katana'?(nearTable()&&!airborne?raised:sword):undefined
-    if(local===sword)carrySword(seconds,take.stance==='standing'&&speed<.35,speed)
-    else idleWeight=idleTime=0
+    if(local===sword)carrySword(speed)
     if(!next){
       if(local===raised)layer(pose,raised,{mask:raisedMask},pose)
       const duration=pickup?.235:.14
       if(local!==upperSource&&active){
-        // Lower the raised blade over the same arc when leaving the table.
         const lowering=local===sword&&(upperSource===slash||upperSource===raised)
         const drawing=local===sword&&!upperSource
-        upperBlend.transition(pose,lowering?slashRecovery:drawing?.09:duration)
+        upperBlend.transition(pose,lowering?slashBlend:drawing?.09:duration)
         upperWeight=1
       }
       upperSource=take===slash?slash:local
@@ -317,30 +282,6 @@ export function createCombat(pose:Pose,{required,idleTake}:Library){
     }
   }
 
-  // Retarget the live counter-swing after the knees have settled on the
-  // surface. Leave the elbow plane and the wrist orientation intact.
-  function clearKnees(){
-    if(weapon!=='unarmed'||aiming||pickup)return
-    const depth=idle.translations[3*pelvis+1]-pose.translations[3*pelvis+1]
-    const low=MathUtils.smoothstep(depth,.09,.24)
-    if(!low)return
-    forwardKinematics(pose,scratch)
-    const joint=(name:string)=>new Vector3().fromArray(scratch.translations,3*skeleton.index(name))
-    const height=Math.max(joint('leftKnee').y,joint('rightKnee').y)
-    const center=.5*(joint('leftWrist').z+joint('rightWrist').z)
-    const drift=center-joint('pelvis').z-.18
-    for(const side of ['left','right'] as const){
-      const hand=joint(side+'Wrist'),knee=joint(side+'Knee')
-      hand.z+=low*(.15*(hand.z-center)-.6*drift)
-      const near=1-MathUtils.smoothstep(Math.hypot(hand.x-knee.x,hand.z-knee.z),.11,.19)
-      hand.y+=low*Math.max(0,height+.04-hand.y,knee.y+.15*near-hand.y)
-      const pole=joint(side+'Elbow').sub(joint(side+'Shoulder'))
-      const wrist=mid.fromArray(scratch.rotations,4*skeleton.index(side+'Wrist'))
-      reach(pose,side,hand,wrist,[0,0,0],pole)
-    }
-    applyJointLimits(pose,limits)
-  }
-
   function liftFromTable(pickup:{id:Weapon,tick:number}){
     if(pickup.tick>=6&&pickup.tick<26){
       const table=onTable(pickup.id)
@@ -382,7 +323,7 @@ export function createCombat(pose:Pose,{required,idleTake}:Library){
     upperBlend.reset()
   }
   return {
-    reset,command,compose,clearKnees,
+    reset,command,compose,
     get busy(){return !!pickup},
     get weapon(){return weapon},get aiming(){return aiming},get aimYaw(){return aimYaw},get pitch(){return aimPitch},
     get flash(){return weapon==='carbine'&&recoil<4?1-recoil/4:0},

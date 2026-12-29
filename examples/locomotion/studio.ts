@@ -1,51 +1,29 @@
-import {registerMeshes,type TransientLight,assetBytes,basis,createRenderer,daylightAir,defaultPresentation,type Camera,type Draw} from '@bungine/renderer'
-import {inHand,onTable,placeProp,propDraw,propSource,weapons} from './props.ts'
+import {assetBytes,basis,createRenderer,daylightAir,defaultPresentation,registerMeshes,
+  type Camera,type Draw,type TransientLight} from '@bungine/renderer'
 import {createCharacter} from './character.ts'
-import {createController,type MoveInput} from './controller.ts'
 import {geometry,raycastCamera} from './course.ts'
-import {loadLibrary} from './library.ts'
+import {inHand,onTable,placeProp,propDraw,propSource,weapons} from './props.ts'
 import type {Kind} from './rig.ts'
+import {createController,type MoveInput} from './controller.ts'
+import {loadLibrary} from './library.ts'
 
-const laneWidth=.84
-
-// One-metre cells, crosshairs and 10 cm subdivisions. Fade fine ink into the sweep.
+// One-metre grid and survey marks on walkable surfaces.
 const surfaceShader=`
 fn bungineSurface(m:SurfaceInput, ctx:SurfaceContext)->SurfaceInput {
-  var p=ctx.position.xz;
-  let aa=vec2f(ctx.distance*frame.eye.w*2.2);
-  var result=m;
-  if((ctx.tag==1. || ctx.tag==2.) && ctx.normal.y>.6){
-    // A tracking view places two copies of the performance beside each
-    // other. Remove that display offset from the floor coordinates too.
-    let across=dot(p-frame.eye.xz,frame.right.xz);
-    let paired=ctx.tag==2.;
-    if(paired){p-=sign(across)*${laneWidth}*frame.right.xz;}
+  var surface=m;
+  if(ctx.tag==1. && ctx.normal.y>.6){
+    let p=ctx.position.xz;
+    let aa=vec2f(ctx.distance*frame.eye.w*2.);
     let cell=abs(fract(p+.5)-.5);
-    let ticks=abs(fract(p*10.+.5)-.5)*.1;
-    let thin=1.-smoothstep(vec2f(.001),aa+.001,cell);
-    let crosshair=1.-smoothstep(vec2f(.003),aa+.003,cell);
-    let sub=1.-smoothstep(vec2f(.001),aa+.001,ticks);
-    let crossInk=max(crosshair.x*step(cell.y,.055),crosshair.y*step(cell.x,.055));
-    let tickInk=max(sub.x*step(cell.y,.022),sub.y*step(cell.x,.022));
-    let near=1.-smoothstep(9.,21.,ctx.distance);
-    let fade=max(near,.40*(1.-smoothstep(18.,24.,length(p))))*select(1.,smoothstep(.0,.14,abs(across)),paired);
-    let ink=max(.34*max(thin.x,thin.y),max(.7*crossInk,.4*tickInk));
-    result.color=mix(m.color,vec3f(.052,.105,.16),ink*fade);
-    // Four-metre survey lines. Offset paired stripes point toward positive Z.
-    let block=fract(p*.25+.5)*4.-2.;
-    let major=1.-smoothstep(vec2f(.009),aa+.009,abs(block));
-    let dash=1.-smoothstep(.16,.16+aa.x,abs(fract(p.x+.5)-.5));
-    let pair=1.-smoothstep(.018,.018+aa.y,abs(abs(block.y-.1)-.04));
-    result.color=mix(result.color,vec3f(.038,.094,.164),.46*max(major.x,major.y)*fade);
-    result.color=mix(result.color,vec3f(.018,.165,.338),.78*pair*dash*near*fade);
-    // Keep the calibration square registered to the world in both lanes.
-    let edge=abs(ctx.position.xz);
-    let line=1.-smoothstep(.035,.035+aa.x,abs(max(edge.x,edge.y)-9.));
-    let corners=smoothstep(8.1,8.2,min(edge.x,edge.y));
-    result.color=mix(result.color,vec3f(.016,.12,.23),line*(.42+.55*corners));
-    result.specScale=.12;
+    let line=1.-smoothstep(vec2f(.002),aa+.002,cell);
+    let cross=1.-smoothstep(vec2f(.006),aa+.006,cell);
+    let major=1.-smoothstep(vec2f(.008),aa+.008,abs(fract(p*.25+.5)-.5)*4.);
+    let ink=max(max(line.x,line.y)*.32,max(major.x,major.y)*.5);
+    let tick=max(cross.x*step(cell.y,.055),cross.y*step(cell.x,.055));
+    surface.color=mix(m.color,vec3f(.032,.09,.17),max(ink,.72*tick)*(1.-smoothstep(10.,32.,ctx.distance)));
+    surface.specScale=.12;
   }
-  return result;
+  return surface;
 }`
 
 async function bytes(file:string){
@@ -54,28 +32,17 @@ async function bytes(file:string){
   return new Uint8Array(await assetBytes(response))
 }
 
-export type Mode=Kind|'demo'
-export const views={
-  shoulder:{yaw:Math.PI,pitch:0},
-  audience:{yaw:-.81,pitch:-.22},
-  side:{yaw:-Math.PI/2,pitch:-.235},
-  front:{yaw:0,pitch:-.235},
-  rear:{yaw:Math.PI,pitch:-.235},
-  overview:{yaw:Math.PI-.46,pitch:-.91}
-}
-
 export async function studio(canvas:HTMLCanvasElement){
-  const actors=await Promise.all((['male','female'] as const).map(async kind=>{
+  async function actor(kind:Kind){
     const rig=createCharacter(kind)
-    const {skeleton,mesh,draw,update,model}=rig
     const [pack,table]=await Promise.all([bytes(kind+'.bin'),bytes(kind+'.bmm')])
-    const library=loadLibrary(skeleton,pack,table)
-    return {kind,mesh,draw,update,model,controller:createController(rig,library)}
-  }))
+    return {...rig,controller:createController(rig,loadLibrary(rig.skeleton,pack,table))}
+  }
+  const [male,female]=await Promise.all([actor('male'),actor('female')])
+  const actors={male,female}
   const props=registerMeshes(weapons.map(propSource))
   const draws=weapons.map(id=>propDraw(props[id]))
-  const meshes={...props,...Object.fromEntries(actors.map(({mesh})=>[mesh.id,mesh]))}
-  const transientLights:TransientLight[]=[]
+  const meshes={...props,[male.mesh.id]:male.mesh,[female.mesh.id]:female.mesh}
   const renderer=await createRenderer({
     canvas,meshes,surfaceShader,validatePlacements:true,
     graphics:{resolution:'native',dynamicResolution:false,volumetrics:false,reflectionIntensity:0,ssao:true,contact:true},
@@ -83,99 +50,69 @@ export async function studio(canvas:HTMLCanvasElement){
   })
   const floor:Draw={id:'track',p:[0,-.05,0],s:[240,.1,240],color:'#9ebad9',roughness:1,tag:1,
     mobility:'movable',deformation:'rigid',castShadow:false}
+  const transientLights:TransientLight[]=[]
   const moving=[floor],scene={geometry},objects=[...geometry]
   const presentation={...defaultPresentation,adaptation:false,temporal:false,bloom:0,clouds:0,fog:0}
   const lighting={direction:312,elevation:62,intensity:.92,fill:1.07}
-  const camera:Camera={p:[0,0,0],yaw:0,pitch:0,fov:.39}
+  const camera:Camera={p:[0,0,0],yaw:0,pitch:0,fov:.52}
+  let active=male,cx=0,cy=0,cz=0,shoulder=0,eye=1.6,boomSmooth=4.8,distSmooth=1
 
-  // Track on the simulation clock, so scrubbing and capture produce exactly
-  // the same camera as interactive playback at any presentation rate.
-  let cx=0,cy=0,cz=0,heading=0,shoulder=0
-  function reset(x=0,z=0,yaw=0){
-    for(const actor of actors)actor.controller.reset(x,z,yaw)
-    cx=x;cy=actors[0].controller.y;cz=z;heading=yaw;shoulder=0
+  function reset(kind:Kind,x=0,z=0,yaw=0){
+    active=actors[kind]
+    active.controller.reset(x,z,yaw)
+    cx=x;cy=active.controller.y;cz=z;shoulder=0;eye=1.6;boomSmooth=4.8;distSmooth=1
   }
-  function setResponsiveness(value:number){
-    for(const actor of actors)actor.controller.responsiveness=value
+  function step(input:MoveInput){
+    const c=active.controller
+    c.step(input)
+    shoulder+=(Number(c.aiming)-shoulder)*.22
+    eye+=(c.pose.translations[3*c.pose.skeleton.index('pelvis')+1]+.63-eye)*.14
+    cx+=(c.x-cx)*.34
+    cy+=(c.y-cy)*.24
+    cz+=(c.z-cz)*.34
   }
-  function step(mode:Mode,input:MoveInput){
-    const driver=actors[mode==='female'?1:0].controller
-    const decision=driver.step(input)
-    if(mode==='demo')actors[1].controller.step(input,decision)
-    shoulder+=(Number(driver.aiming)-shoulder)*.24
-    cx+=(driver.x-cx)*.34
-    cy+=(driver.y-cy)*.24
-    cz+=(driver.z-cz)*.34
-    heading+=(driver.yaw-heading)*.09
-  }
-
-  function render(mode:Mode,view:keyof typeof views,orbit?:typeof views.audience){
-    const {controller:driver,model}=actors[mode==='female'?1:0]
-    const zoom=mode==='demo'||(!orbit&&view!=='shoulder')?0:shoulder
-    const overview=view==='overview'&&zoom<.001
-    const follow=!overview&&view!=='audience'&&(mode==='demo'||!orbit)
-    camera.yaw=(orbit?.yaw??views[view].yaw)-(follow?heading:0)
-    camera.pitch=orbit?.pitch??views[view].pitch
-    if(view==='shoulder'){
-      camera.yaw=Math.PI-driver.aimYaw
-      camera.pitch=driver.pitch
-    }
-    floor.tag=mode==='demo'&&follow?2:1
-    const {front,right,up}=basis(camera)
-    // Keep fixed world lanes for the audience and parallel tracks for follow views.
-    const lane=follow?camera.yaw:views.audience.yaw
+  function render(orbit:{yaw:number,pitch:number,distance?:number},zoom=shoulder,overview=false,profile=false){
+    const {controller:c,model,draw,update}=active
+    update(c.pose)
+    draw.p=[c.x,c.y,c.z]
+    draw.yaw=-c.yaw
+    floor.p=[Math.round(cx),-.05,Math.round(cz)]
     moving.length=1
-    for(const {kind,controller,draw,update} of actors){
-      if(mode!=='demo'&&kind!==mode)continue
-      const {x,y,z,yaw,pose}=controller
-      const offset=mode==='demo'?(kind==='male'?-laneWidth:laneWidth):0
-      update(pose)
-      draw.p=[x+offset*Math.cos(lane),y,z+offset*Math.sin(lane)]
-      draw.yaw=-yaw // Draw uses clockwise yaw, animation rotates around +Y.
-      moving.push(draw)
-    }
-    const a=moving[1].p,b=moving[moving.length-1].p
+    moving.push(draw)
     transientLights.length=0
     for(const [i,id] of weapons.entries()){
-      const draw=draws[i]
-      if(driver.weapon===id){
-        const socket=inHand(model,id)
-        const p=placeProp(draw,props[id],socket,a,driver.yaw)
-        if(driver.flash)transientLights.push({kind:'point',p,color:'#ffb756',range:2.3,intensity:driver.flash*5})
-      }else placeProp(draw,props[id],onTable(id))
-      moving.push(draw)
+      if(c.weapon===id){
+        const p=placeProp(draws[i],props[id],inHand(model,id),draw.p,c.yaw)
+        if(c.flash)transientLights.push({kind:'point',p,color:'#ffb756',range:2.3,intensity:c.flash*5})
+      }else placeProp(draws[i],props[id],onTable(id))
+      moving.push(draws[i])
     }
-    floor.p=[Math.round(cx),-.05,Math.round(cz)]
-    const span=(axis:number[])=>Math.abs((b[0]-a[0])*axis[0]+(b[2]-a[2])*axis[2])
     const aspect=canvas.clientWidth/canvas.clientHeight
-    const height=Math.max(2.7+span(up),(2.12+span(right))/aspect)
-    const distance=height/(2*Math.tan(.39/2))+span(front)/2
+    Object.assign(camera,orbit)
+    const {front,right}=basis(camera)
     if(overview){
-      camera.fov=.72
-      const d=Math.max(43,48/aspect)
+      camera.fov=.78
+      const d=Math.max(42,45/aspect)
       camera.p=[-front[0]*d,-front[1]*d,2-front[2]*d]
     }else{
-      const target=cy+.92+.68*zoom
-      const range=distance+(Math.max(1.34,1.24/aspect)-distance)*zoom
-      // Trace the shoulder offset too, so hugging a wall cannot put the
-      // origin of the main camera ray on the far side of it.
-      const shift=zoom?raycastCamera([cx,target,cz],right,Math.min(.435,.39*aspect)*zoom):0
+      distSmooth+=((orbit.distance??1)-distSmooth)*.18
+      const baseFov=.52
+      const baseDist=Math.max(4.4,3.4/aspect)*distSmooth
+      const target=cy+1.06+(eye-1.06)*zoom
+      const aimDist=Math.max(1.55,1.35/aspect)*Math.min(1.25,Math.max(.65,distSmooth))
+      const range=baseDist+(aimDist-baseDist)*zoom
+      const shift=raycastCamera([cx,target,cz],right,Math.min(.42,.36*aspect)*(.28+.72*zoom))
       const px=cx+right[0]*shift,pz=cz+right[2]*shift
-      let direction=front
-      let boom=raycastCamera([px,target,pz],[-front[0],-front[1],-front[2]],range)
-      // Lift over a wall when shortening the boom alone would crop the actor.
-      if(boom<1.8-zoom*.95){
-        camera.pitch=Math.min(camera.pitch,-Math.atan2(1.1,Math.max(.01,boom*Math.cos(camera.pitch))))
-        direction=basis(camera).front
-        boom=raycastCamera([px,target,pz],[-direction[0],-direction[1],-direction[2]],range)
-      }
-      camera.fov=Math.min(1.5,2*Math.atan(height/(2*Math.max(.01,boom-span(front)/2))))
-      camera.fov+=(.78-camera.fov)*zoom
-      camera.p=[px-direction[0]*boom,target-direction[1]*boom,pz-direction[2]*boom]
+      const hit=raycastCamera([px,target,pz],[-front[0],-front[1],-front[2]],range)
+      // Gentle damped collision pull-in: never hijack pitch or warp FOV into fisheye.
+      const desired=Math.max(.85,hit<range?hit-.15:range)
+      boomSmooth+=(desired-boomSmooth)*(desired<boomSmooth?.28:.10)
+      camera.fov=baseFov+(.68-baseFov)*zoom
+      camera.p=[px-front[0]*boomSmooth,target-front[1]*boomSmooth,pz-front[2]*boomSmooth]
     }
     objects.length=geometry.length
     objects.push(...moving)
-    renderer.draw({camera,objects,moving,scene,lighting,presentation,transientLights})
+    renderer.draw({profile,camera,objects,moving,scene,lighting,presentation,transientLights})
   }
-  return {actors,render,step,reset,setResponsiveness,get heading(){return heading}}
+  return {reset,step,render,renderer,get controller(){return active.controller}}
 }

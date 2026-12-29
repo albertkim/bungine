@@ -1,150 +1,143 @@
-import {controls} from './controls.ts'
-import type {MoveInput} from './controller.ts'
-import {demo,duration} from './demo.ts'
-import {studio,views,type Mode} from './studio.ts'
+import {controls,type OrbitCamera} from './controls.ts'
+import type {Kind} from './rig.ts'
+import type {PostureKey,PostureProfile} from './posture.ts'
+import {studio} from './studio.ts'
 
-const capture=new URLSearchParams(location.search).has('capture')
-document.body.classList.toggle('capture',capture)
 const status=document.querySelector('p')!
+const button=(id:string)=>document.querySelector<HTMLButtonElement>('#'+id)!
+const views={
+  rear:{yaw:Math.PI,pitch:-.18,distance:1},front:{yaw:0,pitch:-.18,distance:1},
+  side:{yaw:-Math.PI/2,pitch:-.18,distance:1},overview:{yaw:Math.PI-.46,pitch:-.91,distance:1}
+}
 
 async function start(){
   const canvas=document.querySelector('canvas')!
   const scene=await studio(canvas)
-  const reticle=document.getElementById('reticle')!
-  const weapons=document.querySelectorAll('#weapons button')
-  function updateHud(visible:Mode){
-    const actor=scene.actors[visible==='female'?1:0].controller
-    reticle.hidden=!actor.aiming||actor.weapon!=='carbine'
-    for(const button of weapons)button.setAttribute('aria-pressed',String(button.id===actor.weapon))
-  }
-  let tick=0
-  // Centre the recorded 11 × 16 m path, leaving both lanes clear.
-  const demoStart={x:-5.5,z:3.85,yaw:0}
-  let startPoint=demoStart,driver:Mode='demo'
-  function rewind(){
-    tick=0
-    scene.reset(startPoint.x,startPoint.z,startPoint.yaw)
-  }
-  function seek(target:number,inputs?:readonly MoveInput[]){
-    if(target<tick)rewind()
-    while(tick<target){
-      scene.step(driver,inputs?inputs[tick]:demo(tick))
-      tick++
-    }
-  }
   status.hidden=true
-  if(capture){
-    rewind()
-    let inputs:readonly MoveInput[]|undefined
-    function trajectory(samples?:readonly MoveInput[],start=demoStart,actor:Mode='demo'){
-      inputs=samples
-      startPoint=start
-      driver=actor
-      rewind()
-    }
-    function frame(target:number,view:keyof typeof views,visible:Mode='demo'){
-      if(!Number.isInteger(target)||target<0||target>(inputs?.length??duration))throw RangeError('Invalid frame')
-      if(!Object.hasOwn(views,view))throw RangeError('Invalid view')
-      if(visible!=='demo'&&!scene.actors.some(actor=>actor.kind===visible))throw RangeError('Invalid mode')
-      seek(target,inputs)
-      scene.render(visible,view)
-      updateHud(visible)
-    }
-    Object.assign(window,{studio:{duration,frame,trajectory,responsiveness:(v:number)=>scene.setResponsiveness(v)}})
+  if(new URLSearchParams(location.search).has('capture')){
+    document.body.classList.add('capture')
+    Object.assign(window,{studio:scene})
     return
   }
-
-  const labels=document.querySelectorAll<HTMLOutputElement>('figcaption output')
-  const pause=document.querySelector<HTMLButtonElement>('#pause')!
-  const slider=document.querySelector<HTMLInputElement>('#frame')!
-  const feel=document.querySelector<HTMLInputElement>('#feel')!
-  const feelValue=document.querySelector<HTMLOutputElement>('#feel-value')!
-  const speed=document.querySelector<HTMLSelectElement>('#speed')!
-  const clock=document.querySelector('time')!
-  const buttons=document.querySelectorAll('#modes button')
-  const camera={...views.audience}
+  const camera:OrbitCamera={...views.rear}
   const view=document.querySelector<HTMLSelectElement>('#view')!
-  let preset:keyof typeof views='audience'
-  let mode:Mode='demo',paused=false,character:Mode='male'
-  function updateFeel(){
-    const pct=feel.valueAsNumber
-    scene.setResponsiveness(pct/100)
-    const tag=pct<25?'Grounded':pct<75?'Balanced':'Snappy'
-    feelValue.value=tag+' '+pct+'%'
+  const feel=document.querySelector<HTMLInputElement>('#feel')!
+  const value=document.querySelector<HTMLOutputElement>('#feel-value')!
+  const label=document.querySelector<HTMLOutputElement>('figcaption output')!
+  const paces=document.querySelectorAll('#paces button')
+  const weapons=document.querySelectorAll('#weapons button')
+  const reticle=document.getElementById('reticle')!
+  const tuner=document.getElementById('tuner')!
+  const tunerTitle=document.getElementById('tuner-title')!
+  const knobs=[...tuner.querySelectorAll<HTMLInputElement>('input[data-knob]')]
+  let kind:Kind='male',paused=false,crouch=false,tunerWeapon:PostureKey='unarmed'
+  const knobFormat=(k:keyof PostureProfile,v:number)=>
+    k.endsWith('Deg')?Math.round(v)+'°':k==='speedScale'?v.toFixed(2)+'×':k==='runStanceHold'?Math.round(v*100)+'%':Math.round(v*100)+'cm'
+  function syncTuner(weapon:PostureKey){
+    tunerWeapon=weapon
+    const p=scene.controller.posture.profiles[weapon]
+    tunerTitle.textContent=weapon[0].toUpperCase()+weapon.slice(1)+' Stance'
+    for(const input of knobs){
+      const key=input.dataset.knob as keyof PostureProfile
+      input.value=String(p[key])
+      input.nextElementSibling!.textContent=knobFormat(key,p[key])
+    }
   }
-  feel.oninput=updateFeel
-  updateFeel()
-  function setView(name:keyof typeof views){
-    preset=name
-    view.value=name
-    Object.assign(camera,views[name])
-    if(mode!=='demo'&&name!=='audience'&&name!=='overview')camera.yaw-=scene.heading
+  for(const input of knobs){
+    input.oninput=()=>{
+      const key=input.dataset.knob as keyof PostureProfile
+      const val=input.valueAsNumber
+      scene.controller.posture.profiles[tunerWeapon][key]=val
+      input.nextElementSibling!.textContent=knobFormat(key,val)
+    }
+    input.onkeydown=e=>{if(e.key.startsWith('Arrow'))e.stopPropagation()}
   }
-  view.onchange=()=>{
-    if(view.value==='audience'||view.value==='rear'||view.value==='side'||view.value==='front'||view.value==='overview')setView(view.value)
+  tuner.addEventListener('pointerdown',e=>e.stopPropagation())
+  tuner.addEventListener('wheel',e=>e.stopPropagation())
+  button('stance').onclick=()=>{
+    tuner.hidden=!tuner.hidden
+    button('stance').setAttribute('aria-pressed',String(!tuner.hidden))
+    if(!tuner.hidden)syncTuner(scene.controller.weapon)
   }
-  slider.max=String(duration)
+  button('tuner-reset').onclick=()=>{
+    scene.controller.posture.resetPreset(tunerWeapon)
+    syncTuner(tunerWeapon)
+  }
   function toggle(){
     paused=!paused
-    pause.textContent=paused?'Resume':'Pause'
+    button('pause').textContent=paused?'Resume':'Pause'
+  }
+  function setCrouch(next:boolean){
+    crouch=next
+    button('crouch').setAttribute('aria-pressed',String(next))
+  }
+  function setFeel(){
+    const n=feel.valueAsNumber
+    scene.controller.responsiveness=n/100
+    value.value=(n<25?'Grounded ':n>75?'Snappy ':'Balanced ')+n+'%'
   }
   function reset(){
-    startPoint=mode==='demo'?demoStart:{x:0,z:0,yaw:0}
-    rewind()
-    controlsState.clear()
-    setView(mode==='demo'?'audience':'rear')
+    scene.reset(kind)
+    setFeel()
+    setCrouch(false)
+    inputs.clear()
+    view.value='rear'
+    Object.assign(camera,views.rear)
     if(paused)toggle()
   }
-  function select(next:Mode,takeOver=false){
-    mode=next
-    if(mode!=='demo')character=mode
-    for(const button of buttons)button.setAttribute('aria-pressed',String(button.id===mode))
-    for(const [i,{kind}] of scene.actors.entries())labels[i].parentElement!.hidden=mode!=='demo'&&kind!==mode
-    canvas.ariaLabel=mode==='demo'?'Male and female characters side by side':mode+' character'
-    speed.hidden=slider.hidden=mode!=='demo'
-    document.getElementById('touch')!.hidden=mode==='demo'
-    if(!takeOver)reset()
-    else{
-      if(preset!=='audience'&&preset!=='overview')camera.yaw-=scene.heading
-      if(paused)toggle()
+  function switchActor(next:Kind){
+    const {x,z,yaw}=scene.controller
+    kind=next
+    scene.reset(kind,x,z,yaw)
+    setFeel()
+    for(const b of document.querySelectorAll('#modes button'))b.setAttribute('aria-pressed',String(b.id===kind))
+    canvas.ariaLabel=kind+' character on the motion course'
+    document.querySelector('strong')!.textContent=kind==='male'?'Male · Trainers':'Female · Heels'
+  }
+  const inputs=controls(document.querySelector('main')!,camera,toggle,reset,()=>{})
+  button('male').onclick=()=>switchActor('male')
+  button('female').onclick=()=>switchActor('female')
+  button('pause').onclick=toggle
+  button('reset').onclick=reset
+  button('crouch').onclick=()=>setCrouch(!crouch)
+  window.addEventListener('keydown',e=>{
+    if(e.code==='KeyC'&&!e.repeat&&!e.ctrlKey&&!e.metaKey)setCrouch(!crouch)
+  })
+  view.onchange=()=>{
+    const preset=view.value
+    if(preset==='rear'||preset==='front'||preset==='side'||preset==='overview'){
+      Object.assign(camera,views[preset])
+      if(preset!=='overview')camera.yaw-=scene.controller.yaw
     }
   }
-  const controlsState=controls(document.querySelector('main')!,camera,toggle,reset,()=>{
-    if(mode==='demo')select(character,true)
-  })
-  for(const option of ['demo','male','female'] as const){
-    document.getElementById(option)!.onclick=()=>select(option)
-  }
-  pause.onclick=toggle
-  document.getElementById('reset')!.onclick=reset
-  slider.oninput=()=>{
-    if(!paused)toggle()
-    seek(slider.valueAsNumber)
-  }
-  select('demo')
+  feel.oninput=setFeel
+  feel.onkeydown=e=>{if(e.key.startsWith('Arrow'))e.stopPropagation()}
+  switchActor('male')
+  reset()
   let last=performance.now(),accumulator=0
   function animate(now:number){
-    const rate=mode==='demo'?Number(speed.value):1
-    accumulator+=paused?0:Math.min((now-last)*.06,6)*rate
+    accumulator+=paused?0:Math.min((now-last)*.06,6)
     last=now
     while(accumulator>=1){
-      if(preset==='overview'&&controlsState.aiming())setView('rear')
-      const input=controlsState.input()
-      if(mode==='demo'&&tick===duration)rewind()
-      scene.step(mode,mode==='demo'?demo(tick):input)
-      tick++
+      if(inputs.aiming()&&view.value==='overview'){
+        view.value='rear'
+        Object.assign(camera,views.rear)
+      }
+      const input=inputs.input()
+      if(button(input.gait).ariaPressed!=='true'){
+        for(const pace of paces)pace.ariaPressed=String(pace.id===input.gait)
+      }
+      if(crouch)input.facingYaw=Math.PI-camera.yaw
+      scene.step({...input,crouch})
       accumulator--
     }
-    scene.render(mode,preset,camera)
-    updateHud(mode)
-    for(const [i,{kind,controller}] of scene.actors.entries()){
-      if(mode!=='demo'&&mode!==kind)continue
-      const {take,speed}=controller
-      const label=(controller.action??take.clip.name).replace('Fwd','').replace(/([A-Z])/g,' $1').replace(/(90|180)/,' $1°')
-      labels[i].value=label+' · '+speed.toFixed(2)+' m/s'
-    }
-    slider.value=String(tick)
-    clock.textContent=(tick/60).toFixed(2)+' s'+(mode==='demo'?' / '+(duration/60).toFixed(2)+' s':'')
+    scene.render(camera,undefined,view.value==='overview')
+    const c=scene.controller
+    if(c.weapon!==tunerWeapon)syncTuner(c.weapon)
+    reticle.hidden=!c.aiming||c.weapon!=='carbine'
+    for(const b of weapons)b.setAttribute('aria-pressed',String(b.id===c.weapon))
+    const name=c.action??c.take.clip.name
+    label.value=name.replace(/([A-Z])/g,' $1')+' · '+c.speed.toFixed(2)+' m/s'
     requestAnimationFrame(animate)
   }
   requestAnimationFrame(animate)

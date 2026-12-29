@@ -4,7 +4,7 @@ import type {Vec3} from '@bungine/renderer/animation'
 type Surface={height:number,normal:Vec3,kind:'flat'|'slope'|'stairs'|'deck'}
 type Block={
   left:number,right:number,start:number,end:number,top:number,grade:number,
-  normal:Vec3,kind:'slope'|'stairs'|'deck',action?:'vault'|'clamber'
+  normal:Vec3,kind:'slope'|'stairs'|'deck'
 }
 const up:Vec3=[0,1,0]
 const yard:Surface={height:0,normal:up,kind:'flat'}
@@ -18,18 +18,18 @@ function box(id:string,p:V,s:V,color:string,grid=false){
   geometry.push(draw)
   return draw
 }
-function block(x:number,width:number,start:number,end:number,top:number,kind:Block['kind'],action?:Block['action']):Block{
+function block(x:number,width:number,start:number,end:number,top:number,kind:Block['kind']):Block{
   const grade=kind==='deck'?0:top/(end-start)
   const length=Math.hypot(1,grade)
-  const b:Block={left:x-width/2,right:x+width/2,start,end,top,kind,grade,action,
+  const b:Block={left:x-width/2,right:x+width/2,start,end,top,kind,grade,
     normal:grade?[0,1/length,-grade/length]:up}
   blocks.push(b)
   if(kind!=='stairs')solids.push(b)
   return b
 }
 
-function deck(id:string,x:number,z:number,width:number,depth:number,h:number,color:string,action?:Block['action']){
-  block(x,width,z,z+depth,h,'deck',action)
+function deck(id:string,x:number,z:number,width:number,depth:number,h:number,color:string){
+  block(x,width,z,z+depth,h,'deck')
   const mid=z+depth/2
   box(id+'-base',[x,(h-.13)/2,mid],[width,h-.13,depth],concrete)
   box(id+'-reveal',[x,h-.11,mid],[width,.04,depth],trim)
@@ -63,9 +63,9 @@ for(let i=0;i<count;i++){
 }
 block(0,4,stair.end,entry+count*tread,stair.top,'deck')
 deck('stair-deck',0,entry+count*tread,4,4,stair.top,'#9ec9ed')
-deck('vault',0,-11,3,.45,.9,'#ffae50','vault')
-deck('waist',-12,-5,4,3,1.1,'#73c6c0','clamber')
-deck('chest',-12,2,4,3,1.5,'#edab65','clamber')
+deck('vault',0,-11,3,.45,.9,'#ffae50')
+deck('waist',-12,-5,4,3,1.1,'#73c6c0')
+deck('chest',-12,2,4,3,1.5,'#edab65')
 export const pedestal={x:11.5,y:.85,z:-.45,width:1.65,depth:.9}
 deck('pedestal',pedestal.x,pedestal.z,pedestal.width,pedestal.depth,pedestal.y,'#c2d8ed')
 
@@ -107,28 +107,6 @@ export function resolveCapsule(x:number,y:number,z:number,radius:number,height:n
 }
 
 export const capsuleRadius=.28
-export function probeLedge(x:number,y:number,z:number,yaw:number){
-  const dx=Math.sin(yaw),dz=Math.cos(yaw),radius=capsuleRadius
-  for(const b of blocks){
-    const h=b.top-y
-    if(!b.action||(b.action==='vault'?Math.abs(h-.9)>.08:h<.95||h>1.65))continue
-    const side=Math.abs(dx)>Math.abs(dz)
-    if(side&&b.action==='vault')continue // The long axis is not a low hurdle.
-    const dist=side?((dx>0?b.left:b.right)-x)/dx:((dz>0?b.start:b.end)-z)/dz
-    if(dist<0||dist>1.2)continue
-    const ex=x+dx*dist,ez=z+dz*dist
-    if(side?ez<b.start+radius||ez>b.end-radius:ex<b.left+radius||ex>b.right-radius)continue
-    const nx=side?-Math.sign(dx):0,nz=side?0:-Math.sign(dz)
-    const depth=side?b.right-b.left:b.end-b.start
-    // Test body clearance over the lip and at the landing on the far side.
-    const travel=b.action==='vault'?depth+radius:radius
-    const tx=ex-nx*travel,tz=ez-nz*travel
-    const clear=blocks.every(other=>other===b||other.top<=b.top||
-      tx+radius<=other.left||tx-radius>=other.right||tz+radius<=other.start||tz-radius>=other.end)
-    if(clear)return {kind:b.action,depth,edge:[ex,b.top,ez] as Vec3,height:b.top,normal:[nx,0,nz] as Vec3,clear}
-  }
-  return null
-}
 
 // Clip the boom against each solid's X/Z slabs, floor and inclined top.
 // Expand by a small near-plane margin, including along shallow grazing rays.

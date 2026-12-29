@@ -3,8 +3,8 @@ import {blend as blendPose,copyPose,createPose,forwardKinematics,type Pose} from
 import {applyJointLimits} from '@bungine/renderer/animation/limits'
 import {createContactLock} from '@bungine/renderer/animation/contacts'
 import {createLimbSolver,pelvisOffset,pivotContact,softenReach,transportPole} from '@bungine/renderer/animation/ik'
-import {sampleFootSurface} from '../locomotion/course.ts'
-import type {createRig} from '../locomotion/rig.ts'
+import {sampleFootSurface} from './course.ts'
+import type {createRig} from './rig.ts'
 
 type Rig=ReturnType<typeof createRig>
 const clamp=(a:number,max:number)=>MathUtils.clamp(a,-max,max)
@@ -138,9 +138,6 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
       roll.copy(pivot).applyAxisAngle(pitchAxis,pitch).sub(pivot).applyAxisAngle(up,heading)
       target.copy(end)
       const side=i===0?1:-1
-      const marginX=.072*(1-MathUtils.smoothstep(Math.abs(end.z),.22,.48))
-      const lateralOffset=side*end.x-marginX
-      target.x=side*(marginX+.5*(lateralOffset+Math.hypot(lateralOffset,.025)))
       // Seed the first footprint under the already pitched forefoot.
       // A descending toe landing may be far ahead of the flat heel.
       const arriving=!lock.state.planted&&foot.lastPitch>0&&pose.curves[i]>.5
@@ -161,11 +158,13 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
         const lateral=side*((px-x)*c-(pz-z)*s)
         const stretch=Math.hypot(point.x-px,point.z-pz)
         const reach=Math.hypot(origin.x-px,origin.z-pz)
-        // Let each foot find its new spot as the crouch settles. Release
-        // turning feet before the lock runs out of twist compliance.
+        // Let each foot find its new spot as the crouch settles. Allow real crossover
+        // steps during lateral strafes instead of killing the lock at the centerline.
         const lowStance=pose.translations[3*pelvis+1]<skeleton.rest.translations[3*pelvis+1]-.16
-        const strideLimit=distance<.055?(lowStance?.025:.12):.31
-        if(lateral<.006||stretch>strideLimit||reach>.64||Math.abs(lock.state.headingDelta)>.37)pose.curves[i]=0
+        const strideLimit=distance<.055?(lowStance?.025:.12):.34
+        const localSideSpeed=Math.abs(vx*c-vz*s)
+        const minLateral=localSideSpeed>.35?-.65:-.14
+        if(lateral<minLateral||stretch>strideLimit||reach>.68)pose.curves[i]=0
       }
       if(!held&&(foot.unloaded>0||foot.awaitSwing||weight===1&&(lift>.012||angle-pitch>.14)))pose.curves[i]=0
       const signal=pose.curves[i]>.5
@@ -209,10 +208,12 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
           rotation.multiply(q.setFromAxisAngle(pitchAxis,pitch))
           pose.rotations.set(skeleton.rest.rotations.subarray(4*tip,4*tip+4),4*tip)
         }
-        // Keep the anchor through the roll. Fade the correction when
-        // even the toe can no longer support a comfortable knee angle.
+        // Keep the anchor through the roll. Only release the contact when the
+        // foot is genuinely trailing past full leg extension (after pelvis drop slack),
+        // never dropping a fresh or mid-stance plant early into a sideways slide.
         const reach=start.distanceTo(planted)/length
-        support.weight*=1-MathUtils.smoothstep(reach,.94,.996)
+        const trailing=planted.z<-.08
+        if(trailing)support.weight*=1-MathUtils.smoothstep(reach,.985,1.02)
         if(!support.weight){
           // Finish this roll before carrying the solved offset into swing.
           lock.reset()

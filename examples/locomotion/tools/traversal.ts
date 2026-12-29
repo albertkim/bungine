@@ -4,7 +4,6 @@ import {createLimbSolver} from '@bungine/renderer/animation/ik'
 import {applyJointLimits} from '@bungine/renderer/animation/limits'
 import {clipFromPoses} from '../../../pipeline/animation-clips/src/index.ts'
 import type {createRig} from '../rig.ts'
-import type {Take} from '../library.ts'
 
 // Keys are on the 60 Hz game clock. Slopes are degrees or metres per frame.
 // A fourth number breaks the outgoing tangent (a plant can stop in one frame).
@@ -507,7 +506,7 @@ function clamber({f,body,joint,leg,hand,pumps,curve:c}:Frame,high:boolean){
 }
 
 export function traversal(rig:Rig){
-  function take(name:string,length:number,animate:(sample:Frame)=>void,gait:Take['gait']){
+  function take(name:string,length:number,animate:(sample:Frame)=>void,gait:'idle'|'walk'|'run'|'sprint'){
     const samples:Pose[]=[]
     for(let i=0;i<=4*length;i++){
       const sample=frame(rig,i/4)
@@ -516,7 +515,7 @@ export function traversal(rig:Rig){
       samples.push(sample.pose)
     }
     const clip=clipFromPoses(rig.skeleton,name,samples,240)
-    const metadata:Omit<Take,'clip'|'loop'>={family:'traversal',gait,lead:-1,angle:0,speed:0,offset:0}
+    const metadata={family:'traversal',gait,lead:-1,angle:0,speed:0,offset:0}
     return {clip,loop:false,metadata}
   }
   return [

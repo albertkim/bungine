@@ -1,15 +1,131 @@
 import {Euler,Matrix4,MathUtils,Quaternion,Vector3} from 'three'
-import {blend as blendPose,copyPose,createPose,forwardKinematics,type Pose} from '@bungine/renderer/animation'
+import {blend as blendPose,copyPose,createPose,forwardKinematics,type Pose,type Vec3} from '@bungine/renderer/animation'
 import {createInteraction} from '@bungine/renderer/animation/interactions'
 import {createMotionWarp} from '@bungine/renderer/animation/warping'
-import {capsuleRadius,type probeLedge} from '../locomotion/course.ts'
+import {capsuleRadius,sampleRootGround} from './course.ts'
 import type {Take} from './library.ts'
 
 const dt=1/60,up=new Vector3(0,1,0),pitchAxis=new Vector3(1,0,0)
 const position=(pose:Pose,bone:number)=>new Vector3().fromArray(pose.translations,3*bone)
 const wrap=(a:number)=>Math.atan2(Math.sin(a),Math.cos(a))
 const clamp=(a:number,max:number)=>MathUtils.clamp(a,-max,max)
-export type Obstacle=NonNullable<ReturnType<typeof probeLedge>>
+
+export type Obstacle={
+  kind:'vault'|'clamber'
+  depth:number
+  edge:Vec3
+  height:number
+  landY:number
+  normal:Vec3
+  clear:boolean
+}
+
+const rayAngles=[0,-.28,.28]
+const probeSurface=(x:number,z:number,refY:number)=>sampleRootGround(x,z,refY+2.2).height
+
+// Generic surface-based ledge prober: works on any solid surface too high to
+// jump onto (including stairs sides, ramp sides/decks, pedestal, and blocks)
+// and scales trigger reach to jumping distance.
+export function probeLedge(
+  x:number,y:number,z:number,yaw:number,
+  speed=0,dirX=Math.sin(yaw),dirZ=Math.cos(yaw),airborne=false
+):Obstacle|null{
+  const dirLen=Math.hypot(dirX,dirZ)
+  const baseX=dirLen>.05?dirX/dirLen:Math.sin(yaw)
+  const baseZ=dirLen>.05?dirZ/dirLen:Math.cos(yaw)
+  const maxDist=airborne
+    ?MathUtils.clamp(1.25+speed*.14,1.25,1.9)
+    :MathUtils.clamp(2.15+speed*.32,2.15,3.8)
+  const minH=airborne?.32:.72
+  const maxH=airborne?1.75:1.95
+  const floorHere=sampleRootGround(x,z,y).height
+  const step=.06
+  let best:Obstacle|null=null,bestScore=Infinity
+
+  for(let r=0;r<rayAngles.length;r++){
+    const a=rayAngles[r],ca=Math.cos(a),sa=Math.sin(a)
+    const rdx=baseX*ca-baseZ*sa,rdz=baseX*sa+baseZ*ca
+    let prevH=probeSurface(x,z,y)
+    let blocked=false
+    for(let d=step;d<=maxDist;d+=step){
+      const px=x+rdx*d,pz=z+rdz*d
+      const hSurf=probeSurface(px,pz,y)
+      const rise=hSurf-prevH
+      const relH=hSurf-y
+      if(rise>=.45){
+        if(relH<minH||relH>maxH||(airborne&&hSurf-floorHere<.72)){blocked=true;break}
+        // Binary search exact edge position along the ray.
+        let lo=d-step,hi=d
+        for(let i=0;i<6;i++){
+          const mid=(lo+hi)*.5
+          if(probeSurface(x+rdx*mid,z+rdz*mid,y)-prevH>=.45)hi=mid
+          else lo=mid
+        }
+        const edgeDist=hi
+        const ex=x+rdx*edgeDist,ez=z+rdz*edgeDist
+        const lipY=probeSurface(ex+rdx*.02,ez+rdz*.02,y)
+        // Estimate outward wall normal from an 8-point height ring around the edge.
+        let gx=0,gz=0
+        for(let k=0;k<8;k++){
+          const ang=k*Math.PI/4,ox=Math.cos(ang),oz=Math.sin(ang)
+          if(probeSurface(ex+ox*.10,ez+oz*.10,y)>=lipY-.32){gx+=ox;gz+=oz}
+        }
+        const gLen=Math.hypot(gx,gz)
+        if(gLen<.1){blocked=true;break}
+        const nx=-gx/gLen,nz=-gz/gLen
+        if(nx*rdx+nz*rdz>-.35){blocked=true;break}
+        // Ensure solid shoulder-width edge support so we never grab off a corner.
+        const tx=-nz,tz=nx
+        const leftH=probeSurface(ex+tx*.22-nx*.14,ez+tz*.22-nz*.14,y)
+        const rightH=probeSurface(ex-tx*.22-nx*.14,ez-tz*.22-nz*.14,y)
+        if(Math.abs(leftH-lipY)>.30||Math.abs(rightH-lipY)>.30){blocked=true;break}
+        // Measure obstacle depth inward to distinguish thin vaults from clambers.
+        let depth=1.15
+        for(let w=.10;w<=1.10;w+=.10){
+          if(probeSurface(ex-nx*w,ez-nz*w,y)<lipY-.35){
+            depth=w-.05
+            break
+          }
+        }
+        const canVault=depth<=.65&&relH>=.72&&relH<=1.06
+        let kind:'vault'|'clamber'=canVault?'vault':'clamber'
+        let landY=lipY
+        if(kind==='vault'){
+          const farDist=depth+capsuleRadius+.32
+          const farH=probeSurface(ex-nx*farDist,ez-nz*farDist,y)
+          if(farH>lipY-.25||Math.abs(farH-floorHere)>.60){
+            kind='clamber'
+          }else{
+            landY=farH
+          }
+        }
+        if(kind==='clamber'){
+          const inset=capsuleRadius+.24
+          const topH=probeSurface(ex-nx*inset,ez-nz*inset,y)
+          if(Math.abs(topH-lipY)>.35){blocked=true;break}
+          // Check headroom / no taller wall right behind the landing spot.
+          const deepH=probeSurface(ex-nx*(inset+.35),ez-nz*(inset+.35),y)
+          if(deepH>topH+.45){blocked=true;break}
+          landY=topH
+        }
+        const score=edgeDist+(r===0?0:.18)
+        if(score<bestScore){
+          bestScore=score
+          best={kind,depth,edge:[ex,lipY,ez],height:landY,landY,normal:[nx,0,nz],clear:true}
+        }
+        break
+      }
+      if(hSurf>y+.45&&rise<.45){
+        // Gently climbing a ramp or front of stairs, keep tracking surface height.
+        prevH=hSurf
+      }else{
+        prevH=hSurf
+      }
+      if(blocked)break
+    }
+  }
+  return best
+}
 
 export function createCrossing(pose:Pose){
   const {skeleton}=pose
@@ -20,7 +136,7 @@ export function createCrossing(pose:Pose){
     s:side==='left'?1:-1,clavicle:4*skeleton.index(side+'Clavicle'),
     solve:createInteraction(skeleton,[side+'Shoulder',side+'Elbow',side+'Wrist']).solve
   }))
-  return (ledge:Obstacle,take:Take,x:number,y:number,z:number,yaw:number)=>{
+  return (ledge:Obstacle,take:Take,x:number,y:number,z:number,yaw:number,speed=0,airborne=false)=>{
     const vault=ledge.kind==='vault'
     const origin={x,y,z,yaw},[nx,,nz]=ledge.normal,[ex,top,ez]=ledge.edge
     const facing=yaw+wrap(Math.atan2(-nx,-nz)-yaw)
@@ -40,7 +156,19 @@ export function createCrossing(pose:Pose){
     const align=createMotionWarp(0,approach,entry,{x:ex-nx*offset,y:entry.y,z:ez-nz*offset,yaw:facing})
     const clearance=ledge.depth+capsuleRadius+.29
     const settle=vault?createMotionWarp(29,41,align(41,path(41)),
-      {x:ex-nx*clearance,y:origin.y,z:ez-nz*clearance,yaw:facing}):undefined
+      {x:ex-nx*clearance,y:ledge.landY,z:ez-nz*clearance,yaw:facing}):undefined
+    // Smoothly warp clamber vertical climb so any ledge height (0.72..1.95 m)
+    // lands exactly on the target surface instead of floating or sinking.
+    const clipRise=path(take.ticks).y-origin.y
+    const deltaY=vault?0:(ledge.height-origin.y)-clipRise
+    const vaultLift=vault?Math.max(0,(top-origin.y)-.9):0
+    // For far-range triggers, slow the approach slightly and add a clean
+    // athletic hop arc so the character leaps onto the lip instead of zipping.
+    const extraGap=Math.max(0,gap-distance)
+    const targetSpeed=Math.max(3.6,speed+.8)
+    const naturalApproach=extraGap>0?(extraGap/targetSpeed)/dt:0
+    const approachRate=extraGap>.25?MathUtils.clamp(plant/(plant+naturalApproach*.65),.48,1):1
+    const hopHeight=airborne?0:MathUtils.clamp(extraGap*.16,0,.32)
     // Sweep the unloaded knee out around the lip before bringing the
     // trailing foot up. Keep the supporting leg and hand sockets independent.
     function clearLip(tick:number,target:Pose){
@@ -107,14 +235,20 @@ export function createCrossing(pose:Pose){
         blendPose(freeArm,pose,weight,pose)
       }
     }
-    return {vault,support,clearLip,advance(frame:number){
+    return {vault,support,clearLip,
+      rate(frame:number){return frame<plant?approachRate:1},
+      advance(frame:number){
       const aligned=align(frame,path(frame))
+      if(hopHeight>0&&frame<plant){
+        aligned.y+=hopHeight*Math.sin(Math.PI*MathUtils.clamp(frame/plant,0,1))
+      }
       if(settle){
         const root=settle(frame,aligned)
         // Keep the far heel off the cap until the free foot has crossed.
-        root.y+=.075*MathUtils.smoothstep(frame,10,18)*(1-MathUtils.smoothstep(frame,24,35))
+        root.y+=(.075+vaultLift)*MathUtils.smoothstep(frame,10,18)*(1-MathUtils.smoothstep(frame,24,35))
         return root
       }
+      aligned.y+=deltaY*MathUtils.smoothstep(frame,10,62)
       // Leave room for the drive knee and shoe until both clear the wall.
       const space=.10*MathUtils.smoothstep(frame,10,19)*(1-MathUtils.smoothstep(frame,44,53))
       aligned.x+=nx*space

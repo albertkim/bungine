@@ -6,7 +6,9 @@ const keys=new Map([
 ])
 const paces: Gait[]=['walk','run','sprint']
 
-export function controls(stage:HTMLElement,camera:{yaw:number,pitch:number},toggle:()=>void,reset:()=>void,play:()=>void){
+export type OrbitCamera={yaw:number,pitch:number,distance:number}
+
+export function controls(stage:HTMLElement,camera:OrbitCamera,toggle:()=>void,reset:()=>void,play:()=>void){
   const held=new Set<string>()
   const touch=document.getElementById('touch')!
   const buttons=paces.map(gait=>document.getElementById(gait)!)
@@ -91,6 +93,11 @@ export function controls(stage:HTMLElement,camera:{yaw:number,pitch:number},togg
   }
   touch.onpointerup=touch.onpointercancel=touch.onlostpointercapture=()=>held.delete('touch')
   stage.oncontextmenu=event=>event.preventDefault()
+  stage.addEventListener('wheel',event=>{
+    event.preventDefault()
+    const scale=Math.exp(event.deltaY*.0012)
+    camera.distance=Math.max(.45,Math.min(2.2,camera.distance*scale))
+  },{passive:false})
   stage.onpointerdown=event=>{
     if(event.button===2){
       play()
@@ -106,24 +113,21 @@ export function controls(stage:HTMLElement,camera:{yaw:number,pitch:number},togg
     const dx=orbit?event.clientX-orbit.clientX:event.movementX
     const dy=orbit?event.clientY-orbit.clientY:event.movementY
     drag+=Math.hypot(dx,dy)
-    if(aiming()){
-      camera.yaw+=dx*.005
-      camera.pitch-=dy*.004
-      updateAim()
-    }else{
-      camera.yaw-=dx*.008
-      camera.pitch=Math.max(-1.15,Math.min(.61,camera.pitch+dy*.005))
-    }
+    // Consistent game-style mouselook whether aiming or orbiting freely.
+    const sensX=aiming()?.005:.0065
+    const sensY=aiming()?.004:.0048
+    camera.yaw+=dx*sensX
+    camera.pitch-=dy*sensY
+    if(aiming())updateAim()
+    else camera.pitch=Math.max(-1.1,Math.min(.58,camera.pitch))
     if(orbit)orbit=event
   }
   function release(event:MouseEvent){
     if(event.button===2){rmb=false;updateAim()}
     else if(event.button===0&&drag<5)command('attack')
   }
-  // Mouse chords (aim held while firing) only emit pointerup on the last button.
   stage.onmousedown=event=>{
     if(event.button!==0)return
-    // Aiming already owns mouse movement. Fire on press even while tracking.
     if(aiming()){
       command('attack')
       drag=Infinity

@@ -27,11 +27,10 @@ from scipy.spatial.transform import Rotation
 sys.dont_write_bytecode = True
 tools = Path(__file__).resolve().parent
 sys.path.insert(0, str(tools.parents[2] / 'pipeline' / 'motion-bricks'))
-sys.path.insert(0, str(tools.parents[1] / 'locomotion' / 'tools'))
-from generate import forecast, stand
-from dancecard import DanceCard, branch_context, find_phase, save_card
-from sequence import Recipe, cut
-from soma import SomaSession
+from dancecard import (DanceCard, branch_context, find_phase, harvest_arc_loop,
+                       harvest_strafe_loop, save_card, straighten_hub_loop)
+from sequence import Recipe, blend, combine, cut
+from soma import FPS, SomaSession
 
 rad = np.radians
 WALK, JOG, RUN, FAST = 1.5, 2.3, 3.2, 4.5
@@ -39,6 +38,54 @@ CROUCH_HEIGHT = .66
 CROUCH_WALK, CROUCH_JOG = 1.15, 1.75
 STAND_CONTACTS = dict(enter_height=.085, hold_height=.105, enter_speed=.72, hold_speed=.81, hold_confidence=.16)
 CROUCH_CONTACTS = dict(enter_speed=.55, hold_speed=.70, enter_height=.065, hold_height=.085)
+
+
+def stand(rest, shift):
+    def rotation(x=0, y=0, z=0):
+        return Rotation.from_euler('xyz', [x, y, z], degrees=True).as_matrix()
+
+    def unit(v):
+        return v / np.linalg.norm(v)
+
+    r = np.array([0.026 * shift, 1.019, 0])
+    q = np.tile(np.eye(3), (30, 1, 1))
+    q[0] = rotation(3, -2 * shift, -shift)
+    q[1:4] = rotation(3 + shift, 3 * shift, 1.5 * shift)
+    q[4:6] = rotation(1, 4 * shift)
+    q[6:10] = rotation(-1, 7 * shift, shift)
+    for side, a, j in [(1, 10, 22), (-1, 16, 26)]:
+        q[a] = q[3] @ rotation(0, -side * 3, -side * 7)
+        q[a + 1] = rotation(7 + side * shift * 2, 0, 0) @ rotation(z=-side * 85)
+        q[a + 2] = rotation(-9 + side * shift * 3, side * 10, 0) @ rotation(z=-side * 91)
+        q[a + 3 : a + 6] = rotation(-7 + side * shift * 3, side * 15, 0) @ rotation(z=-side * 93)
+        q[j + 2 : j + 4] = rotation(0, side * 8)
+        hip = r + q[0] @ rest[j]
+        ankle = np.array([side * 0.125, 0.082, -0.015])
+        d = ankle - hip
+        u = unit(d)
+        thigh, shin = np.linalg.norm(np.diff(rest[j : j + 3], axis=0), axis=1)
+        distance = np.linalg.norm(d)
+        along = (thigh**2 + distance**2 - shin**2) / (2 * distance)
+        pole = np.array([side * 0.12, 0, 1])
+        knee = hip + along * u + np.sqrt(max(thigh**2 - along**2, 0)) * unit(pole - u * (u @ pole))
+        for k, b in [(j, knee - hip), (j + 1, ankle - knee)]:
+            a0 = unit(rest[k + 1] - rest[k])
+            q[k] = Rotation.from_quat(np.r_[np.cross(a0, unit(b)), 1 + a0 @ unit(b)]).as_matrix()
+    return np.repeat(r[None], 4, 0), np.repeat(q[None], 4, 0)
+
+
+def forecast(recipe, idle, frame, speed, rate=0):
+    motion = recipe.predict(cut(idle, frame, frame + 4), dict(z=speed * 1.5, speed=speed),
+                            context=dict(take='idle', first=frame), body=False, min_tokens=15)
+    yaw, dt = 0, 1.88
+    for _ in range(5):
+        at = len(motion[0]) - 13
+        angle = yaw + rate * dt / 2
+        x, z = motion[0][at, [0, 2]] + dt * speed * np.sinc(rate * dt / 2 / np.pi) * np.array([np.sin(angle), np.cos(angle)])
+        target = dict(x=x, z=z, yaw=yaw + rate * dt, speed=speed, yaw_rate=rate)
+        motion = recipe.predict(motion, target, at=at, body=False, min_tokens=15)
+        yaw += rate * (len(motion[0]) - 13 - at) / FPS
+    return motion
 
 
 def rot(axis, angle):
@@ -122,7 +169,7 @@ def build_matrix(session, idle, trace):
             poses = cut(guide, idx, idx + 4)
             root[:, 1] += poses[0][:, 1] - .975
             body = poses[1].copy()
-            lean, gaze = (6, -3) if grade > 0 else (-2, 8)
+            lean, gaze = (3, -2) if grade > 0 else (-2, 8)
             body[:, 1:4] = rot('x', lean) @ body[:, 1:4]
             body[:, 4:10] = rot('x', gaze) @ body[:, 4:10]
             q[:] = q @ body
@@ -141,55 +188,101 @@ def build_matrix(session, idle, trace):
     # =========================================================================
     # 1. CANONICAL HUBS (steady states + L/R phase anchor extraction)
     # =========================================================================
-    # Idle + stationary turns (+/-90, +/-180)
-    c_idle = DanceCard(session, idle, trace.copy(), 'standing', role='idle', speed_tier='idle')
-    c_idle.drive(2.2, 0., cue=idle_cue)
-    for ang in (90, -90, 180, -180):
-        c_idle.drive(1.2, 0., turn=rad(ang), cue=idle_cue, max_tokens=8)
-        c_idle.drive(.8, 0., cue=idle_cue)
-    register('hub_idle', c_idle)
+    # Seamless breathing standing idle loop (loop=True, zero jump seams!)
+    r_idle = Recipe(session)
+    id0 = r_idle.predict(stand(rest, -1), stand(rest, 1), context=dict(stand=-1), anchor=dict(stand=1), min_tokens=16)
+    id1 = r_idle.predict(id0, cut(id0, 33, 37), at=46, anchor=dict(segment=0, first=33), min_tokens=14)
+    id2 = r_idle.predict(id1, cut(id0, 6, 10), at=len(id1[0]) - 13, anchor=dict(segment=0, first=6), min_tokens=14)
+    still = combine(blend(cut(id2, -21, -1), cut(id2, 2, 22)), cut(id2, 22, -21))
+    takes['hub_idle'] = dict(
+        motion=still,
+        loop=True,
+        cycle_delta=(0.0, 0.0, 0.0),
+        floorY=[0.0] * len(still[0]),
+        recipe=dict(stance='standing', role='idle', speed_tier='idle', support='any',
+                    segments=r_idle.segments, seam=dict(tail=-21, head=2, width=20)),
+        snap_start_stance=True,
+        path_options=dict(stationary=True),
+    )
     idle_ctx = (cut(idle, 12, 16), dict(hub='hub_idle', first=12))
 
-    # Build clean progressive straight hubs: walk -> jog -> run -> fast
+    # Separate stationary turns (+/-90, +/-180) so turning in place never interrupts the idle loop
+    c_tip = DanceCard(session, idle, trace.copy(), 'standing', role='idle', speed_tier='idle')
+    c_tip.drive(.8, 0., cue=idle_cue)
+    for ang in (90, -90, 180, -180):
+        c_tip.drive(1.2, 0., turn=rad(ang), cue=idle_cue, max_tokens=8)
+        c_tip.drive(.8, 0., cue=idle_cue)
+    register('hub_turn_in_place', c_tip)
+
+    # Build clean rail-anchored progressive straight hubs, then harvest each into a
+    # dead-straight (0.0 cm lateral drift, 0.0 deg yaw drift) seamless 2-stride loop!
     def make_steady_hub(name, speed, tier, prev_ctx=None, ramp_steps=()):
         ctx, tr = prev_ctx if prev_ctx else idle_ctx
         card = DanceCard(session, ctx, tr, 'standing', role='move', speed_tier=tier)
         for dur, spd, use_cue in ramp_steps:
             card.drive(dur, spd, cue=upright_cue('walk') if use_cue == 'walk' else upright_cue('run') if use_cue == 'run' else None)
-        card.drive(5.0, speed)
-        tk = register(name, card)
-        mot = tk['motion']
-        # Extract clean L-plant and R-plant 4-frame launch windows in the steady second half
-        steady_start = max(30, len(mot[0]) - 135)
-        l_idx = find_phase(mot, rest, 0, start=steady_start, end_pad=20)
-        r_idx = find_phase(mot, rest, 1, start=steady_start, end_pad=20)
-        hubs[tier] = dict(motion=mot, L=branch_context(mot, rest, l_idx, source_name=name),
-                          R=branch_context(mot, rest, r_idx, source_name=name))
+        card.drive(6.8, speed)
+        raw_tk = card.take(contact_options=STAND_CONTACTS)
+        raw_mot = raw_tk['motion']
+        # Harvest cleanest symmetric 2-stride L-R-L-R loop aligned to exact +Z!
+        loop_mot, travel, seam = straighten_hub_loop(raw_mot, rest, STAND_CONTACTS)
+        n = len(loop_mot[0])
+        takes[name] = dict(
+            motion=loop_mot,
+            loop=True,
+            cycle_delta=travel,
+            floorY=[0.0] * n,
+            recipe=dict(stance='standing', role='move', speed_tier=tier, support='any',
+                        turn_deg=0, seam=seam, segments=card.recipe.segments),
+            allow_airborne=True,
+            path_options=dict(xz_sigma=4, heading_window=21),
+            contact_options=dict(min_stance_frames=2, min_air_gap_frames=1, **STAND_CONTACTS),
+        )
+        # Extract clean L-plant and R-plant 4-frame launch windows directly from the aligned loop
+        # (tiled so phase windows never hit boundaries).
+        from sequence import tile_se2
+        tiled = tile_se2(loop_mot, travel, 0, n * 3)
+        l_idx = find_phase(tiled, rest, 0, start=n // 2, end_pad=n // 2)
+        r_idx = find_phase(tiled, rest, 1, start=n // 2, end_pad=n // 2)
+        hubs[tier] = dict(motion=loop_mot,
+                          L=branch_context(tiled, rest, l_idx, source_name=name),
+                          R=branch_context(tiled, rest, r_idx, source_name=name))
 
     make_steady_hub('hub_walk', WALK, 'walk', ramp_steps=[(1.0, 1.0, 'walk')])
     make_steady_hub('hub_jog', JOG, 'jog', prev_ctx=hubs['walk']['L'], ramp_steps=[(.9, 1.9, None)])
     make_steady_hub('hub_run', RUN, 'run', prev_ctx=hubs['jog']['L'], ramp_steps=[(.9, 2.8, None)])
     make_steady_hub('hub_fast', FAST, 'fast', prev_ctx=hubs['run']['L'], ramp_steps=[(1.0, 3.9, None)])
 
-    # Forward aim diagonals (+/-42 deg)
-    c_aimf = DanceCard(session, idle, trace.copy(), 'standing', role='move', speed_tier='walk')
-    c_aimf.drive(.8, 0., cue=idle_cue)
-    for spd in (1.35, 2.05):
-        for ang in (42, -42):
-            c_aimf.drive(3.0, spd, travel_yaw=rad(ang), pos_scale=.9, max_tokens=10)
-            c_aimf.drive(.8, 0., cue=idle_cue)
-    register('hub_aim_fwd', c_aimf)
+    # Reusable automatic directional strafe loop harvester (aim diagonals, backpedals, 8-way crouch)
+    def make_strafe_loop(name, ctx, stance, speed, tier, travel_deg, contacts, *, cue=None, pos_scale=.9):
+        c_dir = DanceCard(session, *ctx, stance, aim_yaw=0., role='move', speed_tier=tier)
+        c_dir.drive(6.4, speed, travel_yaw=rad(travel_deg), cue=cue, pos_scale=pos_scale, max_tokens=13)
+        raw_tk = c_dir.take(contact_options=contacts)
+        mot, travel, seam = harvest_strafe_loop(raw_tk['motion'], rest, rad(travel_deg), contacts)
+        n = len(mot[0])
+        takes[name] = dict(
+            motion=mot,
+            loop=True,
+            cycle_delta=travel,
+            floorY=[0.0] * n,
+            recipe=dict(stance=stance, role='move', speed_tier=tier, support='any',
+                        aim_yaw=0., travel_deg=travel_deg, seam=seam, segments=c_dir.recipe.segments),
+            allow_airborne=True,
+            path_options=dict(xz_sigma=4, heading_window=21),
+            contact_options=dict(min_stance_frames=2, min_air_gap_frames=1, **contacts),
+        )
 
-    # Backpedal hub (180, +/-140 deg at walk & jog)
-    c_back = DanceCard(session, idle, trace.copy(), 'backpedal', role='move', speed_tier='walk')
-    c_back.drive(1.0, 0., cue=idle_cue)
-    for spd in (1.2, 1.8):
-        for ang in (180, 140, -140):
-            c_back.drive(3.4, spd, travel_yaw=rad(ang), pos_scale=.9, max_tokens=10)
-            c_back.drive(.9, 0., cue=idle_cue)
-    register('hub_backpedal', c_back)
+    # Forward aim diagonal loops (+/-42 deg at walk & run)
+    for tier, spd in [('walk', 1.35), ('run', 2.05)]:
+        for tag, ang in [('L', 42), ('R', -42)]:
+            make_strafe_loop(f'hub_aim_fwd{tag}_{tier}', idle_ctx, 'standing', spd, tier, ang, STAND_CONTACTS)
 
-    # Crouch hub + stand <-> crouch transitions (idle, walk, jog)
+    # Backpedal loops (180, +/-140 deg at walk & run)
+    for tier, spd in [('walk', 1.25), ('run', 1.85)]:
+        for tag, ang in [('B', 180), ('BL', 140), ('BR', -140)]:
+            make_strafe_loop(f'hub_back_{tag}_{tier}', idle_ctx, 'backpedal', spd, tier, ang, STAND_CONTACTS)
+
+    # Crouch stand <-> crouch transitions (idle, walk, jog)
     c_sc_idle = DanceCard(session, idle, trace.copy(), 'crouch', role='transition', speed_tier='idle')
     c_sc_idle.drive(1.0, 0., cue=idle_cue).drive(1.8, 0., cue=low_cue, pos_scale=.8)
     tk_sc = register('standToCrouch', c_sc_idle, CROUCH_CONTACTS)
@@ -210,17 +303,37 @@ def build_matrix(session, idle, trace):
         c_up.drive(.8, low_spd, cue=low_cue, pos_scale=.9).drive(1.8, up_spd, cue=upright_cue(gait), pos_scale=1.0, max_tokens=10)
         register('crouchToStand' + suffix, c_up, CROUCH_CONTACTS)
 
-    # Curved crouch 8-way + turns hub
-    c_cr = DanceCard(session, *crouch_idle_ctx, 'crouch', role='move', speed_tier='walk')
-    c_cr.drive(1.8, 0., cue=low_cue, pos_scale=.8)
-    for spd in (CROUCH_WALK, CROUCH_JOG):
-        for ang in range(0, 360, 45):
-            c_cr.drive(2.2, spd, travel_yaw=rad(ang), cue=low_cue, pos_scale=.8, max_tokens=10)
-        c_cr.drive(.9, 0., cue=low_cue, pos_scale=.8)
-    for sgn in (1, -1):
-        c_cr.drive(2.0, 1.4, turn=sgn * rad(120), cue=low_cue, pos_scale=.8)
-        c_cr.drive(.9, 0., cue=low_cue, pos_scale=.8)
-    register('hub_crouch', c_cr, CROUCH_CONTACTS)
+    # Seamless 2-stride 8-way crouch loops (all 4 cardinals + all 4 diagonals)
+    for tag, ang in [
+        ('fwd', 0), ('fwdL', 45), ('left', 90), ('backL', 135),
+        ('back', 180), ('backR', -135), ('right', -90), ('fwdR', -45),
+    ]:
+        make_strafe_loop(f'hub_crouch_{tag}', crouch_idle_ctx, 'crouch', 1.55, 'walk', ang,
+                         CROUCH_CONTACTS, cue=low_cue, pos_scale=.85)
+
+    # Seamless breathing crouch idle loop (loop=True, zero jump seams!)
+    c_cr = DanceCard(session, *crouch_idle_ctx, 'crouch', role='idle', speed_tier='idle')
+    c_cr.drive(3.6, 0., cue=low_cue, pos_scale=.8)
+    raw_cr_idle = c_cr.take(contact_options=CROUCH_CONTACTS)['motion']
+    cr_still = combine(blend(cut(raw_cr_idle, -21, -1), cut(raw_cr_idle, 12, 32)), cut(raw_cr_idle, 32, -21))
+    takes['hub_crouch_idle'] = dict(
+        motion=cr_still,
+        loop=True,
+        cycle_delta=(0.0, 0.0, 0.0),
+        floorY=[0.0] * len(cr_still[0]),
+        recipe=dict(stance='crouch', role='idle', speed_tier='idle', support='any',
+                    segments=c_cr.recipe.segments, seam=dict(tail=-21, head=12, width=20)),
+        path_options=dict(stationary=True),
+        contact_options=dict(min_stance_frames=2, min_air_gap_frames=1, **CROUCH_CONTACTS),
+    )
+
+    # Crouched turn-in-place (+/-90, +/-180) so turning while crouched has real stepping feet
+    c_ctip = DanceCard(session, *crouch_idle_ctx, 'crouch', role='idle', speed_tier='idle')
+    c_ctip.drive(.8, 0., cue=low_cue, pos_scale=.8)
+    for ang in (90, -90, 180, -180):
+        c_ctip.drive(1.3, 0., turn=rad(ang), cue=low_cue, pos_scale=.8, max_tokens=8)
+        c_ctip.drive(.8, 0., cue=low_cue, pos_scale=.8)
+    register('hub_crouch_turn', c_ctip, CROUCH_CONTACTS)
 
     # =========================================================================
     # 2. INDEPENDENT SPOKES BRANCHED DIRECTLY FROM HUB L/R PHASES
@@ -237,7 +350,8 @@ def build_matrix(session, idle, trace):
             if tier == 'run':
                 c.drive(.8, 2.3)
             c.drive(1.6, spd)
-            register(f'start_{tier}_{tag}', c)
+            tk = register(f'start_{tier}_{tag}', c)
+            tk['recipe']['turn_deg'] = ang
 
     # 2B. Braking stops from EVERY speed tier on BOTH L & R planted feet!
     for tier, spd, decel in [('walk', WALK, None), ('jog', JOG, None),
@@ -258,18 +372,34 @@ def build_matrix(session, idle, trace):
         ('shift_fast_run', 'fast', 'run', 3.6, RUN, 'run'),
         ('shift_run_walk', 'run', 'walk', 2.1, WALK, 'walk'),
     ]:
-        c = DanceCard(session, *hubs[src_tier]['L'], 'standing', role='move', speed_tier=tgt_tier)
+        c = DanceCard(session, *hubs[src_tier]['L'], 'standing', role='shift', speed_tier=tgt_tier)
         c.drive(.7, mid_spd, cue=upright_cue(gait) if gait else None)
         c.drive(1.8, end_spd, cue=upright_cue(gait) if gait and end_spd < mid_spd else None)
-        register(name, c)
+        tk = register(name, c)
+        tk['recipe']['from_tier'] = src_tier
 
-    # 2D. Smooth banked arcs at walk, run, and fast run (left & right)
-    for tier, spd in [('walk', WALK), ('run', RUN), ('fast', 4.2)]:
-        for tag, ang in [('L', 100), ('R', -100)]:
-            c = DanceCard(session, *hubs[tier]['L'], 'standing', role='move', speed_tier=tier)
-            c.drive(1.8, spd, turn=rad(ang))
-            c.drive(1.2, spd)
-            register(f'arc_{tier}_{tag}', c)
+    # 2D. Seamless 2-stride banked arc loops at walk, run, and fast run (left & right)
+    # 6.0s sweeps with 14-token horizon give the harvester 4-6 clean 2-stride candidates
+    # while keeping curved lookahead at 1.0s so SOMA holds full cruise speed on both L & R arcs.
+    for tier, spd, turn_deg in [('walk', WALK, 225), ('run', 3.3, 210), ('fast', FAST, 180)]:
+        for tag, sgn in [('L', 1), ('R', -1)]:
+            c = DanceCard(session, *hubs[tier]['L'], 'standing', role='arc', speed_tier=tier)
+            c.drive(6.0, spd, turn=rad(sgn * turn_deg))
+            raw_tk = c.take(contact_options=STAND_CONTACTS)
+            arc_mot, delta, seam = harvest_arc_loop(raw_tk['motion'], rest, STAND_CONTACTS)
+            n = len(arc_mot[0])
+            takes[f'arc_{tier}_{tag}'] = dict(
+                motion=arc_mot,
+                loop=True,
+                cycle_delta=delta,
+                floorY=[0.0] * n,
+                recipe=dict(stance='standing', role='arc', speed_tier=tier, support='any',
+                            turn_deg=round(float(np.degrees(delta[2])), 1),
+                            seam=seam, segments=c.recipe.segments),
+                allow_airborne=True,
+                path_options=dict(xz_sigma=4, heading_window=21),
+                contact_options=dict(min_stance_frames=2, min_air_gap_frames=1, **STAND_CONTACTS),
+            )
 
     # 2E. SHARP ATHLETIC PLANT-AND-PUSH 90 & 180 CUTS BY SPEED (Walk, Run, Fast!) ON BOTH L & R FEET!
     # 180 deg reversals: target placed back along the same straight line -> hard outward foot plant (~0.8s)!
@@ -284,31 +414,38 @@ def build_matrix(session, idle, trace):
             for side in sides:
                 c = DanceCard(session, *hubs[tier][side], 'standing', role='cut', speed_tier=tier, support=side)
                 c.drive(.5, cruise)
+                if tier == 'fast':
+                    # Brief upright braking gather before fast 180 plant so chest stays clean (<40 deg)
+                    c.drive(.5, 2.8, cue=upright_cue('run'), max_tokens=8)
                 # +sgn turns left (+180), nudge x slightly +dx_mag so SOMA pivots cleanly around outer foot
                 c.plant_cut(rad(sgn * 180), out_spd, dz_fwd=dz_fwd, dx_side=sgn * dx_mag,
                             cue=upright_cue(gait), min_tokens=8, max_tokens=11)
                 c.drive(1.4, cruise if tier != 'fast' else RUN)
                 if tier == 'fast':
                     c.drive(1.2, FAST)
-                register(f'cut_{tier}_{tag}_{side}', c)
+                tk = register(f'cut_{tier}_{tag}_{side}', c)
+                tk['recipe']['turn_deg'] = sgn * 180
 
     # Sharp 90 deg plant cuts by speed (Walk, Run, Fast)
     plant_90_specs = [
         ('walk', WALK, 1.5, 0.40, 0.70, 'walk'),
         ('run',  RUN,  2.8, 0.55, 1.05, 'run'),
-        ('fast', FAST, 3.2, 0.75, 1.20, 'run'),
+        ('fast', FAST, 3.0, 0.65, 1.15, 'run'),
     ]
     for tier, cruise, out_spd, dz_fwd, dx_mag, gait in plant_90_specs:
         for sgn, tag in [(1, 'L90'), (-1, 'R90')]:
             side = 'R' if sgn > 0 else 'L'  # outside plant foot pushes into the 90 cut
             c = DanceCard(session, *hubs[tier][side], 'standing', role='cut', speed_tier=tier, support=side)
             c.drive(.5, cruise)
+            if tier == 'fast':
+                c.drive(.5, 2.8, cue=upright_cue('run'), max_tokens=8)
             c.plant_cut(rad(sgn * 90), out_spd, dz_fwd=dz_fwd, dx_side=sgn * dx_mag,
                         cue=upright_cue(gait), min_tokens=7, max_tokens=10)
             c.drive(1.4, cruise if tier != 'fast' else RUN)
             if tier == 'fast':
                 c.drive(1.2, FAST)
-            register(f'cut_{tier}_{tag}_{side}', c)
+            tk = register(f'cut_{tier}_{tag}_{side}', c)
+            tk['recipe']['turn_deg'] = sgn * 90
 
     # 2F. Slopes (flat entry -> sustained slope -> flat exit) at walk, jog, run!
     slope_specs = [
@@ -316,8 +453,8 @@ def build_matrix(session, idle, trace):
         ('walk', WALK, 'walk', -.20, 'down'),
         ('jog',  1.95, 'walk',  .17, 'up'),
         ('jog',  1.95, 'walk', -.16, 'down'),
-        ('run',  2.85, 'run',   .15, 'up'),
-        ('run',  2.85, 'run',  -.13, 'down'),
+        ('run',  2.55, 'run',   .14, 'up'),
+        ('run',  2.65, 'run',  -.13, 'down'),
     ]
     for tier, spd, gait, grade, tag in slope_specs:
         c = DanceCard(session, *hubs[tier]['L'], 'standing', role='slope', speed_tier=tier)

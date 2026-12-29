@@ -1,43 +1,90 @@
-import type {Clip,Skeleton} from '@bungine/renderer/animation'
-import {loadMotionDatabase} from '@bungine/renderer/animation/matching'
+import {createAnimator,type Skeleton} from '@bungine/renderer/animation'
 import {loadClipPack} from '@bungine/renderer/animation/clips'
+import {loadMotionDatabase} from '@bungine/renderer/animation/matching'
 
-export const gaits=['idle','walk','run','sprint'] as const
-export const families=[...gaits,'arc','turn','start','transition','stop','cut','pivot','traversal','slope','combat','strafe'] as const
+export type Stance='standing'|'backpedal'|'crouch'
+export type Role='idle'|'move'|'arc'|'shift'|'start'|'stop'|'cut'|'slope'|'transition'|'combo'
+export type SpeedTier='idle'|'walk'|'jog'|'run'|'fast'|'any'
+export const horizons=[.2,.4,.6]
 
-type Provenance={sourceSha256:string,model:string,profile:string}
-export type Take={
-  clip:Clip,loop:boolean,family:typeof families[number],gait:typeof gaits[number],lead:1|-1
-  /** Signed yaw in radians, mean ground speed in m/s, playback offset in seconds. */
-  angle:number,speed:number,offset:number,grade?:number,provenance?:Provenance
+const quatYaw=(q:readonly number[]|Float32Array)=>Math.atan2(2*(q[3]*q[1]+q[0]*q[2]),1-2*(q[0]*q[0]+q[1]*q[1]))
+
+export function loadLibrary(skeleton:Skeleton,bytes:Uint8Array,table:Uint8Array){
+  const entries=loadClipPack(bytes,skeleton)
+  const db=loadMotionDatabase(table,skeleton,entries.map(e=>e.clip),{indexed:true})
+  const animator=createAnimator(skeleton)
+  const clips=new Map(entries.map(({clip,metadata})=>{
+    const m=(metadata??{}) as Record<string,unknown>
+    const stance=m.stance
+    const tag:Stance|undefined=stance==='standing'||stance==='crouch'||stance==='backpedal'?stance:undefined
+    const family=m.family as string|undefined
+    if(!tag&&family!=='combat'&&family!=='traversal')throw Error('Invalid take '+clip.name)
+    const loop=Boolean(m.loop)
+    const role=(m.role as Role|undefined)??'move'
+    const speedTier=(m.speedTier as SpeedTier|undefined)??'any'
+    const fromTier=m.fromTier as SpeedTier|undefined
+    const turnAngle=typeof m.turnAngle==='number'?m.turnAngle:0
+    const travelAngle=typeof m.travelAngle==='number'?m.travelAngle:undefined
+    const entryStart=typeof m.entryStart==='number'?m.entryStart:0
+    const entryEnd=typeof m.entryEnd==='number'?m.entryEnd:clip.duration
+    const bound=animator.bind(clip)
+
+    const path=clip.tracks.find(t=>t.name==='root'&&t.path==='translation')
+    const speeds=tag&&path?Float32Array.from(path.times,(_,i)=>{
+      const j=Math.min(path.times.length-1,i+3),k=Math.min(i,j-1)
+      return Math.hypot(path.values[j*3]-path.values[k*3],path.values[j*3+2]-path.values[k*3+2])/
+        (path.times[j]-path.times[k])
+    }):undefined
+
+    // Per-frame smoothed segment speed (eliminates within-stride plant/push pumping
+    // while accurately tracking multi-speed takes like hub_crouch and hub_aim_fwd).
+    let loopSpeed=0
+    let segmentSpeeds:Float32Array|undefined
+    if(speeds&&speeds.length){
+      if(loop&&path){
+        // Sum true path arc length so curved arc loops get their exact ground speed, not chord length.
+        let dist=0
+        for(let i=1;i<path.times.length;i++){
+          dist+=Math.hypot(path.values[i*3]-path.values[(i-1)*3],path.values[i*3+2]-path.values[(i-1)*3+2])
+        }
+        loopSpeed=dist/clip.duration
+      }else{
+        const n=speeds.length,win=15
+        segmentSpeeds=new Float32Array(n)
+        for(let i=0;i<n;i++){
+          const a=Math.max(0,i-win),b=Math.min(n-1,i+win)
+          let sum=0
+          for(let k=a;k<=b;k++)sum+=speeds[k]
+          segmentSpeeds[i]=sum/(b-a+1)
+        }
+      }
+    }
+
+    function segmentSpeed(time:number){
+      if(loop)return loopSpeed
+      if(!segmentSpeeds||!segmentSpeeds.length)return 0
+      const idx=Math.max(0,Math.min(segmentSpeeds.length-1,Math.round(time*30)))
+      return segmentSpeeds[idx]
+    }
+
+    function remainingYaw(time:number){
+      if(loop||time>=clip.duration)return 0
+      return quatYaw(bound.rootMotion('root',time,clip.duration,false).rotation)
+    }
+
+    return [clip.name,{
+      clip,stance:tag,family,role,speedTier,fromTier,loop,turnAngle,travelAngle,entryStart,entryEnd,
+      bound,speeds,segmentSpeed,remainingYaw,ticks:Math.round(60*clip.duration)
+    }]
+  }))
+
+  function required(name:string){
+    const take=clips.get(name)
+    if(!take)throw Error('Missing take '+name)
+    return take
+  }
+  const idleTake=required('hub_idle')
+  return {db,clips,required,idleTake}
 }
-
-function validTrace(value:unknown):value is Provenance{
-  return !!value&&typeof value==='object'&&'sourceSha256' in value&&typeof value.sourceSha256==='string'&&
-    /^[0-9a-f]{64}$/.test(value.sourceSha256)&&'model' in value&&typeof value.model==='string'&&!!value.model&&
-    'profile' in value&&typeof value.profile==='string'&&!!value.profile
-}
-
-export function loadTakes(skeleton:Skeleton,pack:Uint8Array):Take[]{
-  return loadClipPack(pack,skeleton).map(({clip,metadata})=>{
-    const {loop,lead,offset,angle,speed,grade,provenance}=metadata??{}
-    const family=families.find(name=>name===metadata?.family)
-    const gait=gaits.find(name=>name===metadata?.gait)
-    const steady=gaits.some(name=>name===family)
-    const cyclic=family==='arc'||family==='slope'||family==='strafe'||steady
-    if(family==='slope'&&(typeof grade!=='number'||!Number.isFinite(grade)))throw Error('Missing slope grade')
-    if(!family||!gait||loop!==cyclic||(lead!==1&&lead!==-1)||
-       (steady&&family!==gait)||(family!=='traversal'&&family!=='combat'&&(family==='idle'||family==='turn')!==(gait==='idle'))||
-       typeof offset!=='number'||!Number.isFinite(offset)||offset<0||offset>clip.duration||
-       typeof angle!=='number'||!Number.isFinite(angle)||typeof speed!=='number'||!Number.isFinite(speed)||speed<0||
-       (provenance!==undefined&&!validTrace(provenance)))
-      throw Error('Invalid locomotion metadata for '+clip.name)
-    return {clip,family,gait,loop,lead,offset,angle,speed,grade:typeof grade==='number'?grade:undefined,provenance}
-  })
-}
-
-export function loadLibrary(skeleton:Skeleton,pack:Uint8Array,table:Uint8Array){
-  const takes=loadTakes(skeleton,pack)
-  const db=loadMotionDatabase(table,skeleton,takes.map(t=>t.clip),{indexed:true})
-  return {takes,db}
-}
+export type Library=ReturnType<typeof loadLibrary>
+export type Take=ReturnType<Library['required']>

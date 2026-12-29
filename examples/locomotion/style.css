@@ -4,6 +4,7 @@ body { margin:0; display:grid; height:100dvh; grid-template-rows:auto minmax(0,1
 header, h1, nav, section, #guide { display:flex; align-items:center; gap:10px }
 header, footer { padding:16px var(--edge) }
 header { justify-content:space-between; border-bottom:1px solid var(--line) }
+header a { color:var(--accent); font-size:13px; font-weight:600; text-underline-offset:3px; white-space:nowrap }
 h1 { font-size:clamp(18px,2vw,26px); letter-spacing:-.055em; margin:0; font-weight:650 }
 h1 svg { width:27px; color:var(--accent) }
 h1 span { font-weight:400; color:#526374 }
@@ -31,7 +32,7 @@ input { flex:1; min-width:0; margin:0 14px; cursor:pointer; accent-color:var(--a
 .feel { display:flex; align-items:center; gap:6px; padding:0 10px; min-height:36px; border:1px solid var(--line); border-radius:7px; font-size:12px; color:#43556a; white-space:nowrap }
 .feel input { flex:0 0 92px; margin:0 }
 .feel output { min-width:86px; text-align:right; color:#14293f }
-#guide, #touch { margin-top:14px; gap:clamp(8px,1.1vw,22px); color:#43556a; flex-wrap:wrap; font-size:13px }
+#guide, #touch { margin-top:14px; gap:clamp(8px,1.1vw,22px); row-gap:10px; color:#43556a; flex-wrap:wrap; font-size:13px }
 #guide span { white-space:nowrap }
 kbd { border:1px solid var(--line); border-radius:4px; padding:2px 5px; background:white; color:#172c42 }
 p { position:fixed; inset:0; margin:auto; display:grid; place-items:center; padding:24px; background:#e2e9f1 }
@@ -42,6 +43,20 @@ nav kbd { font:500 11px ui-monospace,monospace; margin-right:4px }
 nav [aria-pressed=true] kbd { background:#304961; color:white; border-color:#526a82 }
 #paces [aria-pressed=true] { background:var(--accent) }
 #paces [aria-pressed=true] kbd { background:#ffffff20; border-color:#ffffff60 }
+
+#tuner {
+  position:absolute; top:14px; right:14px; z-index:4; width:256px;
+  padding:12px 14px; border-radius:10px; background:rgba(16,22,30,.86);
+  backdrop-filter:blur(8px); border:1px solid rgba(255,255,255,.12);
+  color:#eef2f6; font-size:12px; display:grid; gap:7px;
+}
+#tuner[hidden] { display:none }
+.tuner-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:2px }
+.tuner-head strong { font-size:13px; letter-spacing:.02em }
+.tuner-head button { padding:2px 8px; font-size:11px; border-radius:5px }
+#tuner label { display:grid; grid-template-columns:86px 1fr 44px; align-items:center; gap:6px }
+#tuner input[type=range] { width:100%; accent-color:var(--accent) }
+#tuner output { text-align:right; font-variant-numeric:tabular-nums; opacity:.85 }
 
 @media (max-width:1240px) {
   h1 span, nav kbd { display:none }
@@ -84,13 +99,22 @@ nav [aria-pressed=true] kbd { background:#304961; color:white; border-color:#526
   #touch:active { color:white; background:var(--accent) }
 }
 
-#actions { float:right; margin-top:8px; background:transparent; padding:0; gap:4px }
+#actions { float:right; margin-top:8px; margin-left:12px; background:transparent; padding:0; gap:4px }
 #actions button { border:1px solid var(--line); min-height:32px; padding:0 10px; font-size:13px }
 main.aim { cursor:crosshair }
 #reticle { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); width:22px; height:22px; pointer-events:none; filter:drop-shadow(0 1px 1px #102238);
   background:radial-gradient(circle,white 1.5px,transparent 2px),linear-gradient(transparent 10px,white 10px 12px,transparent 12px),linear-gradient(90deg,transparent 10px,white 10px 12px,transparent 12px);
   mask:radial-gradient(circle,black 2px,transparent 2px 5px,black 5px) }
 
+@media (min-width:1100px) {
+  footer { display:grid; grid-template-columns:1fr auto; align-items:center }
+  #actions { margin-top:0 }
+  #guide, #touch { grid-column:1 / -1 }
+}
+@media (max-width:1099px) {
+  header { flex-wrap:wrap }
+  #actions { margin:8px 0 0; float:none }
+}
 @media (max-width:900px) {
   header { flex-wrap:wrap }
   #weapons { order:2; flex:1 1 100% }
@@ -100,6 +124,13 @@ main.aim { cursor:crosshair }
 @media (max-width:670px) {
   #paces, #weapons { flex:1 1 45% }
   #paces button, #weapons button { padding:0 6px }
+}
+@media (max-width:520px) {
+  #actions button { padding:0 3px; font-size:12px }
+  #actions kbd { display:none }
+  #paces, #weapons { flex-basis:100% }
+  .feel, .feel input { flex:1 }
+  .feel { min-width:215px }
 }
 @media (max-width:490px) {
   #paces, #weapons { flex-basis:100% }

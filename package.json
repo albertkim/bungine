@@ -40,9 +40,8 @@
     "build": "npm run check && npm run prepare && vite build",
     "preview": "vite preview --open /examples/",
     "cook:motion": "node examples/locomotion/tools/cook.ts",
-    "generate:motion:v2": "python examples/locomotion-v2/tools/generate_dancecard.py",
-    "rebuild:motion:v2": "npm run generate:motion:v2 && npm run cook:motion:v2 && npm run build",
-    "cook:motion:v2": "node examples/locomotion-v2/tools/cook.ts",
+    "generate:motion": "python examples/locomotion/tools/generate_dancecard.py",
+    "rebuild:motion": "npm run generate:motion && npm run cook:motion && npm run build",
     "bake:lighting": "node pipeline/lightmap-baker/src/cli.ts examples/lighting/bake.ts public/lighting/lab.bgl",
     "bake:ao": "node pipeline/lightmap-baker/src/cli.ts examples/lighting/ao.ts public/lighting/ao.bgl",
     "prepare": "esbuild runtime/renderer/src/data.ts --bundle --format=esm --packages=external --outfile=data.js && esbuild pipeline/lightmap-baker/src/index.ts --bundle --format=esm --packages=external --outfile=baker.js"

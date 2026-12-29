@@ -2,7 +2,7 @@ import {Euler,MathUtils,Quaternion,Vector3} from 'three'
 import {createPose,forwardKinematics,type Pose,type Skeleton} from '@bungine/renderer/animation'
 import {createLimbSolver} from '@bungine/renderer/animation/ik'
 import {applyJointLimits} from '@bungine/renderer/animation/limits'
-import type {Weapon} from '../locomotion/props.ts'
+import type {Weapon} from './props.ts'
 
 export type PostureKey='unarmed'|Weapon
 export type PostureProfile={
@@ -44,6 +44,7 @@ export const defaultPostures:Record<PostureKey,PostureProfile>={
 const degree=Math.PI/180
 const up=new Vector3(0,1,0)
 const pitchAxis=new Vector3(1,0,0)
+const rollAxis=new Vector3(0,0,1)
 
 export function createPosture(skeleton:Skeleton){
   const profiles:Record<PostureKey,PostureProfile>={
@@ -65,7 +66,7 @@ export function createPosture(skeleton:Skeleton){
   })
   const q=new Quaternion(),q2=new Quaternion(),e=new Euler(),v=new Vector3(),hipPos=new Vector3()
   let activeKey:PostureKey='unarmed'
-  let stanceW=0,carriageW=0
+  let stanceW=0,carriageW=0,bankRoll=0,lookYaw=0
   const cur:PostureProfile={...profiles.unarmed}
 
   function blendProfile(target:PostureProfile,seconds:number){
@@ -148,8 +149,15 @@ export function createPosture(skeleton:Skeleton){
     }
   }
 
-  /** Step 2 (after combat): apply torso lean, extra shoulder twist and counter-rotated head gaze. */
-  function applyUpper(pose:Pose,weapon:PostureKey,speed:number,active:boolean,aiming:boolean){
+  /** Step 2 (after combat): apply torso lean, anticipatory turn look & bank, shoulder twist and head gaze. */
+  function applyUpper(pose:Pose,weapon:PostureKey,speed:number,active:boolean,aiming:boolean,seconds=0,turnRate=0,_forwardAccel=0,turnError=0){
+    const kDyn=seconds?1-Math.exp(-9*seconds):1
+    // Deadzone bank & look so straight-line running keeps 100% untouched SOMA spine carriage.
+    const activeTurn=Math.abs(turnRate)>.35?turnRate-Math.sign(turnRate)*.35:0
+    const wantBank=active&&!aiming&&speed>.8?MathUtils.clamp(-speed*activeTurn*.016,-.11,.11):0
+    const wantLook=active&&!aiming&&speed>.25&&Math.abs(turnError)>.14?MathUtils.clamp(turnError*.35,-.42,.42):0
+    bankRoll+=(wantBank-bankRoll)*kDyn
+    lookYaw+=(wantLook-lookYaw)*kDyn
     if(!active||carriageW<.002)return
     const leanRad=cur.torsoLeanDeg*degree*carriageW
     const headRad=cur.headPitchDeg*degree*carriageW
@@ -165,15 +173,23 @@ export function createPosture(skeleton:Skeleton){
       q2.setFromAxisAngle(pitchAxis,leanRad*.45);mulLocal(pose,spine,q2)
       q2.setFromAxisAngle(pitchAxis,leanRad*.55);mulLocal(pose,chest,q2)
     }
-    if(Math.abs(twistRad)>.001){
-      q2.setFromAxisAngle(up,twistRad*.42);mulLocal(pose,spine,q2)
-      q2.setFromAxisAngle(up,twistRad*.58);mulLocal(pose,chest,q2)
+    if(Math.abs(bankRoll)>.001){
+      q2.setFromAxisAngle(rollAxis,bankRoll*.45);mulLocal(pose,spine,q2)
+      q2.setFromAxisAngle(rollAxis,bankRoll*.55);mulLocal(pose,chest,q2)
     }
-    // Counter-rotate neck and head back toward +Z so eyes stay locked straight ahead.
-    const counterYaw=-(hipBlade+twistRad)
-    if(!aiming&&Math.abs(counterYaw)>.001){
-      q2.setFromAxisAngle(up,counterYaw*.45);mulLocal(pose,neck,q2)
-      q2.setFromAxisAngle(up,counterYaw*.55);mulLocal(pose,head,q2)
+    const upperYaw=twistRad+(aiming?0:lookYaw*.30)
+    if(Math.abs(upperYaw)>.001){
+      q2.setFromAxisAngle(up,upperYaw*.42);mulLocal(pose,spine,q2)
+      q2.setFromAxisAngle(up,upperYaw*.58);mulLocal(pose,chest,q2)
+    }
+    // Counter-rotate neck and head back toward +Z + anticipatory turn look into the new heading.
+    const headTurn=-(hipBlade+twistRad)+lookYaw*.70
+    if(!aiming&&Math.abs(headTurn)>.001){
+      q2.setFromAxisAngle(up,headTurn*.45);mulLocal(pose,neck,q2)
+      q2.setFromAxisAngle(up,headTurn*.55);mulLocal(pose,head,q2)
+    }
+    if(!aiming&&Math.abs(bankRoll)>.001){
+      q2.setFromAxisAngle(rollAxis,-bankRoll*.5);mulLocal(pose,neck,q2)
     }
     if(!aiming&&Math.abs(headRad)>.001){
       q2.setFromAxisAngle(pitchAxis,headRad*.4);mulLocal(pose,neck,q2)
@@ -183,7 +199,7 @@ export function createPosture(skeleton:Skeleton){
   }
 
   function reset(){
-    stanceW=carriageW=0
+    stanceW=carriageW=bankRoll=lookYaw=0
     Object.assign(cur,profiles[activeKey])
   }
 
