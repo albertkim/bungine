@@ -7,24 +7,22 @@ import type {MoveInput as Controls} from '../locomotion/controller.ts'
 import {createCombat,slashRecovery} from './combat.ts'
 import {createGrounding} from './grounding.ts'
 import {horizons,type Library,type Stance} from './library.ts'
+import {createPosture} from './posture.ts'
 import {createCrossing,type Obstacle} from './traversal.ts'
 
 export type MoveInput=Controls & {crouch?:boolean}
 const dt=1/60,degree=Math.PI/180,tail=horizons[horizons.length-1]+dt
 const wrap=(a:number)=>Math.atan2(Math.sin(a),Math.cos(a))
 const clamp=(a:number,max:number)=>MathUtils.clamp(a,-max,max)
-const pace={walk:1.5,run:3.2,sprint:4.5},sprintRate=1.22
+const pace={walk:1.5,run:3.2,sprint:4.5},sprintSpeed=5.8
 const crouchDepth=.24,standingDepth=.11
 
 export function createController(rig:ReturnType<typeof createRig>,library:Library){
   const {skeleton}=rig,{required,db,idleTake}=library
   const pose=createPose(skeleton),lower=createPose(skeleton),previous=createPose(skeleton),target=createPose(skeleton)
   const ground=createGrounding(rig),blend=createInertializer(skeleton)
-  const combat=createCombat(pose,library),crossing=createCrossing(pose)
-  const slash=required('katanaSlash')
-  const followThrough=slash.bound.sample(slash.clip.duration),settle=createPose(skeleton)
-  const lead=boneMask(skeleton,{leftHip:1}),trail=boneMask(skeleton,{rightHip:1})
-  let gather=slashRecovery
+  const combat=createCombat(pose,library),crossing=createCrossing(pose),posture=createPosture(skeleton)
+  const slash=required('katanaSlash'),slashEnd=29
   const hipHeight=3*skeleton.index('pelvis')+1
   const limits={soft:false,scratch:new Float32Array(12)}
   let take=idleTake,tick=0,x=0,y=0,z=0,yaw=0,speed=0,vx=0,vy=0,vz=0,playRate=1
@@ -50,16 +48,10 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     blend.update(target,seconds,lower)
     lower.curves.set(target.curves)
     copyPose(lower,pose)
-    // At rest, bring the lead foot back under the hips before releasing
-    // the rear plant. Otherwise both locks unload together during the rise.
-    if(!take.stance)gather=slashRecovery
-    if(gather<slashRecovery){
-      gather+=seconds
-      const weight=MathUtils.smoothstep(gather,0,.18)*(1-MathUtils.smoothstep(gather,.18,slashRecovery))
-      layer(pose,settle,{mask:lead,weight},pose)
-      layer(pose,followThrough,{mask:trail,weight:1-MathUtils.smoothstep(gather,0,.28)},pose)
-    }
+    const stanceActive=!!take.stance&&take!==slash
+    posture.applyLower(pose,seconds,combat.weapon,speed,take.stance==='crouch',stanceActive,combat.aiming)
     combat.compose(seconds,take,x,y,z,yaw,speed)
+    posture.applyUpper(pose,combat.weapon,speed,stanceActive,combat.aiming)
     applyJointLimits(pose,limits)
     ground.update(pose,x,y,z,yaw,seconds,groundingWeight,vx,vz,grade,!!take.stance)
     if(take.stance==='crouch')combat.clearKnees()
@@ -73,10 +65,10 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     playRate=1
     lastTravel=yaw
     groundingWeight=1
-    gather=slashRecovery
     lastAim=backward=inFlight=false
     obstacle=undefined
     combat.reset(yaw)
+    posture.reset()
     ground.reset()
     blend.reset()
     update(0)
@@ -132,7 +124,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     const changingHeight=changed&&!!take.stance&&(take.stance==='crouch'||stance==='crouch')
     const trajectory=predict(goal,travel,angle)
     const endRise=trajectory[trajectory.length-1].position[1]
-    const onSlope=stance==='standing'&&!combat.aiming&&goal>.3&&Math.abs(endRise)>.045
+    const onSlope=stance==='standing'&&!combat.aiming&&goal>.3&&goal<pace.sprint&&Math.abs(endRise)>.045
     const cutting=stance==='standing'&&!combat.aiming&&goal>.3&&(reversal||Math.abs(angle)>.85)
     const stopping=braking&&stance==='standing'&&!combat.aiming&&!changed&&!transition
     const idleState=!goal&&Math.abs(angle)<.2&&!braking&&stance==='standing'&&!combat.aiming
@@ -186,11 +178,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     take=required(result.clip.name)
     tick=Math.round(result.time/dt)
     const entry=sample()
-    if(fromSlash&&!goal&&stance==='standing'){
-      copyPose(entry,settle)
-      gather=0
-    }
-    blend.transition(entry,fromSlash?slashRecovery:hemisphere||changingHeight||transition?.22:stopping?.16-.06*r:.24-.11*r)
+    blend.transition(entry,fromSlash?.22:hemisphere||changingHeight||transition?.22:stopping?.16-.06*r:.24-.11*r)
   }
 
   function move(input:MoveInput,strength:number,travel:number){
@@ -203,13 +191,9 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     const aimRun=1.7+1.1*forward**2
     const tactical=walk?1.2:aimSprint?pace.sprint:aimRun
     const requested=strength*(input.crouch?walk?1.15:1.75:aiming?tactical:pace[input.gait])
-    // Match the fastest incline take before a sprint hits a grade.
-    // Continue through the last contact before accelerating on the flat.
-    const incline=requested>pace.run&&[-.65,0,1,2].some(d=>{
-      const [nx,,nz]=sampleRootGround(x+d*input.x,z+d*input.z,Infinity).normal
-      return Math.abs(nx*input.x+nz*input.z)>.08
-    })
-    const goal=incline?pace.run:requested
+    const goal=requested
+    const weightScale=posture.speedScale
+    const targetSpeed=(input.gait==='sprint'&&!input.crouch&&(!aiming||aimSprint)?strength*sprintSpeed:goal)*weightScale
     backward=aiming&&!input.crouch&&goal>=.15&&side>(backward?92:108)*degree
     // Both upright hemispheres share the exit from crouch. Keep matching
     // its standing destination until the pelvis has risen into stride range.
@@ -220,12 +204,17 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     const facing=aiming&&!aimSprint?aimYaw+opening:input.crouch?input.facingYaw??yaw:travel
     const angle=wrap(facing-yaw)
     match(stance,goal,travel,angle)
-    // Play SOMA's clean 4.5 m/s fast run at 1.35x during flat sprint (~6.0 m/s)
-    // so both animation and root displacement scale together with zero foot sliding.
-    const fastSprint=input.gait==='sprint'&&!input.crouch&&!incline&&strength>.5&&(!aiming||aimSprint)&&
-      Math.abs(angle)<.45&&take.stance==='standing'&&take.role!=='slope'&&take.role!=='stop'
-    const targetRate=fastSprint?sprintRate:1
-    playRate+=(targetRate-playRate)*(1-Math.exp(-8*dt))
+    // Scale playback rate smoothly to hold consistent world speed across flat ground,
+    // slopes and stairs while keeping feet locked 1:1 with root displacement.
+    const steadyMove=goal>.4&&Math.abs(angle)<.45&&take.stance==='standing'&&
+      (take.role==='move'||take.role==='slope'||take.role==='combo')
+    let targetRate=1
+    if(steadyMove){
+      const base=take.bound.rootMotion('root',tick*dt,(tick+1)*dt).translation
+      const baseSpeed=Math.hypot(base[0],base[2])/dt
+      if(baseSpeed>.5)targetRate=MathUtils.clamp(targetSpeed/baseSpeed,.85,1.38)
+    }
+    playRate+=(targetRate-playRate)*(1-Math.exp(-10*dt))
     const {translation,rotation}=take.bound.rootMotion('root',tick*dt,(tick+playRate)*dt)
     const [dx,dy,dz]=translation
     const spin=wrap(2*Math.atan2(rotation[1],rotation[3]))
@@ -252,8 +241,8 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     // Keep the incoming direction on release. The measured braking step
     // carries the hips over the plant until only idle sway remains.
     const turn=aiming||input.crouch||inCut?0:MathUtils.smoothstep(Math.abs(angle),.5,2.3)
-    const paceGoal=(Math.abs(dy)>.05*distance?Math.min(pace.run,goal):goal)*playRate
-    // Trust MotionBricks' real foot speed 1:1 during steady run/sprint/cuts so feet never skate on ice.
+    const paceGoal=targetSpeed
+    // Trust MotionBricks' playRate-matched foot speed 1:1 on flat and slopes so feet never slide.
     const rootDriven=inCut||(!aiming&&!input.crouch&&goal>=pace.walk&&Math.abs(angle)<.45)||aimSprint
     const stride=rootDriven?measured:MathUtils.lerp(measured,paceGoal,aiming?.84:.25+.5*r)
     const pivot=aiming||input.crouch||inCut?0:MathUtils.smoothstep(Math.abs(turnRate),2,5)
@@ -301,9 +290,10 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
   }
 
   const gravity=9.81,touchdown=58
-  // Flat sprint impacts are below 4.1 m/s even on the next simulation
-  // tick. A walk off the lowest clamber deck (1.1 m) reaches 4.65 m/s.
-  const landingImpact=(speed:number)=>MathUtils.clamp((speed-4.2)/.4,0,1)
+  // Continuous Low (<0.9m) -> Medium (1.0-1.6m) -> High (1.8-2.2m+) landing scale.
+  // Flat jumps peak under 4.0 m/s; a 1.1m waist drop is ~4.65 m/s (~25% medium);
+  // a 2.2m high drop reaches ~6.6 m/s (100% full deep high-land).
+  const landingImpact=(speed:number)=>MathUtils.clamp((speed-4.0)/2.6,0,1)
   const light=required('standingJump'),running=required('runningJump'),sprinting=required('sprintJump'),heavy=required('drop')
   const impactPose=createPose(skeleton)
   let obstacle:ReturnType<typeof crossing>|undefined
@@ -336,10 +326,11 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
         vy=impulse
         inFlight=true
       }
-      // Carry takeoff momentum. The player can brake into the landing.
+      // Carry takeoff momentum on low/medium landings; brake hard only on high drops.
       if(!inFlight&&tick>=touchdown){
-        const braking=!strength||take===heavy?8:take===light?.9:0
-        const retention=1-braking*dt
+        const heavyBrake=take===heavy?MathUtils.lerp(1.5,8,impact):0
+        const braking=!strength?8:take===heavy?heavyBrake:take===light?.9:0
+        const retention=Math.max(0,1-braking*dt)
         vx*=retention;vz*=retention
       }
       const next=resolveCapsule(x+vx*dt,y,z+vz*dt,capsuleRadius,1.78)
@@ -367,9 +358,8 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
           const phase=take===heavy?touchdown-remain/dt:
             apex-(apex-launch)*vy/(vy>=0?impulse:Math.max(-vy,landingSpeed))
           tick+=MathUtils.clamp(phase-tick,0,1.8)
-          // A jump off a deck needs a second foot under the body before
-          // impact. Enter the drop in flight, leaving flat catches intact.
-          if(take!==heavy&&vy<0&&landingImpact(landingSpeed)>.15){
+          // Switch to the two-foot drop catch in flight only for real medium/high drops (>~1.1m).
+          if(take!==heavy&&vy<0&&landingImpact(landingSpeed)>.25){
             take=heavy
             tick=Math.max(18,touchdown-remain/dt)
             blend.transition(sample(),.24)
@@ -396,14 +386,15 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
       return tick>=take.ticks
     }
     const trim=Math.round(8*responsiveness)
-    return tick>=(input.x||input.z?Math.min(take.ticks,touchdown+16-trim+Math.round(impact*10)):take.ticks)
+    const recover=take===heavy?Math.round(6+16*impact):14+Math.round(10*impact)
+    return tick>=(input.x||input.z?Math.min(take.ticks,touchdown+recover-trim):take.ticks)
   }
 
   function step(input:MoveInput){
     const strength=Math.min(1,Math.hypot(input.x,input.z))
     const travel=strength?Math.atan2(input.x,input.z):input.facingYaw??yaw
     const traversing=take.family==='traversal'&&!done(input)
-    const slashing=take===slash&&tick<take.ticks
+    const slashing=take===slash&&tick<slashEnd
     combat.command(input,!slashing&&!traversing)
     if(!traversing&&!slashing&&input.jump&&!combat.busy)begin(probeLedge(x,y,z,yaw),false)
     if(take.family==='traversal'&&!done(input)){
@@ -418,7 +409,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
       tick=0
       blend.transition(sample(),.11)
     }
-    if(take===slash&&tick<take.ticks){
+    if(take===slash&&tick<slashEnd){
       const [,,distance]=take.bound.rootMotion('root',tick*dt,(tick+1)*dt).translation
       vx=Math.sin(yaw)*distance/dt
       vz=Math.cos(yaw)*distance/dt
@@ -430,7 +421,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
   }
   reset()
   return {
-    step,reset,pose,
+    step,reset,pose,posture,
     get weapon(){return combat.weapon},get aiming(){return combat.aiming},
     get aimYaw(){return combat.aimYaw},get pitch(){return combat.pitch},
     get flash(){return combat.flash},get action(){return combat.action},

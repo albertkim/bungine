@@ -3,6 +3,19 @@
 header a { color:var(--accent); font-size:13px; font-weight:600; text-underline-offset:3px; white-space:nowrap }
 #guide { row-gap:10px }
 #actions { margin-left:12px }
+#tuner {
+  position:absolute; top:14px; right:14px; z-index:4; width:256px;
+  padding:12px 14px; border-radius:10px; background:rgba(16,22,30,.86);
+  backdrop-filter:blur(8px); border:1px solid rgba(255,255,255,.12);
+  color:#eef2f6; font-size:12px; display:grid; gap:7px;
+}
+#tuner[hidden] { display:none }
+.tuner-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:2px }
+.tuner-head strong { font-size:13px; letter-spacing:.02em }
+.tuner-head button { padding:2px 8px; font-size:11px; border-radius:5px }
+#tuner label { display:grid; grid-template-columns:86px 1fr 44px; align-items:center; gap:6px }
+#tuner input[type=range] { width:100%; accent-color:var(--accent) }
+#tuner output { text-align:right; font-variant-numeric:tabular-nums; opacity:.85 }
 @media (min-width:1100px) {
   footer { display:grid; grid-template-columns:1fr auto; align-items:center }
   #actions { margin-top:0 }

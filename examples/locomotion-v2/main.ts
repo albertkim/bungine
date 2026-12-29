@@ -1,5 +1,6 @@
 import {controls,type OrbitCamera} from './controls.ts'
 import type {Kind} from '../locomotion/rig.ts'
+import type {PostureKey,PostureProfile} from './posture.ts'
 import {studio} from './studio.ts'
 
 const status=document.querySelector('p')!
@@ -26,7 +27,42 @@ async function start(){
   const paces=document.querySelectorAll('#paces button')
   const weapons=document.querySelectorAll('#weapons button')
   const reticle=document.getElementById('reticle')!
-  let kind:Kind='male',paused=false,crouch=false
+  const tuner=document.getElementById('tuner')!
+  const tunerTitle=document.getElementById('tuner-title')!
+  const knobs=[...tuner.querySelectorAll<HTMLInputElement>('input[data-knob]')]
+  let kind:Kind='male',paused=false,crouch=false,tunerWeapon:PostureKey='unarmed'
+  const knobFormat=(k:keyof PostureProfile,v:number)=>
+    k.endsWith('Deg')?Math.round(v)+'°':k==='speedScale'?v.toFixed(2)+'×':k==='runStanceHold'?Math.round(v*100)+'%':Math.round(v*100)+'cm'
+  function syncTuner(weapon:PostureKey){
+    tunerWeapon=weapon
+    const p=scene.controller.posture.profiles[weapon]
+    tunerTitle.textContent=weapon[0].toUpperCase()+weapon.slice(1)+' Stance'
+    for(const input of knobs){
+      const key=input.dataset.knob as keyof PostureProfile
+      input.value=String(p[key])
+      input.nextElementSibling!.textContent=knobFormat(key,p[key])
+    }
+  }
+  for(const input of knobs){
+    input.oninput=()=>{
+      const key=input.dataset.knob as keyof PostureProfile
+      const val=input.valueAsNumber
+      scene.controller.posture.profiles[tunerWeapon][key]=val
+      input.nextElementSibling!.textContent=knobFormat(key,val)
+    }
+    input.onkeydown=e=>{if(e.key.startsWith('Arrow'))e.stopPropagation()}
+  }
+  tuner.addEventListener('pointerdown',e=>e.stopPropagation())
+  tuner.addEventListener('wheel',e=>e.stopPropagation())
+  button('stance').onclick=()=>{
+    tuner.hidden=!tuner.hidden
+    button('stance').setAttribute('aria-pressed',String(!tuner.hidden))
+    if(!tuner.hidden)syncTuner(scene.controller.weapon)
+  }
+  button('tuner-reset').onclick=()=>{
+    scene.controller.posture.resetPreset(tunerWeapon)
+    syncTuner(tunerWeapon)
+  }
   function toggle(){
     paused=!paused
     button('pause').textContent=paused?'Resume':'Pause'
@@ -97,6 +133,7 @@ async function start(){
     }
     scene.render(camera,undefined,view.value==='overview')
     const c=scene.controller
+    if(c.weapon!==tunerWeapon)syncTuner(c.weapon)
     reticle.hidden=!c.aiming||c.weapon!=='carbine'
     for(const b of weapons)b.setAttribute('aria-pressed',String(b.id===c.weapon))
     const name=c.action??c.take.clip.name

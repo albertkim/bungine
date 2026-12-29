@@ -10,7 +10,7 @@ import type {MoveInput} from './controller.ts'
 const dt=1/60,degree=Math.PI/180,up=new Vector3(0,1,0),pitchAxis=new Vector3(1,0,0)
 const wrap=(a:number)=>Math.atan2(Math.sin(a),Math.cos(a))
 const clamp=(a:number,max:number)=>MathUtils.clamp(a,-max,max)
-export const slashRecovery=.38
+export const slashRecovery=.22
 
 export function createCombat(pose:Pose,{required,idleTake}:Library){
   const {skeleton}=pose
@@ -20,7 +20,7 @@ export function createCombat(pose:Pose,{required,idleTake}:Library){
   const ready=required('combatReady')
   const katana=required('katanaCarry'),guard=required('katanaGuard'),slash=required('katanaSlash')
   const raisedMask=boneMask(skeleton,{rightClavicle:.82,rightWrist:1})
-  const carryMask=boneMask(skeleton,{rightClavicle:.25,rightShoulder:0,rightElbow:.42,rightWrist:.95})
+  const carryMask=boneMask(skeleton,{rightClavicle:.45,rightShoulder:.82,rightElbow:.78,rightWrist:.98})
   const sword=katana.bound.sample(0),raised=guard.bound.sample(0)
   // Turn the arm about its own axis after mixing in the stride. Keep the
   // elbow soft and the edge angled down and away from the passing foot.
@@ -135,9 +135,15 @@ export function createCombat(pose:Pose,{required,idleTake}:Library){
     chest.premultiply(mid.invert()).toArray(pose.rotations,chestIndex)
   }
 
-  function carrySword(seconds:number,resting:boolean){
+  function carrySword(seconds:number,resting:boolean,speed:number){
     layer(pose,sword,{mask:carryMask},pose)
     mid.fromArray(pose.rotations,armIndex).multiply(turnOut).toArray(pose.rotations,armIndex)
+    // Sweep the sword arm further back during running & sprinting so the blade trails sleekly.
+    const runSweep=MathUtils.smoothstep(speed,1.2,4.5)
+    if(runSweep>.01){
+      adjustment.setFromEuler(cross.set(22*degree*runSweep,-16*degree*runSweep,-10*degree*runSweep,'YXZ'))
+      mid.fromArray(pose.rotations,armIndex).multiply(adjustment).toArray(pose.rotations,armIndex)
+    }
     idleWeight+=clamp(Number(resting)-idleWeight,seconds*(resting?2.4:4))
     if(!idleWeight){
       idleTime=0
@@ -154,14 +160,18 @@ export function createCombat(pose:Pose,{required,idleTake}:Library){
 
   function compose(seconds:number,take:Take,px:number,py:number,pz:number,heading:number,speed:number){
     x=px;y=py;z=pz;yaw=heading
-    const active=!!take.stance
+    // Preserve weapon hold (2-hand carbine grip & controlled katana carry) during
+    // jumps and falls. Only release the hands for ledge obstacles (vault/clamber).
+    const airborne=take.clip.name==='standingJump'||take.clip.name==='runningJump'||
+      take.clip.name==='sprintJump'||take.clip.name==='drop'
+    const active=!!take.stance||airborne
     const reaching=pickup&&pickup.tick<=18
     const next=!active?undefined:reaching?required('tablePickup'):
       weapon==='carbine'?carbine:aiming?(weapon==='katana'?guard:ready):undefined
     // Compose carry locally before the transition so the free arm and torso
     // continue their stride. Raise just the sword while clearing the table.
-    const local=active&&!next&&weapon==='katana'?(nearTable()?raised:sword):undefined
-    if(local===sword)carrySword(seconds,take.stance==='standing'&&speed<.35)
+    const local=active&&!next&&weapon==='katana'?(nearTable()&&!airborne?raised:sword):undefined
+    if(local===sword)carrySword(seconds,take.stance==='standing'&&speed<.35,speed)
     else idleWeight=idleTime=0
     if(!next){
       if(local===raised)layer(pose,raised,{mask:raisedMask},pose)
