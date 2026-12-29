@@ -33,7 +33,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
   const slash=required('katanaSlash'),slashEnd=29
   const hipHeight=3*skeleton.index('pelvis')+1
   const limits={soft:false,scratch:new Float32Array(12)}
-  let take=idleTake,tick=0,playRate=1
+  let take=idleTake,tick=0,playRate=1,strideCompress=1
   let responsiveness=.5,groundingWeight=1,untilSearch=0,sinceCut=1
   let lastGoal=0,lastTravel=0,lastAim=false,brakeEnd=0
 
@@ -63,14 +63,14 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     combat.compose(seconds,take,motor.x,motor.y,motor.z,motor.yaw,motor.speed)
     posture.applyUpper(pose,combat.weapon,motor.speed,stanceActive,combat.aiming,seconds,motor.turnRate,motor.goalSpeed,motor.turnError,crouched,grade,motor.y,stanceActive||postTouchdown)
     applyJointLimits(pose,limits)
-    ground.update(pose,motor.x,motor.y,motor.z,motor.yaw,seconds,groundingWeight,motor.vx,motor.vz,grade,!!take.stance)
+    ground.update(pose,motor.x,motor.y,motor.z,motor.yaw,seconds,groundingWeight,motor.vx,motor.vz,grade,!!take.stance,take.clipGrade,strideCompress)
   }
 
   function reset(startX=0,startZ=0,heading=0){
     take=idleTake
     motor.reset(startX,startZ,heading)
     tick=impact=untilSearch=lastGoal=brakeEnd=0
-    playRate=1;sinceCut=1
+    playRate=1;strideCompress=1;sinceCut=1
     lastTravel=heading
     groundingWeight=1
     lastAim=inFlight=false
@@ -293,22 +293,29 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     match(stance)
 
     // Steady playback rate using clip's smoothed local segmentSpeed (exact constant on loops).
-    // For authored cuts, scale playback rate with Feel so Snappy executes the plant-and-push
-    // animation itself faster instead of ripping the capsule away from a slow 1.0x foot plant.
+    // On steep uphill slopes and stairs, apply stair-climbing biomechanics: shorten horizontal
+    // step length (stepScale) and increase cadence (cadenceBoost) proportionally so steps are
+    // shorter, quicker, and naturally lift up over the incline without stretching or sliding.
     let targetRate=1,strideScale=1
+    const uphill=take.stance==='standing'&&motor.goalSpeed>.2?MathUtils.clamp((motor.grade-.12)/.52,0,1):0
+    const cadenceBoost=1+uphill*.35
     const segSpd=take.segmentSpeed(tick*dt)
     const paceable=motor.goalSpeed>.08&&take.stance&&take.role!=='idle'&&take.role!=='stop'&&take.role!=='cut'&&take.role!=='start'&&take.role!=='shift'
     if(take.role==='cut'){
       const boost=take.speedTier==='fast'?MathUtils.lerp(1.15,1.72,responsiveness):MathUtils.lerp(1.0,1.62,responsiveness)
       targetRate=boost
     }else if(paceable&&segSpd>.35){
-      const desired=take.stance==='standing'&&!combat.aiming?motor.goalSpeed:motor.speed
+      const desired=(take.stance==='standing'&&!combat.aiming?motor.goalSpeed:motor.speed)*(1-uphill*.22)
       if(desired>.05){
-        const ratio=desired/segSpd
-        targetRate=MathUtils.clamp(ratio,.55,1.5)
-        strideScale=ratio<targetRate?ratio/targetRate:ratio>targetRate?ratio/targetRate:1
+        const baseRatio=desired/segSpd
+        const wantedRate=baseRatio*cadenceBoost
+        const maxRate=Math.min(1.95,1.5*cadenceBoost)
+        targetRate=MathUtils.clamp(wantedRate,.55,maxRate)
+        strideScale=MathUtils.clamp(baseRatio/targetRate,.62,1.25)
       }
     }
+    const wantCompress=uphill>.05?Math.min(1,strideScale):1
+    strideCompress+=(wantCompress-strideCompress)*(1-Math.exp(-10*dt))
     if(take.role==='cut'&&sinceCut<.05)playRate=targetRate
     else playRate+=(targetRate-playRate)*(1-Math.exp(-8*dt))
 

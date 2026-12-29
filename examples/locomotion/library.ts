@@ -87,8 +87,11 @@ export function loadLibrary(skeleton:Skeleton,bytes:Uint8Array,table:Uint8Array)
       }
     }
 
+    const rm=bound.rootMotion('root',0,clip.duration,false).translation
+    const clipGrade=rm[2]>.15?Math.max(-.6,Math.min(.6,rm[1]/rm[2])):0
+
     return [clip.name,{
-      clip,stance:tag,family,role,speedTier,fromTier,loop,turnAngle,travelAngle,
+      clip,stance:tag,family,role,speedTier,fromTier,loop,turnAngle,travelAngle,clipGrade,
       entryStart:effEntryStart,entryEnd:effEntryEnd,
       bound,speeds,segmentSpeed,remainingYaw,ticks:Math.round(60*clip.duration)
     }]

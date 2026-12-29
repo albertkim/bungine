@@ -167,9 +167,10 @@ export function createPosture(skeleton:Skeleton){
     if(!seconds){
       smoothPelvisDrop=sampleDrop;heldPelvisDrop=sampleDrop;dropTarget=dropRiseVel=0
     }else{
-      smoothPelvisDrop+=(sampleDrop-smoothPelvisDrop)*(1-Math.exp(-6*seconds))
-      // Capture deep landing dips instantly during traversals (!active); track smoothed hip height
-      // + launch crouch during locomotion so stride bounce never ratchets steady running hips.
+      // Only track smoothPelvisDrop during locomotion so traversal crouches (drop/jump/vault)
+      // never pull the locomotion baseline down and prematurely cancel landing rise.
+      if(active)smoothPelvisDrop+=(sampleDrop-smoothPelvisDrop)*(1-Math.exp(-6*seconds))
+      else smoothPelvisDrop+=(Math.min(sampleDrop,.05)-smoothPelvisDrop)*(1-Math.exp(-6*seconds))
       const refDrop=Math.min(.34,active?smoothPelvisDrop+launchDrop:sampleDrop)
       const downGoal=Math.max(refDrop,dropTarget)
       if(downGoal>heldPelvisDrop+1e-4){
@@ -254,7 +255,9 @@ export function createPosture(skeleton:Skeleton){
     stanceW+=(targetStanceW-stanceW)*k
     const recoverWeight=active||recoverActive?1:0
     const dropAllowance=!crouch&&!aiming?1:0
-    const dropLag=Math.max(0,heldPelvisDrop-sampleDrop)
+    // Compare against smoothed baseline during active locomotion so natural per-stride
+    // pelvis bounce rides completely untouched instead of being flattened by leg IK.
+    const dropLag=Math.max(0,heldPelvisDrop-(active?smoothPelvisDrop:sampleDrop))
     const recoveryDrop=MathUtils.clamp(dropLag*dropAllowance,0,.30)*recoverWeight
     const anyOffset=legs.some(l=>l.step>0||Math.abs(l.dx)>.002||Math.abs(l.dz)>.002||Math.abs(l.yaw)>.002)
     if(stanceW<.002&&!anyOffset&&recoveryDrop<.002)return
@@ -298,9 +301,9 @@ export function createPosture(skeleton:Skeleton){
           leg.target.y+=stepArc*liftH
         }
       }
-      // Clamp ankle target safely within anatomical leg reach.
+      // Clamp ankle target safely within anatomical leg reach (only reserve 12mm for bladed stance).
       v.copy(leg.target).sub(hipPos)
-      const maxR=leg.length-.012
+      const maxR=leg.length-(anyOffset?.012:.002)
       if(v.length()>maxR)leg.target.copy(hipPos).addScaledVector(v.normalize(),maxR)
 
       e.setFromQuaternion(leg.rot,'YXZ')

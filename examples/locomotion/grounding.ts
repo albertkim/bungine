@@ -9,7 +9,7 @@ import type {createRig} from './rig.ts'
 type Rig=ReturnType<typeof createRig>
 const clamp=(a:number,max:number)=>MathUtils.clamp(a,-max,max)
 
-const softZone=.006,extensionMargin=.0015
+const softZone=.003,extensionMargin=.001
 const up=new Vector3(0,1,0)
 const pitchAxis=new Vector3(1,0,0)
 const position=(pose:Pose,bone:number)=>new Vector3().fromArray(pose.translations,3*bone)
@@ -39,6 +39,7 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
     return {hip,knee,ankle,tip,hinge,length,lock,forefoot,release,support,chain:[hip,knee,ankle] as const,
       tilt:0,bank:0,unloaded:0,awaitSwing:false,peel:0,lastPitch:0,lastFlex:0,
       ankleY:0,floor:0,kneeAngle:0,maxReach:length,pivots:[new Vector3(),new Vector3(),new Vector3()],probe:-1,
+      prevEndZ:NaN,arch:0,
       options:{pole:new Vector3().toArray(),orientation:new Quaternion().toArray(),limits:true}}
   })
   const supports=feet.map(f=>f.support)
@@ -48,22 +49,24 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
   const roll=new Vector3(),localHip=new Vector3(),arm=new Vector3(),v=new Vector3()
   const orientation=new Quaternion(),toeRotation=new Quaternion(),rotation=new Quaternion()
   const q=new Quaternion(),angles=new Euler()
-  let drop=0,grade=0,c=1,s=0
+  let drop=0,grade=0,authoredGrade=0,c=1,s=0
   function reset(){
     for(const foot of feet){
       foot.lock.reset()
       foot.awaitSwing=false
       foot.release.weight=foot.tilt=foot.bank=foot.unloaded=foot.peel=0
       foot.probe=-1
-      foot.lastPitch=foot.lastFlex=0
+      foot.lastPitch=foot.lastFlex=foot.arch=0
+      foot.prevEndZ=NaN
     }
-    drop=grade=0
+    drop=grade=authoredGrade=0
   }
 
-  // Sample under each articulated probe, including the free shoe. At the
-  // probe's XZ the signed plane distance is dy * normal.y. Divide by
-  // normal.y for the vertical ankle correction, never by the root normal.
-  function gap(p:Vector3,offset:Vector3){
+  // Sample under each articulated probe, including the free shoe. On stairs (where shoes stay
+  // horizontally level on treads), evaluate the stair plane at the shoe's anchor XZ instead of
+  // letting the diagonal ramp at the 22cm toe tip demand +14cm of fake extra knee bend.
+  function gap(p:Vector3,offset:Vector3,stairH?:number){
+    if(stairH!==undefined)return p.y+offset.y-(stairH-root.y)
     const px=root.x+c*(p.x+offset.x)+s*(p.z+offset.z)
     const pz=root.z-s*(p.x+offset.x)+c*(p.z+offset.z)
     const surface=sampleFootSurface(px,pz,root.y)
@@ -71,10 +74,12 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
   }
   function clearance(foot:Foot,p:Vector3){
     const {hinge,forefoot}=foot
-    let low=gap(p,v.copy(heelPoint).applyQuaternion(orientation))
+    const surf=sampleFootSurface(root.x+c*p.x+s*p.z,root.z-s*p.x+c*p.z,root.y)
+    const stairH=surf.kind==='stairs'?surf.height:undefined
+    let low=gap(p,v.copy(heelPoint).applyQuaternion(orientation),stairH)
     for(const offset of forefoot){
       v.copy(offset).applyQuaternion(toeRotation).add(hinge).applyQuaternion(orientation)
-      low=Math.min(low,gap(p,v))
+      low=Math.min(low,gap(p,v,stairH))
     }
     return low
   }
@@ -104,12 +109,15 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
   }
 
   function update(pose:Pose,x:number,y:number,z:number,yaw:number,seconds:number,weight:number,
-    vx:number,vz:number,sampledGrade:number,matched:boolean){
+    vx:number,vz:number,sampledGrade:number,matched:boolean,clipGrade=0,strideCompress=1){
     if(!weight)reset()
-    // The legs blend across a motion cut. Their reference ground must
-    // follow the same transition when the next sample is on another grade.
-    grade+=(sampledGrade-grade)*(1-Math.exp(-seconds*18))
+    // The legs blend across a motion cut. Track both the course slope (grade) and the
+    // clip's own cooked ground slope (authoredGrade) so steep ramps/stairs never wipe out swing lift.
+    const kGrade=1-Math.exp(-seconds*18)
+    grade+=(sampledGrade-grade)*kGrade
+    authoredGrade+=(clipGrade-authoredGrade)*kGrade
     if(Math.abs(grade)<.0001)grade=0
+    if(Math.abs(authoredGrade)<.0001)authoredGrade=0
     if(weight&&weight<1)copyPose(pose,ungrounded)
     forwardKinematics(pose,model)
     root.set(x,y,z)
@@ -127,9 +135,9 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
       const flex=-2*Math.atan(toeRotation.x/toeRotation.w)
       const pitch=Math.min(grade?Math.max(0,angle):angle,Math.max(0,flex))
       const margin=.0006+.0009*Math.min(1,Math.abs(pitch)/.13)
-      // Preserve the swing height from the cooked gait. The lock owns
-      // horizontal travel only, the surface solver owns vertical reach.
-      const height=(p:Vector3)=>end.y+p.y-grade*(end.z+p.z)
+      // Preserve the swing height from the cooked gait relative to the clip's own ground plane
+      // (authoredGrade), not the steeper course slope, so forward swings keep their full lift.
+      const height=(p:Vector3)=>end.y+p.y-authoredGrade*(end.z+p.z)
       let lift=height(v.copy(heelPoint).applyQuaternion(orientation))
       for(const offset of forefoot){
         lift=Math.min(lift,height(v.copy(offset).applyQuaternion(toeRotation).add(hinge).applyQuaternion(orientation)))
@@ -137,6 +145,7 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
       const pivot=pitch<0?heelPoint:hinge
       roll.copy(pivot).applyAxisAngle(pitchAxis,pitch).sub(pivot).applyAxisAngle(up,heading)
       target.copy(end)
+      if(strideCompress<.999)target.z*=strideCompress
       const side=i===0?1:-1
       // Seed the first footprint under the already pitched forefoot.
       // A descending toe landing may be far ahead of the flat heel.
@@ -264,6 +273,13 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
         angles.z=clamp(angles.z+foot.bank,.42)
         orientation.setFromEuler(angles)
       }
+      // Active uphill swing dorsiflexion (pull toes slightly up while lifting the front foot
+      // over a steep slope or stair riser so the toe clears cleanly instead of dangling down).
+      if(!contact&&foot.arch>.005){
+        const toeClear=Math.min(.22,foot.arch*1.8)
+        angles.x=Math.max(-maxDorsiflexion,angles.x-toeClear)
+        orientation.setFromEuler(angles)
+      }
       // Begin a toe-first landing only when actively stepping down onto a lower surface
       // (stairs or downhill). Never force toe-pointing while standing stationary.
       if(!contact&&distance>.15&&surface.height<y-.015&&surface.height>y-.45&&lift<.12){
@@ -289,25 +305,33 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
       const surfaceGap=clearance(foot,target)
       const floor=target.y+margin-surfaceGap
       foot.floor=floor
-      // Once free, recover the authored swing in the pelvis frame. A
-      // trailing foot must not follow the hill down as the body climbs.
-      const swing=Math.max(floor,MathUtils.lerp(floor+Math.max(0,lift-margin),target.y,
+      // Preserve authored swing clearance above rising surfaces (stairs/ramps), while keeping
+      // a trailing foot high in the pelvis frame on downhills so it never chases the slope down.
+      const climbTarget=floor+Math.max(0,lift-margin)
+      const swing=floor>target.y?climbTarget:Math.max(floor,MathUtils.lerp(climbTarget,target.y,
         MathUtils.smoothstep(lift,0,.06)))
       target.y=MathUtils.lerp(swing,floor,contact)
-      if(!contact&&matched&&vx*nx+vz*nz<0){
-        // Look one step ahead along the rising surface so the swinging
-        // toe clears it before hard contact can drive the ankle up.
-        const rise=-(vx*nx+vz*nz)*seconds/ny
-        const passing=MathUtils.smoothstep(target.z,-.35,-.08)
-        target.y=Math.max(target.y,floor+1.5*rise*passing*MathUtils.smoothstep(lift,.01,.08))
+      const climbSlope=distance>.15?Math.max(vx*nx+vz*nz<0?-(vx*nx+vz*nz)/(distance*ny):0,grade>0?grade:0):0
+      // Smooth bell-shaped uphill forward swing arch driven by the foot's own forward velocity in
+      // pelvis space: rises briskly into a clear front-foot knee lift over steep ramps & stairs,
+      // holds lift through forward reach, and sets down cleanly right before heel-strike.
+      const footFwdVel=seconds>0&&Number.isFinite(foot.prevEndZ)?(end.z-foot.prevEndZ)/seconds:0
+      foot.prevEndZ=end.z
+      const fwdBell=!contact&&matched&&climbSlope>.08
+        ?MathUtils.smoothstep(footFwdVel,.06,.70)*MathUtils.smoothstep(target.z,-.20,.02):0
+      const wantArch=MathUtils.clamp((climbSlope-.06)*.22,0,.125)*fwdBell
+      const kArch=wantArch>foot.arch?36:24
+      foot.arch+=seconds?(wantArch-foot.arch)*(1-Math.exp(-kArch*seconds)):wantArch-foot.arch
+      if(!contact&&foot.arch>.001){
+        target.y=Math.max(target.y,floor+foot.arch)
       }
       if(weight===1&&seconds&&matched){
         const previousY=foot.ankleY-y
         // Smooth the vertical swing across cuts while retaining the
-        // articulated sole as a hard lower bound.
+        // articulated sole as a hard lower bound. Allow smooth uphill ankle lift too.
         const rate=contact?100:34+10*distance
         const delta=(target.y-previousY)*(1-Math.exp(-rate*seconds))
-        const speedLimit=1.32+Math.max(0,distance-1.5)*1.4+Math.max(0,y-surface.height)*12
+        const speedLimit=1.32+Math.max(0,distance-1.5)*1.4+Math.abs(y-surface.height)*12
         target.y=Math.max(floor,previousY+clamp(delta,seconds*speedLimit))
       }
       if(contact)release.offset.y=target.y-end.y
