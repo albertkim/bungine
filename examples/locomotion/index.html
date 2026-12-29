@@ -42,7 +42,8 @@
         <option value="0.5">½×</option>
         <option value="0.25">¼×</option>
       </select>
-      <input type="range" min="0" value="0" aria-label="Demo frame">
+      <label class="feel" title="Motion matching responsiveness (0% Grounded to 100% Snappy)"><span>Feel</span><input id="feel" type="range" min="0" max="100" step="5" value="0"><output id="feel-value">Grounded 0%</output></label>
+      <input id="frame" type="range" min="0" value="0" aria-label="Demo frame">
       <time></time>
     </section>
     <div id="guide"><span><kbd>WASD</kbd> / arrows / left stick</span><span><kbd>Alt</kbd> Walk</span><span><kbd>Shift</kbd> Sprint</span><span>Drag to orbit</span><span><kbd>Space</kbd> Jump, vault or climb</span><span><kbd>P</kbd> Pause</span><span><kbd>R</kbd> Reset</span></div>

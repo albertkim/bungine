@@ -42,13 +42,15 @@ async function start(){
       seek(target,inputs)
       scene.render(visible,view)
     }
-    Object.assign(window,{studio:{duration,frame,trajectory}})
+    Object.assign(window,{studio:{duration,frame,trajectory,responsiveness:(v:number)=>scene.setResponsiveness(v)}})
     return
   }
 
-  const labels=document.querySelectorAll('output')
+  const labels=document.querySelectorAll<HTMLOutputElement>('figcaption output')
   const pause=document.querySelector<HTMLButtonElement>('#pause')!
-  const slider=document.querySelector('input')!
+  const slider=document.querySelector<HTMLInputElement>('#frame')!
+  const feel=document.querySelector<HTMLInputElement>('#feel')!
+  const feelValue=document.querySelector<HTMLOutputElement>('#feel-value')!
   const speed=document.querySelector<HTMLSelectElement>('#speed')!
   const clock=document.querySelector('time')!
   const buttons=document.querySelectorAll('#modes button')
@@ -56,6 +58,14 @@ async function start(){
   const view=document.querySelector<HTMLSelectElement>('#view')!
   let preset:keyof typeof views='audience'
   let mode:Mode='demo',paused=false,character:Mode='male'
+  function updateFeel(){
+    const pct=feel.valueAsNumber
+    scene.setResponsiveness(pct/100)
+    const tag=pct<25?'Grounded':pct<75?'Balanced':'Snappy'
+    feelValue.value=tag+' '+pct+'%'
+  }
+  feel.oninput=updateFeel
+  updateFeel()
   function setView(name:keyof typeof views){
     preset=name
     view.value=name

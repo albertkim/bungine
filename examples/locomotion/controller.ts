@@ -76,7 +76,7 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
   const limits={soft:false,scratch:new Float32Array(12)}
   let take=idle,tick=0,age=0,speed=0,vx=0,vz=0
   let x=0,y=0,z=0,yaw=0,look=0,bank=0,turnRate=0,steer=0
-  let vy=0,slopeLean=0,groundingWeight=1,stride=1
+  let vy=0,slopeLean=0,groundingWeight=1,stride=1,responsiveness=0
   let lateral=0,lastHeading=0,lastGait:Gait='run',moving=false
   function sample(){
     return take.bound.sample(tick*dt,target,{loop:take.loop,inPlace:'root'})
@@ -106,7 +106,8 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     // floor. Including the remaining flight height here pulls the legs
     // straight and lowers the pelvis before contact.
     const groundY=inFlight&&groundingWeight?sampleRootGround(x,z,y).height:y
-    ground.update(pose,x,groundY,z,yaw,seconds,groundingWeight,stride,take.grade)
+    const lockScale=responsiveness?MathUtils.clamp(1-responsiveness*(.32+.65*MathUtils.smoothstep(Math.abs(steer),1.2,6)),.08,1):1
+    ground.update(pose,x,groundY,z,yaw,seconds,groundingWeight,stride,take.grade,lockScale)
   }
   function reset(startX=0,startZ=0,heading=0){
     take=idle
@@ -126,7 +127,8 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     const trajectory=predict(vx,vz,yaw,goal,angle)
     const result=db.search({pose,previous,dt,trajectory},{
       eligible:(clip,time)=>allow(required(clip.name),time),
-      continuation:take.family==='traversal'||take.family==='slope'?undefined:{clipId:take.clip.name,time:tick*dt},transitionCost:.32,
+      continuation:take.family==='traversal'||take.family==='slope'?undefined:{clipId:take.clip.name,time:tick*dt},
+      transitionCost:MathUtils.lerp(.32,.08,responsiveness),
       weights:{positions:1.4,velocities:.8,curves:1.8,trajectory:.7,facing:.32}
     })
     if(!result)throw Error('No eligible locomotion sample after '+take.clip.name)
@@ -150,10 +152,11 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
 
   function decide(input:MoveInput,strength:number,angle:number,change:number){
     const {family,gait,closure}=take
+    const r=responsiveness
     const goal=pace[input.gait]*strength
-    const settled=take===idle||family==='turn'||(family==='stop'&&tick>=closure&&speed<.08)
+    const settled=take===idle||family==='turn'||(family==='stop'&&(tick>=closure||r>=.5)&&speed<MathUtils.lerp(.08,.48,r))
     if(!strength){
-      if(family==='turn'&&tick<take.ticks-42)return
+      if(family==='turn'&&tick<take.ticks-42&&r<.5)return
       if(settled){
         if(input.facingYaw!==undefined&&Math.abs(angle)>=55*degree){
           const turn=Math.sign(angle)*(Math.abs(angle)>=135*degree?180:90)
@@ -164,10 +167,11 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
       }
       if(family==='stop')return
       const braking=speed>3.9?'sprint':speed>1.65?'run':'walk'
-      const leadOut=pose.curves.some(v=>v<.5)?blendSeconds:0
+      const leadOut=pose.curves.some(v=>v<.5)?MathUtils.lerp(blendSeconds,.08,r):0
       return match(0,0,(t,time)=>t.family==='stop'&&t.gait===braking&&time+leadOut<t.closure*dt)
     }
     const launch=()=>{
+      if(r>=.65)return match(goal,0,t=>t.loop&&t.gait===input.gait)
       const direction=sector(angle)
       const first=input.gait==='walk'?'walk':'run'
       return match(pace[first]*strength,angle,(t,time)=>t.family==='start'&&t.gait===first&&
@@ -179,8 +183,9 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     const corner=family==='pivot'||family==='cut'
     const redirected=Math.abs(change)>=65*degree
     const changed=input.gait!==lastGait
-    if(corner&&!redirected&&tick<take.ticks-42&&(tick<take.apex+26||speed<pace[gait]*strength*.86))return
-    if(family==='start'&&!redirected&&!changed&&speed<pace[gait]*strength*(gait==='walk'?.76:.91)&&tick<take.ticks-42)return
+    const holdApex=Math.round(MathUtils.lerp(26,0,r))
+    if(corner&&!redirected&&r<.65&&tick<take.ticks-42&&(tick<take.apex+holdApex||speed<pace[gait]*strength*.86))return
+    if(family==='start'&&!redirected&&!changed&&speed<pace[gait]*strength*(gait==='walk'?.76:.91)*(1-.72*r)&&tick<take.ticks-42)return
     // Near the planted pause, a new lateral command can launch off the
     // supporting foot. A full reversal still needs the planted pivot.
     if(speed<.65&&(family==='stop'||(family==='start'&&(changed||redirected))||
@@ -190,6 +195,7 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
       ?speed>4.05?'sprint':speed>2.1?'run':'walk'
       :gait
     if(direction&&(!corner||redirected)){
+      if(r>=.55)return match(goal,0,t=>t.loop&&t.gait===input.gait)
       const action=direction===180?'pivot':'cut'
       // Keep the approach to a fast planted reversal. A walk already
       // rounding a corner can join the turn closer to its apex.
@@ -199,7 +205,7 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
         (direction===180||t.angle*angle>0)&&time<=(t.apex-approach)*dt&&
         (!rounding||time>=(t.apex-31)*dt))
     }
-    if(family==='transition'&&!changed&&!redirected&&tick<take.ticks-42&&Math.abs(speed-pace[gait]*strength)>.18*strength)return
+    if(family==='transition'&&!changed&&!redirected&&r<.55&&tick<take.ticks-42&&Math.abs(speed-pace[gait]*strength)>.18*strength)return
     if(input.gait==='walk'&&gait==='walk'&&(take.loop||family==='start'&&tick>=take.strikes[0].tick)){
       const surface=sampleRootGround(x,z,y)
       const [nx,,nz]=surface.normal
@@ -211,9 +217,10 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
       }
       if(family==='slope')return walkPhase(required('walk'))
     }
-    if(take.loop&&!changed&&!redirected&&age<9)return
+    if(take.loop&&!changed&&!redirected&&age<Math.round(MathUtils.lerp(9,2,r)))return
     const from=family==='transition'&&changed&&gait!=='run'?current:gait
     if(from!==input.gait&&family!=='stop'){
+      if(r>=.65)return match(goal,0,t=>t.loop&&t.gait===input.gait)
       const next=from==='run'?input.gait:'run'
       return match(pace[next]*strength,angle,(t,time)=>t.family==='transition'&&t.gait===next&&
         t.clip.name.startsWith(from)&&time>=.3&&time<=.92)
@@ -328,13 +335,13 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     take=ledge?required(ledge.kind==='vault'?'speedVault':ledge.height-y>1.3?'chestClamber':'waistClamber'):
       fall?heavy:speed>=3.8?sprinting:speed>=.8?running:light
     obstacle=ledge?crossing(ledge):undefined
-    tick=fall?18:0
+    tick=fall?18:!ledge&&responsiveness?Math.round((take===light?10:5)*responsiveness):0
     inFlight=fall
     vy=impact=0
     age=0
     stride=1
     turnRate=steer=lateral=0
-    blend.transition(sample(),fall?.16:.14)
+    blend.transition(sample(),fall?.16:MathUtils.lerp(.14,.07,responsiveness))
   }
   function advance(input:MoveInput,strength:number,desired:number){
     copyPose(pose,previous)
@@ -415,7 +422,8 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
       if(obstacle.vault)return tick>=(input.x||input.z?58:take.ticks)
       return tick>=take.ticks
     }
-    return tick>=(input.x||input.z?Math.min(take.ticks,touchdown+16+Math.round(impact*10)):take.ticks)
+    const trim=Math.round(8*responsiveness)
+    return tick>=(input.x||input.z?Math.min(take.ticks,touchdown+16-trim+Math.round(impact*10)):take.ticks)
   }
   function resume(input:MoveInput,strength:number,angle:number){
     if((take===running||take===sprinting)&&strength){
@@ -461,7 +469,7 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
       take=required(cut.name)
       tick=Math.round(cut.time/dt)
       age=0
-      blend.transition(sample(),leaving?.24:undefined)
+      blend.transition(sample(),MathUtils.lerp(leaving?.24:blendSeconds,leaving?.10:.08,responsiveness))
     }
     // Directional launches take a real step around the stance foot. Once
     // clear, converge on the requested line over the next few strides.
@@ -475,31 +483,35 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     const spin=heading(rotation)
     const turn=family==='pivot'||family==='cut'||family==='turn'||(family==='start'&&Math.abs(take.angle)>.5)
     const remaining=turn?heading(bound.rootMotion('root',tick*dt,take.clip.duration).rotation):0
-    // Reserve the authored turn. Only the residual is steered, when one
-    // foot can swing. No extra swivel during double support or flight.
+    // Reserve the authored turn. At grounded responsiveness (0), steer only
+    // the residual during single support. Higher responsiveness yields more
+    // immediate motor turning and acceleration, tolerating controlled slide.
+    const r=responsiveness
     const support=(target.curves[0]>.5)!==(target.curves[1]>.5)
     const error=wrap(angle-remaining)
     const arc=family==='arc'?take.angle/take.clip.duration:0
     const lead=family==='arc'?clamp(turnRate-arc,2)*1.5:0
-    const rate=clamp(error*8+lead,4)*MathUtils.smoothstep(speed,0,.9)
-    steer+=(rate-steer)*.32
-    const correction=moving&&support&&(family!=='pivot'||tick>take.apex+12)?steer*dt:0
+    const rate=clamp(error*MathUtils.lerp(8,24,r)+lead,MathUtils.lerp(4,15,r))*MathUtils.smoothstep(speed,0,MathUtils.lerp(.9,.12,r))
+    steer+=(rate-steer)*MathUtils.lerp(.32,.78,r)
+    const steerAuth=support?1:r*r
+    const correction=moving&&steerAuth>0&&(family!=='pivot'||tick>take.apex+12||r>.5)?steer*steerAuth*dt:0
     const dyaw=take===idle?0:spin+correction
     const distance=Math.hypot(translation[0],translation[2])
     let velocity=distance/dt
     if(family==='stop'){
       // Braking starts on the release tick, including on a rising key or
       // when an interrupted launch was slower than any stop entry.
-      velocity=Math.min(velocity,Math.max(0,speed-dt*.75))
+      velocity=Math.min(velocity,Math.max(0,speed-dt*MathUtils.lerp(.75,11,r)))
     }else if(moving){
       velocity*=strength
-      if(family!=='pivot'&&family!=='cut')velocity=speed+clamp(velocity-speed,dt*12)
+      if(r>0)velocity=MathUtils.lerp(velocity,pace[input.gait]*strength,r*.85)
+      if(family!=='pivot'&&family!=='cut')velocity=speed+clamp(velocity-speed,dt*MathUtils.lerp(12,36,r))
     }
     let travel=yaw+Math.atan2(translation[0],translation[2])
-    if(moving&&!turn&&family!=='arc'){
+    if(moving&&((!turn&&family!=='arc')||r>.35)){
       // Remove the forward clips' lateral bias without rotating planted
       // shoes. Limit the correction while the torso catches a new heading.
-      travel+=clamp(wrap(desired-travel),.32)-clamp(lateral*1.6,.24)
+      travel+=clamp(wrap(desired-travel),MathUtils.lerp(.32,Math.PI,r))-clamp(lateral*1.6,.24)*(1-r)
     }
     if(moving&&(family==='start'||Math.abs(lateral)>.0001)&&Math.abs(change)<.001)
       lateral+=velocity*dt*Math.sin(travel-desired)
@@ -538,6 +550,8 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     step,reset,pose,
     get x(){return x},get y(){return y},get z(){return z},get yaw(){return yaw},get speed(){return speed*stride},
     get groundingWeight(){return groundingWeight},
+    get responsiveness(){return responsiveness},
+    set responsiveness(v:number){responsiveness=MathUtils.clamp(v,0,1)},
     get take(){return take},get time(){return tick*dt},
   }
 }
@@ -615,7 +629,7 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
     return clearance(foot,end)
   }
 
-  function update(pose:Pose,x:number,y:number,z:number,yaw:number,seconds:number,weight:number,stride=1,grade=0){
+  function update(pose:Pose,x:number,y:number,z:number,yaw:number,seconds:number,weight:number,stride=1,grade=0,lockScale=1){
     if(!weight){reset();return}
     if(weight<1)copyPose(pose,ungrounded)
     forwardKinematics(pose,model)
@@ -652,7 +666,7 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
       const signal=!grade&&!lock.state.planted&&lift>.012?0:pose.curves[i]
       const {anchor,weight:lockWeight,swivelDelta,planted:active}=lock.update(point.toArray(),origin.toArray(),yaw+heading,
         signal,seconds,[0,0,ball[2]])
-      const contact=active?lockWeight:0
+      const contact=active?lockWeight*lockScale:0
       support.weight=contact
       if(contact){
         rotation.setFromAxisAngle(up,heading+swivelDelta)

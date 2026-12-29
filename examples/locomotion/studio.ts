@@ -90,6 +90,9 @@ export async function studio(canvas:HTMLCanvasElement){
     for(const actor of actors)actor.controller.reset(x,z,yaw)
     cx=x;cy=actors[0].controller.y;cz=z;heading=yaw
   }
+  function setResponsiveness(value:number){
+    for(const actor of actors)actor.controller.responsiveness=value
+  }
   function step(mode:Mode,input:MoveInput){
     const driver=actors[mode==='female'?1:0].controller
     const decision=driver.step(input)
@@ -146,5 +149,5 @@ export async function studio(canvas:HTMLCanvasElement){
     objects.push(...moving)
     renderer.draw({camera,objects,moving,scene,lighting,presentation})
   }
-  return {actors,render,step,reset,get heading(){return heading}}
+  return {actors,render,step,reset,setResponsiveness,get heading(){return heading}}
 }
