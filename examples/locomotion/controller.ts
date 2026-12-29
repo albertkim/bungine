@@ -671,13 +671,17 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
         // toes much sooner so the back leg pushes off instead of dragging flat.
         const footGround=sampleFootSurface(x+c*planted.x+s*planted.z,z-s*planted.x+c*planted.z,y)
         const uphill=Math.max(0,-(footGround.normal[0]*s+footGround.normal[2]*c))
+        const stairUp=footGround.kind==='stairs'&&uphill>.2
         const early=uphill*.12
-        const trail=grade?0:MathUtils.smoothstep(start.z-planted.z,toe[2]*stride-early,(toe[2]+ball[2])*stride-early)
+        const trail=stairUp
+          ?MathUtils.smoothstep(start.z-planted.z,.01,.16)
+          :grade?0:MathUtils.smoothstep(start.z-planted.z,toe[2]*stride-early,(toe[2]+ball[2])*stride-early)
         if(pitch>0||trail>0||swivel>0){
           localHip.copy(start).sub(planted).applyQuaternion(q.copy(rotation).invert())
           const reach=start.distanceTo(end)
           arm.copy(hinge).negate()
-          const bend=Math.min(maxToeFlex,Math.max(.14*swivel,pitch+(contactPitch(localHip,hinge,arm,reach)-pitch)*trail))
+          const push=stairUp?trail*.52:0
+          const bend=Math.min(maxToeFlex,Math.max(.14*swivel,push,pitch+(contactPitch(localHip,hinge,arm,reach)-pitch)*trail))
           if(bend===maxToeFlex){
             support.weight=0
             arm.applyAxisAngle(pitchAxis,bend).sub(forefoot[1])
