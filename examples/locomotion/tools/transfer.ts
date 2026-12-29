@@ -1,5 +1,5 @@
-import {Euler,Quaternion} from 'three'
-import {retargetSoma,somaGround,type SomaRigSpec,type SomaSource,type SomaTake} from '../../../pipeline/animation-clips/src/index.ts'
+import {Euler,Quaternion,Vector3} from 'three'
+import {retargetSoma,somaGround,type SomaRigSpec,type SomaSource,type SomaTake,type SomaStyleProfile} from '../../../pipeline/animation-clips/src/index.ts'
 import type {createRig,Kind} from '../rig.ts'
 
 const sides=['left','right'] as const
@@ -19,8 +19,17 @@ export function profile({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Retu
   }
   const shoe=pumps?'pumps':'trainers'
   const ground=somaGround(spec)
-  function transfer(source:SomaSource,take:SomaTake){
+  function transfer(source:SomaSource,take:SomaTake,surface?:SomaStyleProfile['ground']){
+    // Scale a ramp's run by the same leg ratio as its rise, including the padded laps.
+    const leg=(side:string)=>['Knee','Ankle'].reduce((length,bone)=>
+      length+new Vector3().fromArray(skeleton.rest.translations,3*skeleton.index(side+bone)).length(),0)
+    const sourceLeg=(suffix:string)=>{
+      const at=(bone:string)=>new Vector3(...source.rest[source.names.indexOf(bone+suffix)])
+      return at('shin').distanceTo(at('thigh'))+at('foot').distanceTo(at('shin'))
+    }
+    const travelScale=surface?(leg('left')/sourceLeg('L')+leg('right')/sourceLeg('R'))/2:1
     return retargetSoma(source,take,spec,{
+      ground:surface,travelScale,
       swingOffsets:take.cleanup?.swingOffsets?.[shoe],
       modifyPose(pose,{frame}){
         const a=Math.max(0,frame-4),b=Math.min(take.path.length-1,frame+4)
