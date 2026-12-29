@@ -16,8 +16,8 @@ import {authorCombat} from '../../locomotion/tools/combat.ts'
 import {traversal} from '../../locomotion/tools/traversal.ts'
 import {profile} from '../../locomotion/tools/transfer.ts'
 
-type Command={first:number,end:number,speed:number,hard_stop:boolean}
-type CardTake=SomaTake & {floorY:number[],recipe:{stance:Stance,commands:Command[]}}
+type Stop={first:number,speed:number}
+type CardTake=SomaTake & {floorY:number[],recipe:{stance:Stance,stops?:Stop[]}}
 const directory=new URL('../../../public/locomotion-v2/',import.meta.url)
 const bytes=readFileSync(new URL('dancecard.json.gz',import.meta.url))
 const source:Omit<SomaSource,'takes'> & {takes:Record<string,CardTake>}=JSON.parse(gunzipSync(bytes).toString())
@@ -220,10 +220,8 @@ const packs=(['male','female'] as const).map(kind=>{
   const cards=Object.entries(source.takes).map(([name,take])=>{
     const floorY=take.floorY.map(y=>y*scale)
     const clip=danceClip(name,take,style,floorY)
-    const {stance,commands}=take.recipe
-    // The full straight stops have enough idle tail for a complete braking step.
-    const stops=commands.flatMap(({first,end,hard_stop},i)=>
-      hard_stop&&end-first>=1.5*source.fps?[{time:first/source.fps,speed:commands[i-1].speed}]:[])
+    const {stance}=take.recipe
+    const stops=take.recipe.stops?.map(({first,speed})=>({time:first/source.fps,speed}))
     const metadata={family:'dancecard',stance,stops,searchable:true,provenance}
     return {clip,metadata,loop:false,floorY}
   })

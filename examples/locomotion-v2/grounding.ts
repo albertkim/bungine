@@ -38,7 +38,7 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
     const release={offset:new Vector3(),turn:new Quaternion(),bend:new Quaternion(),weight:0}
     const support={hip:new Vector3().toArray(),target:new Vector3().toArray(),weight:0,reach:length-softZone}
     return {hip,knee,ankle,tip,hinge,length,lock,forefoot,release,support,chain:[hip,knee,ankle] as const,
-      tilt:0,bank:0,step:0,pivots:[new Vector3(),new Vector3(),new Vector3()],probe:-1,
+      tilt:0,bank:0,step:0,stairPitch:0,stairs:false,pivots:[new Vector3(),new Vector3(),new Vector3()],probe:-1,
       options:{pole:new Vector3().toArray(),orientation:new Quaternion().toArray(),limits:true}}
   })
   const supports=feet.map(f=>f.support)
@@ -54,6 +54,7 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
       foot.lock.reset()
       foot.release.weight=foot.tilt=foot.bank=foot.step=0
       foot.probe=-1
+      foot.stairs=false
     }
     drop=0
   }
@@ -128,10 +129,11 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
         const lateral=side*((px-x)*c-(pz-z)*s)
         const stretch=Math.hypot(point.x-px,point.z-pz)
         const reach=Math.hypot(origin.x-px,origin.z-pz)
-        const turning=Math.abs(lock.state.headingDelta)>.32
-        // At rest the shorter step closes the stance after a long brake.
-        const strideLimit=distance<.055?.12:.21
-        if(lateral<.015||stretch>strideLimit||reach>(turning?.42:.54)||Math.abs(lock.state.headingDelta)>.40)foot.step=.12
+        // Let each foot find its new spot as the crouch settles. Release
+        // turning feet before the lock runs out of twist compliance.
+        const lowStance=pose.translations[3*pelvis+1]<skeleton.rest.translations[3*pelvis+1]-.16
+        const strideLimit=distance<.055?(lowStance?.04:.12):.21
+        if(lateral<.015||stretch>strideLimit||reach>.54||Math.abs(lock.state.headingDelta)>.30)foot.step=.12
       }
       foot.step=Math.max(0,foot.step-seconds)
       if(foot.step||!lock.state.planted&&lift>.06&&weight===1)pose.curves[i]=0
@@ -160,6 +162,9 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
         const trail=forward<=.15||localHip.z<=0?0:stairUp
           ?MathUtils.smoothstep(localHip.z,.01,.16)
           :MathUtils.smoothstep(localHip.z,Math.max(.01,toe[2]-early),toe[2]+ball[2]-early)
+        // A trailing uphill toe can peel off as the hip passes it. Let
+        // leg reach lift the shoe instead of sinking into the front knee.
+        support.weight*=1-trail*Math.min(1,uphill/.18)
         if(pitch>0||trail>0||swivel>0){
           const reach=start.distanceTo(end)
           arm.copy(hinge).negate()
@@ -224,6 +229,19 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
         angles.z=clamp(angles.z+foot.bank,.42)
         orientation.setFromEuler(angles)
       }
+      // Both the last tread and the yard are level. The one-frame hitch
+      // comes from the change in ankle roll as the contact is released.
+      let easing=false
+      if(foot.stairs&&!contact){
+        const delta=angles.x-foot.stairPitch
+        if(Math.abs(delta)>8*seconds){
+          angles.x=foot.stairPitch+clamp(delta,8*seconds)
+          orientation.setFromEuler(angles)
+          easing=true
+        }
+      }
+      foot.stairs=stairFlat||easing
+      foot.stairPitch=angles.x
       if(!contact)target.x=side*Math.max(side*target.x,marginX)
       const surfaceGap=clearance(foot,target)
       const floor=target.y+margin-surfaceGap
@@ -232,7 +250,7 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
       target.y=floor+(1-contact)*Math.max(swing,.15*unload*(1-unload))
       // A free shoe must not chase the bottom of a drop.
       if(surface.height<y-.45)target.y=Math.max(target.y,end.y)
-      else if(surface.height<y){
+      else if(surface.height<y&&vx*nx+vz*nz>0){
         // Start lowering during the approach to a downhill plant, while
         // the supporting knee can still absorb the change in height.
         support.weight=Math.max(support.weight,MathUtils.smoothstep(y-surface.height,0,.06)*

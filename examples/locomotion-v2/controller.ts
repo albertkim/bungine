@@ -82,9 +82,10 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
       height=sampleRootGround(x+(px+dx)/2,z+(pz+dz)/2,height).height
       height=sampleRootGround(x+dx,z+dz,height).height
       px=dx;pz=dz
-      // The steepest guide is a 24% climb. A taller query can mistake
-      // a running take for a walking one just to gain more elevation.
-      const rise=Math.min(height-y,.24*Math.hypot(dx,dz))
+      // Cap the rise at the guide for this pace. Steeper queries can
+      // choose a fast run just to match the requested elevation.
+      const climb=combat.aiming&&goal>1.5?.18:.24
+      const rise=Math.min(height-y,climb*Math.hypot(dx,dz))
       return {horizon,position:[c*dx-s*dz,rise,s*dx+c*dz],facing:[Math.sin(turn),Math.cos(turn)]}
     })
   }
@@ -128,12 +129,15 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
         if(clip.name!==stance)return false
         const localSpeed=next.speeds![Math.round(t*30)]
         if(descendingWalk&&localSpeed>1.85)return false
-        if(goal>.5&&speed>.5&&Math.abs(angle)<.6&&localSpeed<goal*.55)return false
+        // A crouch launch can otherwise bounce between two idle approaches
+        // without reaching either first step, especially at low responsiveness.
+        if(goal>.5&&(speed>.5||stance==='crouch')&&Math.abs(angle)<.6&&localSpeed<goal*.55)return false
         if(stop){
-          const lead=approach<2?.18:0
-          return stops.some(s=>t>=s.time-.22+.10*r-lead&&t<=s.time-.06+.10*r-lead)
+          // Enter on the braking step after the leading foot has swung out.
+          const entry=.16+.08*r
+          return stops.some(s=>t>=s.time+entry&&t<=s.time+entry+.10)
         }
-        if(!goal&&Math.abs(angle)<.2&&!braking)return t<1.45
+        if(!goal&&Math.abs(angle)<.2&&!braking)return t<1.45&&(clip!==take.clip||time<1.45||t<time-.65)
         if(clip!==take.clip)return true
         if(!end&&Math.abs(t-time)<1e-6)return true
         // A short rewind can replay one planted step forever. A backward
@@ -141,12 +145,14 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
         return t>time+.15||t<time-.65
       },
       continuation:!changed&&!end?{clipId:take.clip.name,time}:undefined,
-      transitionCost:urgent?0:.23-.17*r,
+      // With a steady crouch input, alternating between similar takes
+      // faster than the blend can finish cancels the arm and leg swing.
+      transitionCost:urgent?0:stance==='crouch'?.85:.23-.17*r,
       weights:{trajectory:path,facing:combat.aiming?1.05:path,elevation:12,positions:poseWeight,
         velocities:poseWeight*.55,curves:poseWeight*.56}
     })
     if(!result)throw Error('No eligible motion for '+stance)
-    if(stop)brakeEnd=stops.find(s=>Math.abs(s.time-result.time)<.45)!.time+1
+    if(stop)brakeEnd=stops.find(s=>Math.abs(s.time-result.time)<.45)!.time+.79
     if(result.continued)return
     const hemisphere=changed&&(take.stance==='backpedal'||stance==='backpedal')
     take=required(result.clip.name)
