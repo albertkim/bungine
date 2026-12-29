@@ -1,10 +1,10 @@
 import {MathUtils} from 'three'
-import {blend as blendPose,copyPose,createInertializer,createPose} from '@bungine/renderer/animation'
+import {blend as blendPose,boneMask,copyPose,createInertializer,createPose,layer} from '@bungine/renderer/animation'
 import {applyJointLimits} from '@bungine/renderer/animation/limits'
 import {capsuleRadius,pedestal,probeLedge,sampleRootGround,resolveCapsule} from '../locomotion/course.ts'
 import type {createRig} from '../locomotion/rig.ts'
 import type {MoveInput as Controls} from '../locomotion/controller.ts'
-import {createCombat} from './combat.ts'
+import {createCombat,slashRecovery} from './combat.ts'
 import {createGrounding} from './grounding.ts'
 import {horizons,type Library,type Stance} from './library.ts'
 import {createCrossing,type Obstacle} from './traversal.ts'
@@ -21,6 +21,9 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
   const ground=createGrounding(rig),blend=createInertializer(skeleton)
   const combat=createCombat(pose,library),crossing=createCrossing(pose)
   const slash=required('katanaSlash')
+  const followThrough=slash.bound.sample(slash.clip.duration),settle=createPose(skeleton)
+  const lead=boneMask(skeleton,{leftHip:1}),trail=boneMask(skeleton,{rightHip:1})
+  let gather=slashRecovery
   const hipHeight=3*skeleton.index('pelvis')+1
   const limits={soft:false,scratch:new Float32Array(12)}
   let take=required('standing'),tick=0,x=0,y=0,z=0,yaw=0,speed=0,vx=0,vy=0,vz=0
@@ -46,7 +49,16 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     blend.update(target,seconds,lower)
     lower.curves.set(target.curves)
     copyPose(lower,pose)
-    combat.compose(seconds,!!take.stance,x,y,z,yaw)
+    // At rest, bring the lead foot back under the hips before releasing
+    // the rear plant. Otherwise both locks unload together during the rise.
+    if(!take.stance)gather=slashRecovery
+    if(gather<slashRecovery){
+      gather+=seconds
+      const weight=MathUtils.smoothstep(gather,0,.18)*(1-MathUtils.smoothstep(gather,.18,slashRecovery))
+      layer(pose,settle,{mask:lead,weight},pose)
+      layer(pose,followThrough,{mask:trail,weight:1-MathUtils.smoothstep(gather,0,.28)},pose)
+    }
+    combat.compose(seconds,take,x,y,z,yaw,speed)
     applyJointLimits(pose,limits)
     ground.update(pose,x,y,z,yaw,seconds,groundingWeight,vx,vz,grade)
   }
@@ -58,6 +70,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     tick=speed=vx=vy=vz=impact=untilSearch=turnRate=lastGoal=brakeEnd=0
     lastTravel=yaw
     groundingWeight=1
+    gather=slashRecovery
     lastAim=backward=inFlight=false
     obstacle=undefined
     combat.reset(yaw)
@@ -154,10 +167,16 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     if(!result)throw Error('No eligible motion for '+stance)
     if(stop)brakeEnd=stops.find(s=>Math.abs(s.time-result.time)<.45)!.time+.79
     if(result.continued)return
+    const fromSlash=take===slash
     const hemisphere=changed&&(take.stance==='backpedal'||stance==='backpedal')
     take=required(result.clip.name)
     tick=Math.round(result.time/dt)
-    blend.transition(sample(),hemisphere||changingHeight||transition?.22:stop?.16-.06*r:.24-.11*r)
+    const entry=sample()
+    if(fromSlash&&!goal&&stance==='standing'){
+      copyPose(entry,settle)
+      gather=0
+    }
+    blend.transition(entry,fromSlash?slashRecovery:hemisphere||changingHeight||transition?.22:stop?.16-.06*r:.24-.11*r)
   }
 
   function move(input:MoveInput,strength:number,travel:number){
@@ -265,7 +284,10 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
       const root=obstacle.advance(tick)
       x=root.x;y=root.y;z=root.z;yaw=root.yaw
       vy=(y-oldY)/dt
-      support=1-MathUtils.smoothstep(tick,1,9)+MathUtils.smoothstep(tick,obstacle.vault?40:50,obstacle.vault?46:58)
+      // Wait for the lead toe to clear the lip before blending onto the deck.
+      const plant=obstacle.vault?MathUtils.smoothstep(tick,40,46):
+        take.clip.name==='waistClamber'?MathUtils.smoothstep(tick,49,54):MathUtils.smoothstep(tick,50,58)
+      support=1-MathUtils.smoothstep(tick,1,9)+plant
     }else{
       const launch=take===light?16:10
       const impulse=take===light?3.38:take===running?3.60:3.96

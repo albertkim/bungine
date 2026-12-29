@@ -1,4 +1,4 @@
-import {Euler,MathUtils,Quaternion,Vector3} from 'three'
+import {CubicInterpolant,Euler,MathUtils,Quaternion,Vector3,WrapAroundEnding} from 'three'
 import {boneMask,layer,lookAt,type Vec3,copyPose,createInertializer,createPose,forwardKinematics,type Pose} from '@bungine/renderer/animation'
 import {applyJointLimits} from '@bungine/renderer/animation/limits'
 import {createInteraction} from '@bungine/renderer/animation/interactions'
@@ -10,6 +10,7 @@ import type {MoveInput} from './controller.ts'
 const dt=1/60,degree=Math.PI/180,up=new Vector3(0,1,0)
 const wrap=(a:number)=>Math.atan2(Math.sin(a),Math.cos(a))
 const clamp=(a:number,max:number)=>MathUtils.clamp(a,-max,max)
+export const slashRecovery=.38
 
 export function createCombat(pose:Pose,{required}:Library){
   const {skeleton}=pose
@@ -17,19 +18,37 @@ export function createCombat(pose:Pose,{required}:Library){
   const limits={soft:false,scratch:new Float32Array(12)}
   let x=0,y=0,z=0,yaw=0
   const ready=required('combatReady')
-  const katana=required('katanaCarry'),guard=required('katanaGuard')
-  // Share the stride at the shoulder and elbow, keeping the grip closed.
-  const carryMask=boneMask(skeleton,{rightClavicle:.82,rightWrist:1})
+  const katana=required('katanaCarry'),guard=required('katanaGuard'),slash=required('katanaSlash')
+  const raisedMask=boneMask(skeleton,{rightClavicle:.82,rightWrist:1})
+  const carryMask=boneMask(skeleton,{rightClavicle:.25,rightShoulder:.1,rightElbow:.42,rightWrist:.95})
   const sword=katana.bound.sample(0),raised=guard.bound.sample(0)
-  // Turn the edge out and trail the tip behind the hip.
-  const turnGrip=(joint:string,x:number,y:number,z:number)=>{
-    const i=4*skeleton.index(joint)
-    new Quaternion().fromArray(sword.rotations,i)
-      .multiply(adjustment.setFromEuler(new Euler(x*degree,y*degree,z*degree,'YXZ'))).toArray(sword.rotations,i)
+  // Turn the arm about its own axis after mixing in the stride. Keep the
+  // elbow soft and the edge angled down and away from the passing foot.
+  const armIndex=4*skeleton.index('rightShoulder')
+  const turnOut=new Quaternion().setFromAxisAngle(up,-81*degree)
+  adjustment.setFromEuler(new Euler(-6*degree,0,0)).toArray(sword.rotations,4*skeleton.index('rightElbow'))
+  adjustment.setFromEuler(new Euler(27*degree,-76*degree,47*degree,'ZXY')).toArray(sword.rotations,4*skeleton.index('rightWrist'))
+
+  // Additive degrees over the live idle. The ribs open first, the shoulders
+  // follow, and the free hand settles last. Keep the gaze downrange.
+  const breath=3.2
+  function track(bone:string,times:number[],angles:number[]){
+    const curve=new CubicInterpolant(new Float32Array([...times,breath]),new Float32Array([...angles,...angles.slice(0,3)]),3)
+    curve.settings={endingStart:WrapAroundEnding,endingEnd:WrapAroundEnding}
+    return {index:4*skeleton.index(bone),curve}
   }
-  turnGrip('rightShoulder',10,-100,10)
-  turnGrip('rightElbow',12,0,0)
-  turnGrip('rightWrist',0,-50,0)
+  const poise=[
+    track('spine',[0,.84,1.55,2.75],[7,-5,1, 4,-6,-.5, 4.5,-5,-1, 7.2,-4,.7]),
+    track('chest',[0,1.1,1.67,2.8],[2,-4,0, -.6,-6,-1, .2,-6,0, 2.1,-4,.4]),
+    track('neck',[0,1.28,2.9],[-6,8,-.5, -3,10,1, -6,8,0]),
+    track('rightClavicle',[0,1.25,2.95],[0,0,0, 0,1,-2, 0,-1,.2]),
+    track('leftClavicle',[0,1.38,2.7],[0,-2,0, 0,-1,2.5, 0,-3,0]),
+    track('leftShoulder',[0,1.4,2.65],[-7,0,0, -10,0,0, -6,0,0]),
+    track('leftElbow',[0,1.65,2.93],[-27,0,0, -33,0,0, -27,0,0]),
+    track('rightShoulder',[0,1.56,2.96],[-5,0,6, -8,1,11, -4,0,6]),
+    track('rightWrist',[0,.35,1.72,2.8],[0,0,0, .5,0,0, -6,0,1, -1,0,0])
+  ]
+  let idleTime=0,idleWeight=0
   const upperBodyMask=boneMask(skeleton,{spine:1})
   const upperBlend=createInertializer(skeleton,{duration:.16})
   const upper=createPose(skeleton),over=createPose(skeleton),scratch=createPose(skeleton)
@@ -108,25 +127,49 @@ export function createCombat(pose:Pose,{required}:Library){
     chest.premultiply(mid.invert()).toArray(pose.rotations,chestIndex)
   }
 
-  function compose(seconds:number,active:boolean,px:number,py:number,pz:number,heading:number){
+  function carrySword(seconds:number,resting:boolean){
+    layer(pose,sword,{mask:carryMask},pose)
+    mid.fromArray(pose.rotations,armIndex).multiply(turnOut).toArray(pose.rotations,armIndex)
+    idleWeight+=clamp(Number(resting)-idleWeight,seconds*(resting?2.4:4))
+    if(!idleWeight){
+      idleTime=0
+      return
+    }
+    idleTime=(idleTime+seconds)%breath
+    const w=degree*idleWeight
+    for(const {index,curve} of poise){
+      const [pitch,yaw,roll]=curve.evaluate(idleTime)
+      adjustment.setFromEuler(carry.set(pitch*w,yaw*w,roll*w,'YXZ'))
+      mid.fromArray(pose.rotations,index).multiply(adjustment).toArray(pose.rotations,index)
+    }
+  }
+
+  function compose(seconds:number,take:Take,px:number,py:number,pz:number,heading:number,speed:number){
     x=px;y=py;z=pz;yaw=heading
+    const active=!!take.stance
     const reaching=pickup&&pickup.tick<=18
     const next=!active?undefined:reaching?required('tablePickup'):
       weapon==='carbine'?carbine:aiming?(weapon==='katana'?guard:ready):undefined
     // Compose carry locally before the transition so the free arm and torso
     // continue their stride. Raise just the sword while clearing the table.
+    const local=active&&!next&&weapon==='katana'?(nearTable()?raised:sword):undefined
+    if(local===sword)carrySword(seconds,take.stance==='standing'&&speed<.35)
+    else idleWeight=idleTime=0
     if(!next){
-      const local=active&&weapon==='katana'?(nearTable()?raised:sword):undefined
-      if(local)layer(pose,local,{mask:carryMask},pose)
+      if(local===raised)layer(pose,raised,{mask:raisedMask},pose)
       const duration=pickup?.235:.14
       if(local!==upperSource&&active){
-        upperBlend.transition(pose,duration)
+        // Lower the raised blade over the same arc when leaving the table.
+        const lowering=local===sword&&(upperSource===slash||upperSource===raised)
+        const drawing=local===sword&&!upperSource
+        upperBlend.transition(pose,lowering?slashRecovery:drawing?.10:duration)
         upperWeight=1
       }
-      upperSource=local
+      upperSource=take===slash?slash:local
       upperBlend.update(pose,seconds,upper)
       upperWeight=active?Math.max(0,upperWeight-seconds/duration):0
-      if(upperWeight)layer(pose,upper,{weight:upperWeight,mask:upperBodyMask,space:local?'local':'model'},pose)
+      // The inertializer already fades the outgoing pose over its duration.
+      if(local||upperWeight)layer(pose,upper,{weight:local?1:upperWeight,mask:upperBodyMask,space:local?'local':'model'},pose)
       if(pickup)liftFromTable(pickup)
       shoulder=offset=draw=0
       pendingShot=false
