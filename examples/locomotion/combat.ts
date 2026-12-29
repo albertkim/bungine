@@ -114,31 +114,33 @@ export function createCombat(pose:Pose,{required,idleTake}:Library){
     chest.premultiply(mid.invert()).toArray(pose.rotations,chestIndex)
   }
 
-  function carrySword(speed:number){
+  function carrySword(speed:number,clearLeg=false){
     layer(pose,sword,{mask:carryMask},pose)
     mid.fromArray(pose.rotations,armIndex).multiply(turnOut).toArray(pose.rotations,armIndex)
-    // Sweep the sword arm further back during running & sprinting so the blade trails sleekly.
+    // Sweep the sword arm further back during running & sprinting so the blade trails sleekly,
+    // and flare slightly outward during left-hand vaults so the blade stays clear of the swinging leg.
     const runSweep=MathUtils.smoothstep(speed,1.2,4.5)
-    if(runSweep>.01){
-      adjustment.setFromEuler(cross.set(22*degree*runSweep,-16*degree*runSweep,-10*degree*runSweep,'YXZ'))
+    if(runSweep>.01||clearLeg){
+      adjustment.setFromEuler(cross.set(22*degree*runSweep,-16*degree*runSweep-(clearLeg?16*degree:0),-10*degree*runSweep-(clearLeg?20*degree:0),'YXZ'))
       mid.fromArray(pose.rotations,armIndex).multiply(adjustment).toArray(pose.rotations,armIndex)
     }
   }
 
   function compose(seconds:number,take:Take,px:number,py:number,pz:number,heading:number,speed:number){
     x=px;y=py;z=pz;yaw=heading
-    // Preserve weapon hold (2-hand carbine grip & controlled katana carry) during
-    // jumps and falls. Only release the hands for ledge obstacles (vault/clamber).
+    // Preserve weapon hold during jumps/falls, and keep right-hand weapons carried cleanly
+    // during left-hand vaults (speedVaultLeft) where the left palm anchors on the barrier.
     const airborne=take.clip.name==='standingJump'||take.clip.name==='runningJump'||
       take.clip.name==='sprintJump'||take.clip.name==='drop'
-    const active=!!take.stance||airborne
+    const leftVault=take.clip.name==='speedVaultLeft'
+    const active=!!take.stance||airborne||leftVault
     const reaching=pickup&&pickup.tick<=18
     const next=!active?undefined:reaching?required('tablePickup'):
-      weapon==='carbine'?carbine:aiming?(weapon==='katana'?guard:ready):undefined
+      weapon==='carbine'?carbine:aiming&&!leftVault?(weapon==='katana'?guard:ready):undefined
     // Compose carry locally before the transition so the free arm and torso
     // continue their stride. Raise just the sword while clearing the table.
-    const local=active&&!next&&weapon==='katana'?(nearTable()&&!airborne?raised:sword):undefined
-    if(local===sword)carrySword(speed)
+    const local=active&&!next&&weapon==='katana'?(nearTable()&&!airborne&&!leftVault?raised:sword):undefined
+    if(local===sword)carrySword(speed,leftVault)
     if(!next){
       if(local===raised)layer(pose,raised,{mask:raisedMask},pose)
       const duration=pickup?.235:.14
@@ -264,7 +266,7 @@ export function createCombat(pose:Pose,{required,idleTake}:Library){
 
     if(pickup)liftFromTable(pickup)
     applyJointLimits(pose,limits)
-    if(armed){
+    if(armed&&!leftVault){
       const prop=inHand(forwardKinematics(pose,scratch),'carbine')
       const weight=pickup?(pickup.tick-18)/15:upperWeight
       const {residual}=leftHand.solve(pose,prop,foregrip,{limits:true,weight})

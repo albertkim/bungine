@@ -262,14 +262,15 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     if(state==='stop'&&required(result.clip.name).role==='stop')brakeEnd=Math.min(result.clip.duration-tail,result.time+.75)
     if(result.continued)return
     const fromSlash=take===slash
+    const fromVault=take.clip.name==='speedVault'||take.clip.name==='speedVaultLeft'
     const hemisphere=changed&&(take.stance==='backpedal'||stance==='backpedal')
     take=required(result.clip.name)
     tick=Math.round(result.time/dt)
     sinceCut=0
     const entry=sample()
-    const lowerDur=fromSlash?.22:hemisphere||state==='transition'||take.role==='transition'?.22:state==='stop'?.16-.06*r:.24-.11*r
-    // Feel-independent delayed upper-body follow-through across gait shifts, starts, stops, and turns.
-    const upperDur=fromSlash?.22:state==='transition'||take.role==='transition'||state==='cut'?.26:.34
+    const lowerDur=fromVault?.28:fromSlash?.22:hemisphere||state==='transition'||take.role==='transition'?.22:state==='stop'?.16-.06*r:.24-.11*r
+    // Feel-independent delayed upper-body follow-through across gait shifts, starts, stops, vaults, and turns.
+    const upperDur=fromVault?.36:fromSlash?.22:state==='transition'||take.role==='transition'||state==='cut'?.26:.34
     blend.transition(entry,lowerDur)
     upperBlend.transition(entry,upperDur)
   }
@@ -336,7 +337,8 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
   let obstacle:ReturnType<typeof crossing>|undefined
   let inFlight=false,impact=0
   function begin(ledge:Obstacle|null,fall:boolean,airCatch=false){
-    take=ledge?required(ledge.kind==='vault'?'speedVault':airCatch||ledge.height-motor.y>1.25?'chestClamber':'waistClamber'):
+    const vaultName=combat.weapon!=='unarmed'?'speedVaultLeft':'speedVault'
+    take=ledge?required(ledge.kind==='vault'?vaultName:airCatch||ledge.height-motor.y>1.25?'chestClamber':'waistClamber'):
       fall?heavy:motor.speed>=5?sprinting:motor.speed>=.8?running:light
     obstacle=ledge?crossing(ledge,take,motor.x,motor.y,motor.z,motor.yaw,motor.speed,airCatch):undefined
     tick=airCatch&&ledge?(ledge.kind==='vault'?14:10):fall?18:!ledge&&responsiveness?Math.round((take===light?10:5)*responsiveness):0
@@ -355,7 +357,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
       tick+=obstacle.rate(tick)
       const root=obstacle.advance(tick)
       motor.override(root.x,root.y,root.z,root.yaw,(root.x-oldX)/dt,(root.y-oldY)/dt,(root.z-oldZ)/dt)
-      const plant=obstacle.vault?MathUtils.smoothstep(tick,40,46):
+      const plant=obstacle.vault?MathUtils.smoothstep(tick,45,50):
         take.clip.name==='waistClamber'?MathUtils.smoothstep(tick,49,54):MathUtils.smoothstep(tick,50,58)
       support=1-MathUtils.smoothstep(tick,1,9)+plant
     }else{
@@ -365,12 +367,16 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
         motor.vy=impulse
         inFlight=true
       }
-      // Mid-air auto-catch: if jumping toward any climbable ledge within reach,
-      // catch the lip cleanly instead of colliding with the side wall.
+      // Mid-air auto-catch: only catch ledges within the forward 180-deg hemisphere of actual
+      // horizontal fall/jump velocity so reversing input after stepping off a box never
+      // re-clambers back onto the wall you just fell off of.
       if(inFlight&&tick>launch+3&&(motor.speed>.5||strength>.1)){
-        const dirX=strength>.1&&input?input.x:motor.vx,dirZ=strength>.1&&input?input.z:motor.vz
+        const dirX=motor.speed>.45?motor.vx:strength>.1&&input?input.x:Math.sin(motor.yaw)
+        const dirZ=motor.speed>.45?motor.vz:strength>.1&&input?input.z:Math.cos(motor.yaw)
         const caught=probeLedge(motor.x,motor.y,motor.z,motor.yaw,motor.speed,dirX,dirZ,true)
-        if(caught){
+        const towardWall=!caught||motor.speed<=.45||
+          (motor.vx*caught.normal[0]+motor.vz*caught.normal[2]<=.05*motor.speed)
+        if(caught&&towardWall){
           begin(caught,false,true)
           advance(strength,input)
           return
@@ -428,7 +434,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
   function done(input:MoveInput){
     if(inFlight)return false
     if(obstacle){
-      if(obstacle.vault)return tick>=(input.x||input.z?54:take.ticks)
+      if(obstacle.vault)return tick>=(input.x||input.z?59:take.ticks)
       return tick>=(input.x||input.z?68:take.ticks)
     }
     const trim=Math.round(8*responsiveness)

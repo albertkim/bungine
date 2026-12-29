@@ -138,6 +138,7 @@ export function createCrossing(pose:Pose){
   }))
   return (ledge:Obstacle,take:Take,x:number,y:number,z:number,yaw:number,speed=0,airborne=false)=>{
     const vault=ledge.kind==='vault'
+    const leftHandVault=take.clip.name==='speedVaultLeft'
     const origin={x,y,z,yaw},[nx,,nz]=ledge.normal,[ex,top,ez]=ledge.edge
     const facing=yaw+wrap(Math.atan2(-nx,-nz)-yaw)
     const distance=vault?.82:.79
@@ -161,20 +162,28 @@ export function createCrossing(pose:Pose){
     const offset=Math.hypot(entry.x-x,entry.z-z)-gripDist
     const align=createMotionWarp(startFrame,approach,entry,{x:ex-nx*offset,y:entry.y,z:ez-nz*offset,yaw:facing})
 
-    // Preserve incoming momentum through vaults: maintain a crisp athletic minimum speed
-    // from walk/stand, and carry ~90% of running/sprinting momentum via faster cadence
-    // plus an unobstructed forward landing bound.
-    const vaultEntrySpeed=vault?Math.max(3.2,speed*.92):0
-    const vaultRate=vault?MathUtils.clamp(vaultEntrySpeed/3.15,1.0,1.52):1
-    let clearance=ledge.depth+capsuleRadius+.29
-    if(vault&&vaultEntrySpeed>3.2){
-      const extraCarry=MathUtils.clamp((vaultEntrySpeed-3.2)*.24,0,.85)
-      const tryClear=clearance+extraCarry
-      const farX=ex-nx*tryClear,farZ=ez-nz*tryClear
-      const farH=probeSurface(farX,farZ,ledge.landY)
-      if(Math.abs(farH-ledge.landY)<.25)clearance=tryClear
+    // Preserve incoming momentum smoothly through the entire vault:
+    // - Unhurried athletic air arc (1.0x-1.24x) carrying extra distance while airborne (22..46)
+    // - Springy speed-matched landing stride (up to 1.88x on sprint) from frame 45 onward so
+    //   horizontal velocity never drops at touchdown before blending into locomotion.
+    const vaultEntrySpeed=vault?Math.max(3.2,speed*.96):0
+    const vaultRate=vault?MathUtils.clamp(1+(vaultEntrySpeed-3.0)*.065,1.0,1.24):1
+    const vaultExitRate=vault?MathUtils.clamp(vaultEntrySpeed/3.35,1.0,1.88):1
+    const baseClear=ledge.depth+capsuleRadius+.85
+    let clearance=ledge.depth+capsuleRadius+.35
+    if(vault){
+      const extraCarry=MathUtils.clamp((vaultEntrySpeed-2.4)*.32,0,1.35)
+      const maxClear=baseClear+extraCarry
+      // Probe forward in steps so we bound as far past the barrier as open floor allows.
+      for(let tryClear=clearance+.25;tryClear<=maxClear+.01;tryClear+=.25){
+        const c=Math.min(tryClear,maxClear)
+        const farX=ex-nx*c,farZ=ez-nz*c
+        const farH=probeSurface(farX,farZ,ledge.landY)
+        if(Math.abs(farH-ledge.landY)>=.25)break
+        clearance=c
+      }
     }
-    const settle=vault?createMotionWarp(29,41,align(41,path(41)),
+    const settle=vault?createMotionWarp(22,46,align(46,path(46)),
       {x:ex-nx*clearance,y:ledge.landY,z:ez-nz*clearance,yaw:facing}):undefined
     // Smoothly warp clamber vertical climb so any ledge height (0.72..1.95 m)
     // lands exactly on the target surface instead of floating or sinking.
@@ -250,7 +259,7 @@ export function createCrossing(pose:Pose){
       const across=(ex-x)*Math.cos(yaw)-(ez-z)*Math.sin(yaw)
       const prop={position:[across,top-y,forward],rotation:new Quaternion().setFromAxisAngle(up,facing-yaw).toArray()} as const
       for(const {s,clavicle,solve,side} of hands){
-        if(vault&&s===1)continue
+        if(vault&&(leftHandVault?s===-1:s===1))continue
         // Release the right palm early as the right knee rises past the lip,
         // keeping the left hand supporting the mantle until the hips drive up.
         const contact=plant+(s===1?-1:0),release=vault?28:s===1?57:37
@@ -297,7 +306,13 @@ export function createCrossing(pose:Pose){
       }
     }
     return {vault,support,clearLip,
-      rate(frame:number){return vault?Math.max(vaultRate,frame<plant?approachRate*vaultRate:vaultRate):frame<plant?approachRate*clamberRate:clamberRate},
+      rate(frame:number){
+        if(vault){
+          const air=Math.max(vaultRate,frame<plant?approachRate*vaultRate:vaultRate)
+          return MathUtils.lerp(air,vaultExitRate,MathUtils.smoothstep(frame,43,49))
+        }
+        return frame<plant?approachRate*clamberRate:clamberRate
+      },
       advance(frame:number){
       const aligned=align(frame,path(frame))
       if(hopHeight>0&&frame<plant){
@@ -305,8 +320,8 @@ export function createCrossing(pose:Pose){
       }
       if(settle){
         const root=settle(frame,aligned)
-        // Keep the far heel off the cap until the free foot has crossed.
-        root.y+=(.075+vaultLift)*MathUtils.smoothstep(frame,10,18)*(1-MathUtils.smoothstep(frame,24,35))
+        // Keep the far heel off the cap until the extended flight clears the barrier and descends to frame 46.
+        root.y+=(.10+vaultLift)*MathUtils.smoothstep(frame,10,19)*(1-MathUtils.smoothstep(frame,32,45))
         return root
       }
       const hit=MathUtils.smoothstep(frame,airborne?10:11,airborne?16:16)*(1-MathUtils.smoothstep(frame,20,33))
