@@ -13,14 +13,24 @@ export function loadLibrary(skeleton:Skeleton,bytes:Uint8Array,table:Uint8Array)
     const {stance,family}=metadata??{}
     const tag:Stance|undefined=stance==='standing'||stance==='crouch'||stance==='backpedal'?stance:undefined
     if(!tag&&family!=='combat'&&family!=='traversal')throw Error('Invalid take '+clip.name)
-    return [clip.name,{clip,stance:tag,family,bound:animator.bind(clip),ticks:Math.round(60*clip.duration)}]
+    // A trajectory can look like a walk over 600 ms while the first
+    // sample is still a standstill. Index local pace once for moving cuts.
+    const path=clip.tracks.find(t=>t.name==='root'&&t.path==='translation')
+    const speeds=tag&&path?Float32Array.from(path.times,(_,i)=>{
+      const j=Math.min(path.times.length-1,i+3),k=Math.min(i,j-1)
+      return Math.hypot(path.values[j*3]-path.values[k*3],path.values[j*3+2]-path.values[k*3+2])/
+        (path.times[j]-path.times[k])
+    }):undefined
+    return [clip.name,{clip,stance:tag,family,bound:animator.bind(clip),speeds,ticks:Math.round(60*clip.duration)}]
   }))
+  const stops=entries.find(e=>e.clip.name==='standing')?.metadata?.stops as {time:number,speed:number}[]|undefined
+  if(!stops?.length)throw Error('Missing standing brake windows')
   function required(name:string){
     const take=clips.get(name)
     if(!take)throw Error('Missing take '+name)
     return take
   }
-  return {db,clips,required}
+  return {db,clips,required,stops}
 }
 export type Library=ReturnType<typeof loadLibrary>
 export type Take=ReturnType<Library['required']>

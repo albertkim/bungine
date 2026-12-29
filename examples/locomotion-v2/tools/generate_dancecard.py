@@ -1,5 +1,7 @@
-"""Generate the three stances with SOMA v6 DirectML. Pass the SOMA asset directory."""
+"""Generate the v2 locomotion card from SOMA v6 placements and pose cues."""
 
+import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -7,6 +9,7 @@ import numpy as np
 from scipy.ndimage import gaussian_filter1d, maximum_filter1d
 from scipy.spatial.transform import Rotation
 
+sys.dont_write_bytecode = True
 tools = Path(__file__).resolve().parent
 sys.path.insert(0, str(tools.parents[2] / 'pipeline' / 'motion-bricks'))
 sys.path.insert(0, str(tools.parents[1] / 'locomotion' / 'tools'))
@@ -16,6 +19,8 @@ from sequence import Recipe, cut
 from soma import SomaSession, fk, heading
 
 rad = np.radians
+CROUCH_HEIGHT, HIP_CEILING, LEAN = .745, .77, 26
+CROUCH_PACES = (1.05, 1.85)
 
 
 def rotation(axis, angle):
@@ -31,7 +36,7 @@ def stance(rest, height, width, lean):
     q[4:10] = rotation('x', 3)
     for side, j, arm in [(1, 22, 10), (-1, 26, 16)]:
         hip = [0., height, 0.] + q[0] @ rest[j]
-        ankle = np.array([side*width, .083, .06])
+        ankle = np.array([side*width, .083, .035 + side*.067])
         axis = ankle-hip
         d = np.linalg.norm(axis)
         axis /= d
@@ -43,14 +48,14 @@ def stance(rest, height, width, lean):
         for k, a, b in [(j, u, knee-hip), (j+1, v, ankle-knee)]:
             a, b = a/np.linalg.norm(a), b/np.linalg.norm(b)
             q[k] = Rotation.from_quat(np.r_[np.cross(a, b), 1+a@b]).as_matrix()
-        q[arm+1] = rotation('x', 5) @ rotation('z', -side*75)
-        q[arm+2:arm+6] = rotation('x', -42) @ rotation('z', -side*93)
+        q[arm+1] = rotation('x', 8-side*6) @ rotation('z', -side*79)
+        q[arm+2:arm+6] = rotation('y', -side*16) @ rotation('x', -68-side*6) @ rotation('z', -side*92)
 
     def cue(target, frame):
         root, matrices = target
         root[:, 1] += height-.975
         matrices[:] = matrices @ q
-        return dict(height=height, width=width, lean=lean, ready=False)
+        return dict(height=height, width=width, lean=lean, ready=True)
 
     return cue
 
@@ -62,23 +67,43 @@ def settle(session):
     return cut(idle, 12, 46), dict(segments=recipe.segments, cut=[12, 46])
 
 
-def fit_stance(take, rest, *, transition=False):
+def fit_stance(take, rest, *, crouch=False, transition=False, first=0):
     """Re-solve the generated legs after correcting slow posture drift and crossed strides."""
     root, q, contacts, _ = take['motion']
     joints = fk(root, q, rest)
     yaw = heading(joints)
-    # Preserve the step-to-step bounce. The predictor gradually straightens on backpedals.
-    level = gaussian_filter1d(root[:, 1], 10)
-    weight = np.clip((1.0-level)/.16, 0., 1.) if transition else 1.
-    root[:, 1] -= weight*np.maximum(0., level-.714)
-    take['cleanup'] = dict(hipCeiling=.714, transition=transition)
+    take['cleanup'] = dict(first=first)
+    if crouch:
+        # Keep vertical step detail while bringing the slow drift back to the cue.
+        level = gaussian_filter1d(root[:, 1], 4)
+        weight = np.clip((.98-level)/.16, 0., 1.) if transition else np.ones_like(level)
+        root[:, 1] += weight*(np.clip(level, CROUCH_HEIGHT, HIP_CEILING)-level)
+        take['cleanup'].update(hipCeiling=HIP_CEILING, transition=transition)
+        # SOMA sometimes drops its guard while steering. Retain the shoulders'
+        # alternating lead and steer the forearms back towards the ready pose.
+        facing = Rotation.from_euler('y', yaw[:, None]).as_matrix()
+        for side, arm in [(1, 11), (-1, 17)]:
+            for bone, pitch, spread, carry in [(arm, -5-side*6, 79, .45), (arm+1, -84-side*6, 92, .20)]:
+                turn = -side*16 if bone != arm else 0
+                guide = facing @ rotation('y', turn) @ rotation('x', pitch) @ rotation('z', -side*spread)
+                delta = Rotation.from_matrix(guide @ q[:, bone].transpose(0, 2, 1)).as_rotvec()
+                correction = Rotation.from_rotvec(delta*weight[:, None]*(1-carry)).as_matrix()
+                end = arm+1 if bone == arm else arm+5
+                q[:, bone:end] = correction[:, None] @ q[:, bone:end]
+        for j in (1, 2, 3):
+            local = facing.transpose(0, 2, 1) @ q[:, j]
+            pitch = np.arctan2(local[:, 2, 1], local[:, 1, 1])
+            target = np.maximum(rad(2), pitch + weight*.74*(rad(LEAN)-pitch))
+            q[:, j] = facing @ Rotation.from_euler('x', (target-pitch)[:, None]).as_matrix() @ local
+
     lateral = np.c_[np.cos(yaw), np.zeros_like(yaw), -np.sin(yaw)]
     feet = joints[:, 24]-joints[:, 28]
     gap = np.sum(feet*lateral, axis=1)
     # Shift a swing before it intersects its support leg, tapering through the neighbouring steps.
-    width, window = .14, 7
+    width, window = (.135 if crouch else .095), 7
     take['cleanup'].update(ankleWidth=width, swingWindow=window)
     deficit = np.maximum(0., width-gap)
+    deficit[:first] = 0
     load = contacts.reshape(-1, 2, 2).max(axis=2)
     for side, j in enumerate((22, 26)):
         free = .5+.45*(load[:, 1-side]-load[:, side])
@@ -91,14 +116,21 @@ def fit_stance(take, rest, *, transition=False):
         a, b = np.diff(rest[j:j+3], axis=0)
         length = np.minimum(length, np.linalg.norm(a)+np.linalg.norm(b)-.0001)
         t = (a@a + length**2 - b@b)/(2*length)
-        pole = q[:, j, :, 2].copy()
+        # Transport the original knee plane. Only steer it out when the
+        # knees themselves approach the midline during a passing step.
+        pole = joints[:, j+1]-joints[:, j]
+        inside = (1-2*side)*np.sum((joints[:, j+1]-root)*lateral, axis=1)
+        pole += (1-2*side)*np.maximum(0., .065-inside)[:, None]*lateral
         pole -= axis*np.sum(axis*pole, axis=1, keepdims=True)
         knee = t*axis + np.sqrt(a@a-t*t)*pole/np.linalg.norm(pole, axis=1, keepdims=True)
+        affected = np.arange(len(root)) >= first
+        if not crouch:
+            affected &= (margin > .0001) | (inside < .065)
         for k, bone, target in [(j, a, knee), (j+1, b, length*axis-knee)]:
             u = (q[:, k] @ bone) / np.linalg.norm(bone)
             v = target / np.linalg.norm(target, axis=1, keepdims=True)
             delta = Rotation.from_quat(np.c_[np.cross(u, v), 1+np.sum(u*v, axis=1)])
-            q[:, k] = delta.as_matrix() @ q[:, k]
+            q[affected, k] = delta.as_matrix()[affected] @ q[affected, k]
 
 
 def standing(session, idle, trace):
@@ -123,15 +155,13 @@ def standing(session, idle, trace):
                 guide = guides[gait]
                 index = 40 + frame-start
             poses = cut(guide, index, index+4)
-            root[:, 1] += poses[0][:, 1]-.975-(.035 if grade else 0.)
+            root[:, 1] += poses[0][:, 1]-.975
             body = poses[1].copy()
             lean, gaze = (15, -5) if grade > 0 else (4, 17) if grade < 0 else (0, 0)
-            bank = -np.clip(speed*degrees/seconds/16, -15, 15)
             body[:, 1:4] = rotation('x', lean) @ body[:, 1:4]
             body[:, 4:10] = rotation('x', gaze) @ body[:, 4:10]
-            body[:, 1:22] = rotation('z', bank) @ body[:, 1:22]
             q[:] = q @ body
-            return dict(guide=gait, first=index, lean=lean, gaze=gaze, bank=bank)
+            return dict(guide=gait, first=index, lean=lean, gaze=gaze)
         tokens = 7 if grade or stop or (degrees and not speed) else 9 if abs(degrees/seconds)>90 else 12
         card.drive(seconds, speed, turn=rad(degrees), grade=grade, cue=cue, hard_stop=stop, max_tokens=tokens)
 
@@ -165,43 +195,64 @@ def standing(session, idle, trace):
         drive(3.5, 2.65, grade=.16 if sign > 0 else -.13)
     drive(1., 1.45)
     drive(1.6, 0.)
+    # Straight braking approaches on both support phases, through to a quiet idle.
+    for speed in (1.45, 3., 5.2):
+        for approach in (1.6, 1.87):
+            drive(approach, speed)
+            drive(1.65, 0., stop=True)
     # Keep the heading independent of travel. Leave the body unmasked so
     # SOMA chooses foot placement, shoulder motion and the weight transfer.
+    diagonal = card.frame
     for speed in (1.15, 1.60):
         for angle in (42, -42):
             card.drive(2.8, speed, travel_yaw=card.yaw+rad(angle), max_tokens=10)
             card.drive(1.2, 0., hard_stop=True)
     take = card.take()
+    fit_stance(take, session.rest, first=diagonal)
     take['contact_options'].update(enter_height=.085, hold_height=.105, enter_speed=.72, hold_speed=.81,
                                    hold_confidence=.16)
-    return take
+    return take, guides
 
 
-def crouching(session, idle, trace):
-    low = stance(session.rest, .665, .17, 44)
-    entry = DanceCard(session, idle, trace, 'crouch')
-    entry.drive(.6, 0.).drive(1.6, 0., cue=low)
-    card = DanceCard(session, cut(entry.motion, entry.frame-3, entry.frame+1),
-                     dict(take='standToCrouch', first=entry.frame-3), 'crouch')
+def crouching(session, idle, trace, guides):
+    low = stance(session.rest, CROUCH_HEIGHT, .15, LEAN)
+    takes = {}
+    for suffix, pace, low_pace in [('', 0., 0.), ('Walk', 1.5, CROUCH_PACES[0]), ('Jog', 2.6, CROUCH_PACES[1])]:
+        gait = 'run' if pace > 2 else 'walk' if pace else 'idle'
+        guide = guides[gait] if pace else idle
+
+        def upright(target, frame):
+            index = 40+frame if pace else 12
+            target[0][:, 1] = guide[0][index:index+4, 1]
+            target[1][:] = guide[1][index:index+4]
+            return dict(guide=gait, first=index)
+
+        entry = DanceCard(session, idle, trace, 'crouch')
+        entry.drive(1.2, pace, cue=upright if pace else None).drive(1.6, low_pace, cue=low)
+        name = 'standToCrouch'+suffix
+        takes[name] = entry.take()
+        start = entry.frame-3
+        low_context = cut(entry.motion, start, start+4)
+        context = dict(take=name, first=start)
+        if not pace:
+            card = DanceCard(session, low_context, context, 'crouch')
+
+        rise = DanceCard(session, low_context, context, 'standing')
+        rise.drive(.8, low_pace, cue=low).drive(1.8, pace, cue=upright, max_tokens=8)
+        takes['crouchToStand'+suffix] = rise.take()
+
     card.drive(2., 0., cue=low)
-    for speed in (1.05, 1.95):
+    for speed in CROUCH_PACES:
         for angle in range(0, 360, 45):
-            card.drive(1.5, speed, travel_yaw=rad(angle), cue=low)
+            card.drive(1.9, speed, travel_yaw=rad(angle), cue=low, max_tokens=9)
         card.drive(1., 0., cue=low)
     for sign in (1, -1):
         card.drive(2., 1.4, turn=sign*rad(120), cue=low)
         card.drive(.8, 1.15, turn=-sign*rad(120), cue=low)
         card.drive(1., 0., cue=low)
-    exit_card = DanceCard(session, cut(card.motion, card.frame-3, card.frame+1),
-                          dict(take='crouch', first=card.frame-3), 'standing')
-    def upright(target, frame):
-        target[0][:, 1] = idle[0][12:16, 1]
-        target[1][:] = idle[1][12:16]
-        return dict(guide='idle', first=12)
-    exit_card.drive(.6, 0., cue=low).drive(1.8, 0., cue=upright)
-    takes = dict(standToCrouch=entry.take(), crouch=card.take(), crouchToStand=exit_card.take())
+    takes['crouch'] = card.take()
     for name, take in takes.items():
-        fit_stance(take, session.rest, transition=name != 'crouch')
+        fit_stance(take, session.rest, crouch=True, transition=name != 'crouch')
         take['contact_options'].update(enter_speed=.52, hold_speed=.67, enter_height=.06, hold_height=.08)
     return takes
 
@@ -213,13 +264,25 @@ def backpedal(session, idle, trace):
         for angle in (180, 140, -140):
             card.drive(3.4, speed, travel_yaw=rad(angle), max_tokens=10)
             card.drive(1.2, 0., hard_stop=True)
-    return card.take()
+    take = card.take()
+    fit_stance(take, session.rest)
+    return take
 
 
 if __name__ == '__main__':
-    session = SomaSession(sys.argv[1], 'DmlExecutionProvider')
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('assets', nargs='?', type=Path, default=os.getenv('SOMA_ASSETS'))
+    parser.add_argument('--provider', default='auto', choices=[
+        'auto', 'CUDAExecutionProvider', 'DmlExecutionProvider', 'CPUExecutionProvider'])
+    parser.add_argument('--output', type=Path, default=tools / 'dancecard.json.gz')
+    args = parser.parse_args()
+    if not args.assets:
+        parser.error('pass the SOMA v6 directory or set SOMA_ASSETS')
+    session = SomaSession(args.assets, None if args.provider == 'auto' else args.provider)
+    print('SOMA v6', session.provider, args.output, flush=True)
     idle, trace = settle(session)
-    takes = dict(standing=standing(session, idle, trace), **crouching(session, idle, trace),
+    upright, guides = standing(session, idle, trace)
+    takes = dict(standing=upright, **crouching(session, idle, trace, guides),
                  backpedal=backpedal(session, idle, trace))
     transition = dict(speed_edges=[], turn_edges=[], grade_edges=[])
     coverage = dict(
@@ -227,5 +290,8 @@ if __name__ == '__main__':
                       grade_edges=[-.2, -.05, .05, .2]),
         crouch=dict(speed_edges=[.2, 1., 1.5], turn_edges=[-60, -15, 15, 60], grade_edges=[], compass=True),
         backpedal=dict(speed_edges=[.2, 1., 1.5], turn_edges=[], grade_edges=[], compass=(135, 180, 225)),
-        standToCrouch=transition, crouchToStand=transition)
-    save_card(tools / 'dancecard.json.gz', session, takes, idle, coverage)
+    )
+    for name in takes:
+        coverage.setdefault(name, transition)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    save_card(args.output, session, takes, idle, coverage)

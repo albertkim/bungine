@@ -16,7 +16,8 @@ import {authorCombat} from '../../locomotion/tools/combat.ts'
 import {traversal} from '../../locomotion/tools/traversal.ts'
 import {profile} from '../../locomotion/tools/transfer.ts'
 
-type CardTake=SomaTake & {floorY:number[],recipe:{stance:Stance}}
+type Command={first:number,end:number,speed:number,hard_stop:boolean}
+type CardTake=SomaTake & {floorY:number[],recipe:{stance:Stance,commands:Command[]}}
 const directory=new URL('../../../public/locomotion-v2/',import.meta.url)
 const bytes=readFileSync(new URL('dancecard.json.gz',import.meta.url))
 const source:Omit<SomaSource,'takes'> & {takes:Record<string,CardTake>}=JSON.parse(gunzipSync(bytes).toString())
@@ -94,10 +95,35 @@ function plant(poses:Pose[],ground:GroundConstraint,allowRoll:boolean){
 function danceClip(name:string,take:CardTake,{transfer,ground}:ReturnType<typeof profile>,floorY:number[]){
   if(take.loop||take.first!==0||take.last!==floorY.length-1||!floorY.every(Number.isFinite))
     throw Error('Invalid dance card '+name)
-  const poses=transfer(source,take,(_,__,f)=>floorY[f])
+  // A slow shoe can still be lifting off. End the lock when both SOMA
+  // probes unload at a stance boundary, before retargeting the next swing.
+  const contacts=take.contacts.map((_,f):[number,number]=>{
+    const [lh,lt,rh,rt]=take.rawContacts[f]
+    function supported(side:number,confidence:number){
+      if(take.contacts[f-1]?.[side]<.5&&confidence<.06)return 0
+      if(take.contacts[f+1]?.[side]<.5&&confidence<.35)return 0
+      return take.contacts[f][side]
+    }
+    return [supported(0,Math.max(lh,lt)),supported(1,Math.max(rh,rt))]
+  })
+  const poses=transfer(source,{...take,contacts},(_,__,f)=>floorY[f])
   const {skeleton}=poses[0]
   const root=3*skeleton.index('root'),pelvis=3*skeleton.index('pelvis')
-  for(const [f,{translations:p}] of poses.entries()){
+  // Leave the elbow a small swing reserve. Slerp between poses at the
+  // hard stop can otherwise exceed it as the forearm twists.
+  const elbows=['leftElbow','rightElbow'].map(name=>4*skeleton.index(name))
+  for(const [f,{translations:p,rotations:q}] of poses.entries()){
+    for(const j of elbows){
+      const limit=skeleton.limits[j/4]
+      if(limit?.kind!=='swingTwist'||typeof limit.swing!=='number')continue
+      const max=Math.sin((limit.swing-.002)/2),swing=Math.hypot(q[j+1],q[j+2])
+      if(swing>max){
+        const elbow=new Quaternion().fromArray(q,j)
+        elbow.y*=max/swing
+        elbow.z*=max/swing
+        elbow.normalize().toArray(q,j)
+      }
+    }
     p[pelvis+1]+=p[root+1]-floorY[f]
     p[root+1]=0
   }
@@ -194,7 +220,11 @@ const packs=(['male','female'] as const).map(kind=>{
   const cards=Object.entries(source.takes).map(([name,take])=>{
     const floorY=take.floorY.map(y=>y*scale)
     const clip=danceClip(name,take,style,floorY)
-    const metadata={family:'dancecard',stance:take.recipe.stance,searchable:true,provenance}
+    const {stance,commands}=take.recipe
+    // The full straight stops have enough idle tail for a complete braking step.
+    const stops=commands.flatMap(({first,end,hard_stop},i)=>
+      hard_stop&&end-first>=1.5*source.fps?[{time:first/source.fps,speed:commands[i-1].speed}]:[])
+    const metadata={family:'dancecard',stance,stops,searchable:true,provenance}
     return {clip,metadata,loop:false,floorY}
   })
   const actions=[...traversal(rig),...authorCombat(rig,ground)].map(entry=>({

@@ -41,6 +41,21 @@ export function createCrossing(pose:Pose){
     const clearance=ledge.depth+capsuleRadius+.29
     const settle=vault?createMotionWarp(29,41,align(41,path(41)),
       {x:ex-nx*clearance,y:origin.y,z:ez-nz*clearance,yaw:facing}):undefined
+    // Sweep the unloaded knee out around the lip before bringing the
+    // trailing foot up. Keep the supporting leg and hand sockets independent.
+    function clearLip(tick:number,target:Pose){
+      if(vault)return
+      const hip=4*skeleton.index('leftHip'),shoulder=4*skeleton.index('rightShoulder')
+      const sweep=MathUtils.smoothstep(tick,48,60)*(1-MathUtils.smoothstep(tick,64,74))
+      adjustment.setFromAxisAngle(up,.68*sweep)
+      joint.fromArray(target.rotations,hip).premultiply(adjustment).toArray(target.rotations,hip)
+      euler.setFromQuaternion(joint.fromArray(target.rotations,shoulder),'YXZ')
+      if(euler.x>0){
+        euler.x*=.48
+        joint.setFromEuler(euler).toArray(target.rotations,shoulder)
+      }
+    }
+
     function support(tick:number,x:number,y:number,z:number,yaw:number,vy:number){
       const forward=(ex-x)*Math.sin(yaw)+(ez-z)*Math.cos(yaw)
       const across=(ex-x)*Math.cos(yaw)-(ez-z)*Math.sin(yaw)
@@ -92,9 +107,19 @@ export function createCrossing(pose:Pose){
         blendPose(freeArm,pose,weight,pose)
       }
     }
-    return {vault,support,advance(frame:number){
+    return {vault,support,clearLip,advance(frame:number){
       const aligned=align(frame,path(frame))
-      return settle?settle(frame,aligned):aligned
+      if(settle){
+        const root=settle(frame,aligned)
+        // Keep the far heel off the cap until the free foot has crossed.
+        root.y+=.045*MathUtils.smoothstep(frame,10,18)*(1-MathUtils.smoothstep(frame,24,35))
+        return root
+      }
+      // Leave room for the drive knee and shoe until both clear the wall.
+      const space=.10*MathUtils.smoothstep(frame,10,19)*(1-MathUtils.smoothstep(frame,44,53))
+      aligned.x+=nx*space
+      aligned.z+=nz*space
+      return aligned
     }}
   }
 

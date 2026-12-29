@@ -1,4 +1,4 @@
-import {MathUtils,Quaternion,Vector3} from 'three'
+import {Euler,MathUtils,Quaternion,Vector3} from 'three'
 import {boneMask,layer,lookAt,type Vec3,copyPose,createInertializer,createPose,forwardKinematics,type Pose} from '@bungine/renderer/animation'
 import {applyJointLimits} from '@bungine/renderer/animation/limits'
 import {createInteraction} from '@bungine/renderer/animation/interactions'
@@ -27,6 +27,11 @@ export function createCombat(pose:Pose,{required}:Library){
   const armMask=boneMask(skeleton,{rightShoulder:1})
   const spineIndex=4*skeleton.index('spine'),chestIndex=4*skeleton.index('chest')
   const spine=new Quaternion(),chest=new Quaternion(),mid=new Quaternion()
+  const pelvis=skeleton.index('pelvis'),head=skeleton.index('head')
+  const shoulders=['left','right'].map(side=>({
+    clavicle:4*skeleton.index(side+'Clavicle'),arm:4*skeleton.index(side+'Shoulder')
+  }))
+  const carry=new Euler(),delta=new Quaternion(),parent=new Quaternion()
   let weapon:Weapon|'unarmed'='unarmed',lastWeapon:Weapon='katana'
   let pickup:{id:Weapon,tick:number}|undefined
   let aiming=false,aimingLastTick=false,aimYaw=0,aimPitch=0
@@ -111,6 +116,18 @@ export function createCombat(pose:Pose,{required}:Library){
       pendingShot=false
       return
     }
+    // Read the generated carriage before replacing the arm pose. The low
+    // stance follows the live spine through both moving height changes.
+    const armed=weapon==='carbine'&&!reaching
+    if(armed){
+      spine.fromArray(pose.rotations,4*pelvis).multiply(mid.fromArray(pose.rotations,spineIndex))
+      const depth=skeleton.rest.translations[3*pelvis+1]-pose.translations[3*pelvis+1]
+      const low=MathUtils.smoothstep(depth,.10,.20)
+      carry.setFromQuaternion(spine,'YXZ')
+      carry.x=clamp((carry.x-4*degree)*(.18+.72*low),.39)
+      carry.y=0
+      carry.z=clamp(.18*carry.z,.055)
+    }
     next.bound.sample(pickup&&reaching?pickup.tick*dt:0,over)
     if(next!==upperTake){
       const duration=reaching?.105:pickup?.235:.16
@@ -121,13 +138,12 @@ export function createCombat(pose:Pose,{required}:Library){
     upperBlend.update(over,seconds,upper)
     upperWeight=Math.min(1,upperWeight+seconds*12)
     // Ease out of a sideways guard without snapping the stock to the hips.
-    offset=aiming&&!pickup?clamp(wrap(aimYaw-yaw),48*degree):offset*Math.exp(-seconds*19)
+    offset=aiming&&!pickup?clamp(wrap(aimYaw-yaw),45*degree):offset*Math.exp(-seconds*19)
     adjustment.setFromAxisAngle(up,offset).toArray(upper.rotations,0)
     layer(pose,upper,{weight:upperWeight,mask:upperBodyMask,space:'model',curves:false},pose)
 
     // Keep a single reference for both signed pitch and the recoil
     // delta. Pitch is positive looking up, whereas local +X looks down.
-    const armed=weapon==='carbine'&&!reaching
     shoulder+=clamp(Number(armed&&aiming)-shoulder,seconds*7)
     if(armed){
       // Hold an early trigger through the draw. The secondary hand has
@@ -146,8 +162,21 @@ export function createCombat(pose:Pose,{required}:Library){
       }
     }
     distributeTwist()
+    if(armed){
+      // Rotate the rib cage under the stock. Counter-rotate at each shoulder
+      // so the generated stride and breathing translate the sights without
+      // steering the barrel. The authored recoil remains in the arms.
+      delta.identity().slerp(adjustment.setFromEuler(carry),upperWeight)
+      spine.fromArray(pose.rotations,spineIndex).multiply(delta).toArray(pose.rotations,spineIndex)
+      for(const {clavicle,arm} of shoulders){
+        parent.fromArray(pose.rotations,chestIndex).multiply(mid.fromArray(pose.rotations,clavicle))
+        adjustment.copy(parent).invert().multiply(mid.copy(delta).invert()).multiply(parent)
+        mid.fromArray(pose.rotations,arm).premultiply(adjustment).toArray(pose.rotations,arm)
+      }
+    }
     if(aiming&&!pickup){
-      const gaze:Vec3=[Math.sin(offset)*20,1.57+Math.tan(aimPitch)*20,Math.cos(offset)*20]
+      const eye=forwardKinematics(pose,scratch).translations[3*head+1]+.078
+      const gaze:Vec3=[Math.sin(offset)*20,eye+Math.tan(aimPitch)*20,Math.cos(offset)*20]
       lookAt(pose,'neck',gaze,{weight:.43*upperWeight,scratch})
       lookAt(pose,'head',gaze,{weight:upperWeight,scratch})
     }

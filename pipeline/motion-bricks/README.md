@@ -43,7 +43,7 @@ Pass an explicit idle take for stance calibration. The exporter stores all 30 jo
 
 ## Generate a continuous dance card
 
-Run `python examples/locomotion-v2/tools/generate_dancecard.py <SOMA_ASSETS>` with DirectML, then `node examples/locomotion-v2/tools/cook.ts`. The first command saves the traced 30-joint source and reports coverage. The second cooks and checks both shoe profiles.
+Set `SOMA_ASSETS` and run `npm run rebuild:motion:v2` to generate the traced 30-joint source, cook both shoe profiles and build the site. See [Locomotion v2](../../examples/locomotion-v2/README.md) for provider selection, individual commands and tuning.
 
 Start a `DanceCard(session, motion, context, stance)` from four or more generated poses. Chain `drive(seconds, speed, turn=..., travel_yaw=..., grade=...)` calls, then pass each `take()` to `save_card`. Angles are radians. Turn is relative, travel yaw is absolute and defaults to facing. Supply `aim_yaw` to keep the search frame fixed while the hips turn. A `cue(target, frame)` edits four target poses in place and returns their provenance. Use short cues on grades and for low postures.
 
