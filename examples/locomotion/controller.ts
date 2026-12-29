@@ -1,5 +1,5 @@
 import {MathUtils} from 'three'
-import {blend as blendPose,copyPose,createInertializer,createPose} from '@bungine/renderer/animation'
+import {blend as blendPose,boneMask,copyPose,createInertializer,createPose,layer} from '@bungine/renderer/animation'
 import {applyJointLimits} from '@bungine/renderer/animation/limits'
 import {capsuleRadius,resolveCapsule,sampleRootGround} from './course.ts'
 import type {Weapon} from './props.ts'
@@ -26,8 +26,9 @@ const tierOrder:Record<SpeedTier,number>={idle:0,walk:1,jog:2,run:3,fast:4,any:2
 export function createController(rig:ReturnType<typeof createRig>,library:Library){
   const {skeleton}=rig,{required,db,idleTake}=library
   const pose=createPose(skeleton),lower=createPose(skeleton),previous=createPose(skeleton),target=createPose(skeleton)
+  const upperPose=createPose(skeleton),upperMask=boneMask(skeleton,{spine:1})
   const motor=createMotor()
-  const ground=createGrounding(rig),blend=createInertializer(skeleton)
+  const ground=createGrounding(rig),blend=createInertializer(skeleton),upperBlend=createInertializer(skeleton)
   const combat=createCombat(pose,library),crossing=createCrossing(pose),posture=createPosture(skeleton)
   const slash=required('katanaSlash'),slashEnd=29
   const hipHeight=3*skeleton.index('pelvis')+1
@@ -52,11 +53,14 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     copyPose(lower,previous)
     blend.update(target,seconds,lower)
     lower.curves.set(target.curves)
+    upperBlend.update(target,seconds,upperPose)
     copyPose(lower,pose)
+    layer(pose,upperPose,{mask:upperMask},pose)
     const stanceActive=!!take.stance&&take!==slash
-    posture.applyLower(pose,seconds,combat.weapon,motor.speed,take.stance==='crouch',stanceActive,combat.aiming)
+    const crouched=take.stance==='crouch'
+    posture.applyLower(pose,seconds,combat.weapon,motor.speed,crouched,stanceActive,combat.aiming,motor.goalSpeed)
     combat.compose(seconds,take,motor.x,motor.y,motor.z,motor.yaw,motor.speed)
-    posture.applyUpper(pose,combat.weapon,motor.speed,stanceActive,combat.aiming,seconds,motor.turnRate,0,motor.turnError)
+    posture.applyUpper(pose,combat.weapon,motor.speed,stanceActive,combat.aiming,seconds,motor.turnRate,motor.goalSpeed,motor.turnError,crouched,grade)
     applyJointLimits(pose,limits)
     ground.update(pose,motor.x,motor.y,motor.z,motor.yaw,seconds,groundingWeight,motor.vx,motor.vz,grade,!!take.stance)
   }
@@ -74,6 +78,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     posture.reset()
     ground.reset()
     blend.reset()
+    upperBlend.reset()
     update(0)
     copyPose(lower,previous)
   }
@@ -102,7 +107,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     // 2. Honor active cuts using remaining authored rotation (never a fixed clip timestamp).
     if(take.role==='cut'&&!changed&&!end&&goal>.2&&steering<.75){
       const remYaw=Math.abs(take.remainingYaw(time))
-      if(remYaw>.22&&Math.abs(angle)>.28)return
+      if(remYaw>.22&&(Math.abs(angle)>.24||sinceCut<.30))return
     }
     if(r<.55&&take.role==='start'&&!changed&&!end&&goal>.25&&steering<.55&&motor.speed<goal*.78&&time<1.1)return
 
@@ -122,7 +127,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     else if(!goal&&stance!=='backpedal')state='idle'
     else if(onSlope)state='slope'
     else if(freeStanding&&goal>.3&&(reversal||(motor.speed>.8&&Math.abs(angle)>1.85)))state='cut'
-    else if(freeStanding&&goal>.3&&(Math.abs(motor.turnRate)>.42||Math.abs(angle)>.30))state='curve'
+    else if(freeStanding&&goal>.3&&(Math.abs(angle)>.30||(Math.abs(motor.turnRate)>.42&&(take.role!=='cut'||Math.abs(angle)>.25))))state='curve'
     else if(launch&&freeStanding)state='start'
     else if(freeStanding&&!take.loop&&Math.abs(goal-motor.speed)>.65&&tierOf(motor.speed)!==goalTier)state='shift'
 
@@ -179,7 +184,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
             case 'cut':{
               if(next.role!=='cut')return false
               const tierOk=goalTier==='walk'?next.speedTier==='walk':
-                goalTier==='fast'?(next.speedTier==='fast'||next.speedTier==='run'):next.speedTier===goalTier
+                goalTier==='fast'?next.speedTier==='fast':next.speedTier===goalTier
               if(!tierOk)return false
               // Sharp reversals (>105 deg) use 180 cuts; corner cuts use 90 cuts.
               const want180=Math.abs(angle)>1.85||reversal
@@ -260,7 +265,11 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     tick=Math.round(result.time/dt)
     sinceCut=0
     const entry=sample()
-    blend.transition(entry,fromSlash?.22:hemisphere||state==='transition'||take.role==='transition'?.22:state==='stop'?.16-.06*r:.24-.11*r)
+    const lowerDur=fromSlash?.22:hemisphere||state==='transition'||take.role==='transition'?.22:state==='stop'?.16-.06*r:.24-.11*r
+    // Feel-independent delayed upper-body follow-through across gait shifts, starts, stops, and turns.
+    const upperDur=fromSlash?.22:state==='transition'||take.role==='transition'||state==='cut'?.26:.34
+    blend.transition(entry,lowerDur)
+    upperBlend.transition(entry,upperDur)
   }
 
   function move(input:MoveInput,strength:number){
@@ -276,12 +285,15 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     match(stance)
 
     // Steady playback rate using clip's smoothed local segmentSpeed (exact constant on loops).
-    // For very slow partial-stick input, slow playback down to 0.55x and scale stride cleanly
-    // so the motor always delivers the exact requested velocity.
+    // For authored cuts, scale playback rate with Feel so Snappy executes the plant-and-push
+    // animation itself faster instead of ripping the capsule away from a slow 1.0x foot plant.
     let targetRate=1,strideScale=1
     const segSpd=take.segmentSpeed(tick*dt)
     const paceable=motor.goalSpeed>.08&&take.stance&&take.role!=='idle'&&take.role!=='stop'&&take.role!=='cut'&&take.role!=='start'&&take.role!=='shift'
-    if(paceable&&segSpd>.35){
+    if(take.role==='cut'){
+      const boost=take.speedTier==='fast'?MathUtils.lerp(1.15,1.72,responsiveness):MathUtils.lerp(1.0,1.62,responsiveness)
+      targetRate=boost
+    }else if(paceable&&segSpd>.35){
       const desired=take.stance==='standing'&&!combat.aiming?motor.goalSpeed:motor.speed
       if(desired>.05){
         const ratio=desired/segSpd
@@ -289,7 +301,8 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
         strideScale=ratio<targetRate?ratio/targetRate:ratio>targetRate?ratio/targetRate:1
       }
     }
-    playRate+=(targetRate-playRate)*(1-Math.exp(-8*dt))
+    if(take.role==='cut'&&sinceCut<.05)playRate=targetRate
+    else playRate+=(targetRate-playRate)*(1-Math.exp(-8*dt))
 
     const t0=tick*dt,t1=(tick+playRate)*dt
     const motion=take.bound.rootMotion('root',t0,t1,take.loop)
@@ -299,7 +312,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     const dropped=motor.stepGround(dt,intent,{
       dx:motion.translation[0],dz:motion.translation[2],spin,
       remainingYaw:committed?take.remainingYaw(t0):0,
-      support,loop:take.loop,committed,strideScale
+      support,loop:take.loop,committed,cut:take.role==='cut',strideScale
     })
     if(dropped){
       begin(null,true)
@@ -324,10 +337,13 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     take=ledge?required(ledge.kind==='vault'?'speedVault':ledge.height-motor.y>1.25?'chestClamber':'waistClamber'):
       fall?heavy:motor.speed>=5?sprinting:motor.speed>=.8?running:light
     obstacle=ledge?crossing(ledge,take,motor.x,motor.y,motor.z,motor.yaw,motor.speed,airCatch):undefined
-    tick=airCatch&&ledge?(ledge.kind==='vault'?8:5):fall?18:!ledge&&responsiveness?Math.round((take===light?10:5)*responsiveness):0
+    tick=airCatch&&ledge?14:fall?18:!ledge&&responsiveness?Math.round((take===light?10:5)*responsiveness):0
     inFlight=fall
     motor.vy=0;impact=0
-    blend.transition(sample(),airCatch?.09:fall?.16:MathUtils.lerp(.14,.07,responsiveness))
+    const entry=sample()
+    const dur=airCatch?.09:fall?.16:MathUtils.lerp(.14,.07,responsiveness)
+    blend.transition(entry,dur)
+    upperBlend.transition(entry,dur)
   }
   function advance(strength:number,input?:MoveInput){
     const oldX=motor.x,oldZ=motor.z,oldY=motor.y
@@ -386,7 +402,9 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
           if(take!==heavy&&nvy<0&&landingImpact(landingSpeed)>.25){
             take=heavy
             tick=Math.max(18,touchdown-remain/dt)
-            blend.transition(sample(),.24)
+            const entry=sample()
+            blend.transition(entry,.24)
+            upperBlend.transition(entry,.24)
           }
         }
       }else if(ny-floor>.09){
@@ -408,8 +426,8 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
   function done(input:MoveInput){
     if(inFlight)return false
     if(obstacle){
-      if(obstacle.vault)return tick>=(input.x||input.z?58:take.ticks)
-      return tick>=take.ticks
+      if(obstacle.vault)return tick>=(input.x||input.z?54:take.ticks)
+      return tick>=(input.x||input.z?68:take.ticks)
     }
     const trim=Math.round(8*responsiveness)
     const recover=take===heavy?Math.round(6+16*impact):14+Math.round(10*impact)
@@ -433,9 +451,12 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     motor.vy=0;impact=0
     if(!slashing&&input.fire&&combat.weapon==='katana'&&!combat.busy){
       blend.update(pose,0)
+      upperBlend.update(pose,0)
       take=slash
       tick=0
-      blend.transition(sample(),.11)
+      const entry=sample()
+      blend.transition(entry,.11)
+      upperBlend.transition(entry,.11)
     }
     if(take===slash&&tick<slashEnd){
       const [,,distance]=take.bound.rootMotion('root',tick*dt,(tick+1)*dt).translation

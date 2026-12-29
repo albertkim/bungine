@@ -141,8 +141,11 @@ export function createCrossing(pose:Pose){
     const origin={x,y,z,yaw},[nx,,nz]=ledge.normal,[ex,top,ez]=ledge.edge
     const facing=yaw+wrap(Math.atan2(-nx,-nz)-yaw)
     const distance=vault?.82:.79
+    // Mid-air clamber starts directly at the palm grip frame (14) instead of replaying
+    // the ground jump-load (0..13), cutting catch time and snapping hands straight to the lip.
+    const startFrame=airborne?14:0
     function path(frame:number){
-      const [,rise,travel]=take.bound.rootMotion('root',0,frame*dt).translation
+      const [,rise,travel]=take.bound.rootMotion('root',startFrame*dt,frame*dt).translation
       return {x:origin.x+travel*Math.sin(origin.yaw),y:origin.y+rise,z:origin.z+travel*Math.cos(origin.yaw),yaw:origin.yaw}
     }
     // Finish steering before loading the palm, then keep the lip fixed.
@@ -150,11 +153,25 @@ export function createCrossing(pose:Pose){
     // When already against the wall, make room for the knees on the
     // loading step, before the free shoe swings past the near corner.
     const gap=(x-ex)*nx+(z-ez)*nz
-    const approach=MathUtils.lerp(10,plant,MathUtils.smoothstep(gap,capsuleRadius,distance))
+    const approach=airborne?(vault?plant:startFrame+6):MathUtils.lerp(10,plant,MathUtils.smoothstep(gap,capsuleRadius,distance))
     const entry=path(approach)
-    const offset=Math.hypot(entry.x-x,entry.z-z)-distance
-    const align=createMotionWarp(0,approach,entry,{x:ex-nx*offset,y:entry.y,z:ez-nz*offset,yaw:facing})
-    const clearance=ledge.depth+capsuleRadius+.29
+    const gripDist=airborne&&!vault?.42:distance
+    const offset=Math.hypot(entry.x-x,entry.z-z)-gripDist
+    const align=createMotionWarp(startFrame,approach,entry,{x:ex-nx*offset,y:entry.y,z:ez-nz*offset,yaw:facing})
+
+    // Preserve incoming momentum through vaults: maintain a crisp athletic minimum speed
+    // from walk/stand, and carry ~90% of running/sprinting momentum via faster cadence
+    // plus an unobstructed forward landing bound.
+    const vaultEntrySpeed=vault?Math.max(3.2,speed*.92):0
+    const vaultRate=vault?MathUtils.clamp(vaultEntrySpeed/3.15,1.0,1.52):1
+    let clearance=ledge.depth+capsuleRadius+.29
+    if(vault&&vaultEntrySpeed>3.2){
+      const extraCarry=MathUtils.clamp((vaultEntrySpeed-3.2)*.24,0,.85)
+      const tryClear=clearance+extraCarry
+      const farX=ex-nx*tryClear,farZ=ez-nz*tryClear
+      const farH=probeSurface(farX,farZ,ledge.landY)
+      if(Math.abs(farH-ledge.landY)<.25)clearance=tryClear
+    }
     const settle=vault?createMotionWarp(29,41,align(41,path(41)),
       {x:ex-nx*clearance,y:ledge.landY,z:ez-nz*clearance,yaw:facing}):undefined
     // Smoothly warp clamber vertical climb so any ledge height (0.72..1.95 m)
@@ -167,7 +184,7 @@ export function createCrossing(pose:Pose){
     const extraGap=Math.max(0,gap-distance)
     const targetSpeed=Math.max(3.6,speed+.8)
     const naturalApproach=extraGap>0?(extraGap/targetSpeed)/dt:0
-    const approachRate=extraGap>.25?MathUtils.clamp(plant/(plant+naturalApproach*.65),.48,1):1
+    const approachRate=airborne?1:extraGap>.25?MathUtils.clamp(plant/(plant+naturalApproach*.65),.48,1):1
     const hopHeight=airborne?0:MathUtils.clamp(extraGap*.16,0,.32)
     // Sweep the unloaded knee out around the lip before bringing the
     // trailing foot up. Keep the supporting leg and hand sockets independent.
@@ -236,7 +253,7 @@ export function createCrossing(pose:Pose){
       }
     }
     return {vault,support,clearLip,
-      rate(frame:number){return frame<plant?approachRate:1},
+      rate(frame:number){return vault?Math.max(vaultRate,frame<plant?approachRate*vaultRate:vaultRate):frame<plant?approachRate:1},
       advance(frame:number){
       const aligned=align(frame,path(frame))
       if(hopHeight>0&&frame<plant){
@@ -248,9 +265,9 @@ export function createCrossing(pose:Pose){
         root.y+=(.075+vaultLift)*MathUtils.smoothstep(frame,10,18)*(1-MathUtils.smoothstep(frame,24,35))
         return root
       }
-      aligned.y+=deltaY*MathUtils.smoothstep(frame,10,62)
+      aligned.y+=deltaY*MathUtils.smoothstep(frame,airborne?startFrame:10,62)
       // Leave room for the drive knee and shoe until both clear the wall.
-      const space=.10*MathUtils.smoothstep(frame,10,19)*(1-MathUtils.smoothstep(frame,44,53))
+      const space=.10*MathUtils.smoothstep(frame,airborne?startFrame:10,19)*(1-MathUtils.smoothstep(frame,44,53))
       aligned.x+=nx*space
       aligned.z+=nz*space
       return aligned

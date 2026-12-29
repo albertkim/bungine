@@ -72,8 +72,24 @@ export function loadLibrary(skeleton:Skeleton,bytes:Uint8Array,table:Uint8Array)
       return quatYaw(bound.rootMotion('root',time,clip.duration,false).rotation)
     }
 
+    // For cut clips, derive the exact plant-entry window directly from the clip's own root yaw
+    // curve so cuts with longer braking gathers (like cut_fast) always match right before the plant.
+    let effEntryStart=entryStart,effEntryEnd=entryEnd
+    if(role==='cut'&&!loop){
+      const totalTurn=Math.abs(remainingYaw(0))
+      if(totalTurn>.6){
+        let tTurn=entryEnd
+        for(let t=.2;t<clip.duration-.4;t+=.05){
+          if(Math.abs(remainingYaw(t))<totalTurn*.85){tTurn=t;break}
+        }
+        effEntryStart=Math.max(.25,tTurn-.55)
+        effEntryEnd=Math.max(effEntryStart+.35,tTurn-.05)
+      }
+    }
+
     return [clip.name,{
-      clip,stance:tag,family,role,speedTier,fromTier,loop,turnAngle,travelAngle,entryStart,entryEnd,
+      clip,stance:tag,family,role,speedTier,fromTier,loop,turnAngle,travelAngle,
+      entryStart:effEntryStart,entryEnd:effEntryEnd,
       bound,speeds,segmentSpeed,remainingYaw,ticks:Math.round(60*clip.duration)
     }]
   }))

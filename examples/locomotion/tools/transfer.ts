@@ -44,7 +44,6 @@ export function profile({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Retu
             .toArray(pose.rotations,j)
         }
         offset('spine',sprint*.066)
-        offset('neck',-sprint*.054)
         const curl=(name:string,x:number,y:number,z:number)=>
           new Quaternion().setFromEuler(new Euler(x,y,z,'YXZ')).toArray(pose.rotations,4*skeleton.index(name))
         for(const side of sides){

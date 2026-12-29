@@ -32,7 +32,7 @@ async function start(){
   const knobs=[...tuner.querySelectorAll<HTMLInputElement>('input[data-knob]')]
   let kind:Kind='male',paused=false,crouch=false,tunerWeapon:PostureKey='unarmed'
   const knobFormat=(k:keyof PostureProfile,v:number)=>
-    k.endsWith('Deg')?Math.round(v)+'°':k==='speedScale'?v.toFixed(2)+'×':k==='runStanceHold'?Math.round(v*100)+'%':Math.round(v*100)+'cm'
+    k.endsWith('Deg')?Math.round(v)+'°':k==='speedScale'||k==='inertiaScale'?v.toFixed(2)+'×':k==='runStanceHold'?Math.round(v*100)+'%':Math.round(v*100)+'cm'
   function syncTuner(weapon:PostureKey){
     tunerWeapon=weapon
     const p=scene.controller.posture.profiles[weapon]

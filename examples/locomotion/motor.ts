@@ -44,6 +44,7 @@ export type RootMotionStep={
   support:boolean
   loop:boolean
   committed:boolean
+  cut?:boolean
   strideScale:number
 }
 
@@ -198,10 +199,13 @@ export function createMotor(initial?:Partial<MotorConfig>){
       const onAlignedLoop=root.loop&&!reversing&&Math.abs(turnError)<.35&&goalSpeed>.15&&!stalled&&!root.committed
       // On aligned straight loops (0.0 cm net drift), preserve 100% of within-stride root motion
       // so planted shoes stay locked to <1 mm at ALL Feel settings, while strideScale honors partial stick!
+      // On authored cuts (root.cut), keep capsule coupled to the sped-up cut root motion so Snappy
+      // turns stay crisp and athletic without ripping the capsule away from the planting foot.
       // On looping arcs (root.loop && root.committed), keep root stride & let Feel blend yaw smoothly!
       const onArcLoop=root.loop&&root.committed&&!reversing&&goalSpeed>.15&&!stalled
-      const velAlpha=onAlignedLoop?0:onArcLoop?MathUtils.lerp(0,.45,r):stalled?Math.max(.25,r*r):r*r
-      const yawAlpha=onAlignedLoop?MathUtils.lerp(.15,.75,r):r*r
+      const onCut=!!root.cut&&!stalled
+      const velAlpha=onAlignedLoop||onCut?0:onArcLoop?MathUtils.lerp(0,.45,r):stalled?Math.max(.25,r*r):r*r
+      const yawAlpha=onAlignedLoop?MathUtils.lerp(.15,.75,r):onCut?MathUtils.lerp(0,.12,r):r*r
 
       nextVx=MathUtils.lerp(rootVx,m.vx,velAlpha)
       nextVz=MathUtils.lerp(rootVz,m.vz,velAlpha)
