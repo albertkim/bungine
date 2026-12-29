@@ -167,13 +167,13 @@ export function createMotor(world:WorldQuery,initial?:Partial<MotorConfig>){
     backward=intent.aiming&&!intent.crouch&&goalSpeed>=.15&&side>(backward?92:108)*degree
     const limit=(intent.crouch?28:43)*degree
     const opening=goalSpeed<.15?(intent.crouch?-22:-28)*degree:clamp(backward?wrap(rel-Math.PI):rel,limit)
-    facingYaw=intent.aiming&&!aimSprint?intent.aimYaw+opening:intent.crouch?intent.facingYaw??yaw:travel
+    facingYaw=intent.aiming&&!aimSprint?intent.aimYaw+opening:travel
     travelYaw=travel
     turnError=wrap(facingYaw-yaw)
 
     const gx=goalSpeed*Math.sin(travel),gz=goalSpeed*Math.cos(travel)
     const dot=speed>.25&&goalSpeed>.25?(vx*gx+vz*gz)/(speed*goalSpeed):1
-    const freeMoveMode=!intent.aiming&&!intent.crouch
+    const freeMoveMode=!intent.aiming
     reversing=freeMoveMode&&speed>.7&&goalSpeed>.25&&(dot<-.35||Math.abs(turnError)>2.0||
       (lastGoal>.3&&Math.abs(wrap(travel-lastTravel))>2.0))
     lastTravel=travel;lastGoal=goalSpeed

@@ -10,61 +10,140 @@
 <body>
   <header>
     <h1><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m14 2 12 6-12 6L2 8zM2 14l12 6 12-6M2 20l12 6 12-6"/></svg><span>Bungine</span> Motion Studio</h1>
-    <nav id="paces" aria-label="Movement speed">
-      <button id="walk"><kbd>1</kbd> Walk</button><button id="run"><kbd>2</kbd> Run</button><button id="sprint"><kbd>3</kbd> Sprint</button>
-    </nav>
-    <nav id="weapons" aria-label="Weapon">
-      <button id="unarmed"><kbd>4</kbd> Unarmed</button><button id="katana"><kbd>5</kbd> Katana</button><button id="carbine"><kbd>6</kbd> Carbine</button>
-    </nav>
-    <nav id="modes" aria-label="Studio mode">
-      <button id="male">Male</button><button id="female">Female</button>
-    </nav>
+    <div class="session-tools">
+      <button id="pause" type="button" aria-pressed="false" title="Pause or resume (P)">Pause</button>
+      <button id="reset" type="button" title="Reset character and camera (R)">Reset</button>
+      <button id="sidebar-toggle" type="button" aria-pressed="true" aria-controls="inspector" title="Show or hide sidebar">Sidebar</button>
+      <button id="help-toggle" type="button" aria-pressed="false" aria-controls="shortcuts" aria-label="Controls and shortcuts" title="Controls (?)">?</button>
+    </div>
   </header>
-  <main>
-    <figure>
-      <canvas aria-label="Male character on the motion course"></canvas>
-      <div id="reticle" aria-hidden="true" hidden></div>
-      <aside id="tuner" hidden aria-label="Live stance and posture tuning">
-        <div class="tuner-head"><strong id="tuner-title">Katana Stance</strong><button id="tuner-reset" type="button">Reset</button></div>
-        <label><span>Hip Blade</span><input data-knob="hipBladeDeg" type="range" min="-20" max="75" step="1"><output></output></label>
-        <label><span>Foot Stagger</span><input data-knob="footStagger" type="range" min="0" max="0.65" step="0.01"><output></output></label>
-        <label><span>Stance Width</span><input data-knob="stanceWidth" type="range" min="-0.05" max="0.30" step="0.01"><output></output></label>
-        <label><span>Hip Drop</span><input data-knob="hipDrop" type="range" min="0" max="0.22" step="0.005"><output></output></label>
-        <label><span>Torso Lean</span><input data-knob="torsoLeanDeg" type="range" min="-15" max="30" step="1"><output></output></label>
-        <label><span>Run Lean</span><input data-knob="runLeanDeg" type="range" min="4" max="26" step="1"><output></output></label>
-        <label><span>Shoulder Twist</span><input data-knob="shoulderTwistDeg" type="range" min="-25" max="45" step="1"><output></output></label>
-        <label><span>Head Pitch</span><input data-knob="headPitchDeg" type="range" min="-20" max="25" step="1"><output></output></label>
-        <label><span>Run Stance</span><input data-knob="runStanceHold" type="range" min="0" max="1" step="0.05"><output></output></label>
-        <label><span>Upper Inertia</span><input data-knob="inertiaScale" type="range" min="0" max="1.5" step="0.05"><output></output></label>
-        <label><span>Rise Speed</span><input id="rise-speed" type="range" min="0.30" max="1.60" step="0.05"><output></output></label>
-        <label><span>Speed Scale</span><input data-knob="speedScale" type="range" min="0.70" max="1.20" step="0.02"><output></output></label>
-      </aside>
-      <figcaption>
-        <div><strong>Male · Trainers</strong><output></output></div>
-      </figcaption>
-    </figure>
-  </main>
+
+  <div class="workspace">
+    <main>
+      <figure>
+        <canvas aria-label="Male character on the motion course"></canvas>
+        <div id="reticle" aria-hidden="true" hidden></div>
+        <div id="shortcuts" class="popover" role="dialog" aria-label="Controls and shortcuts" hidden>
+          <div class="popover-head">
+            <strong>Controls</strong>
+            <button id="help-close" type="button" aria-label="Close shortcuts">×</button>
+          </div>
+          <dl>
+            <div><dt><kbd>WASD</kbd></dt><dd>Move (Run)</dd></div>
+            <div><dt><kbd>Alt</kbd> / <kbd>Shift</kbd></dt><dd>Hold to Walk / Sprint</dd></div>
+            <div><dt><kbd>Space</kbd></dt><dd>Jump, vault or clamber</dd></div>
+            <div><dt><kbd>C</kbd></dt><dd>Toggle crouch</dd></div>
+            <div><dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Unarmed, Katana, Carbine</dd></div>
+            <div><dt><kbd>E</kbd></dt><dd>Pick up, swap or holster</dd></div>
+            <div><dt><kbd>Q</kbd> / <kbd>RMB</kbd></dt><dd>Toggle or hold aim</dd></div>
+            <div><dt><kbd>F</kbd> / <kbd>LMB</kbd></dt><dd>Fire or slash</dd></div>
+            <div><dt>Drag / Scroll</dt><dd>Orbit camera / Zoom</dd></div>
+            <div><dt><kbd>P</kbd> / <kbd>R</kbd></dt><dd>Pause / Reset</dd></div>
+          </dl>
+        </div>
+      </figure>
+    </main>
+
+    <aside id="inspector" aria-label="Studio controls and stance tuning">
+      <section class="panel-group">
+        <div class="control-block">
+          <h2>Character</h2>
+          <div id="actors" class="segmented cols-2" role="group" aria-label="Character">
+            <button type="button" data-actor="male" aria-pressed="true">Male · Trainers</button>
+            <button type="button" data-actor="female" aria-pressed="false">Female · Heels</button>
+          </div>
+        </div>
+        <div class="control-block">
+          <h2>Weapon</h2>
+          <div id="weapons" class="segmented cols-3" role="group" aria-label="Weapon">
+            <button type="button" data-weapon="unarmed" aria-pressed="true"><kbd>1</kbd> Unarmed</button>
+            <button type="button" data-weapon="katana" aria-pressed="false"><kbd>2</kbd> Katana</button>
+            <button type="button" data-weapon="carbine" aria-pressed="false"><kbd>3</kbd> Carbine</button>
+          </div>
+        </div>
+        <div class="control-block">
+          <h2>Camera</h2>
+          <div id="views" class="segmented cols-4" role="group" aria-label="Camera view">
+            <button type="button" data-view="rear" aria-pressed="true">Rear</button>
+            <button type="button" data-view="side" aria-pressed="false">Side</button>
+            <button type="button" data-view="front" aria-pressed="false">Front</button>
+            <button type="button" data-view="overview" aria-pressed="false">Course</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel-group">
+        <div class="panel-head"><h2>Motion</h2></div>
+        <div class="knob-list motion-list">
+          <label title="Motion matching responsiveness (0% Grounded to 100% Snappy)">
+            <span>Feel</span>
+            <input id="feel" type="range" min="0" max="100" step="5" value="50">
+            <output id="feel-value">Balanced 50%</output>
+          </label>
+          <label title="Vertical pelvis and upper-body recovery speed after landings and drops">
+            <span>Rise Speed</span>
+            <input id="rise-speed" type="range" min="0.30" max="1.60" step="0.05">
+            <output></output>
+          </label>
+        </div>
+        <div class="clip-meta"><span>Clip</span><output id="clip-name">hub_idle</output></div>
+      </section>
+
+      <section class="panel-group">
+        <div class="panel-head">
+          <h2 id="tuner-title">Unarmed Stance</h2>
+          <button id="tuner-reset" type="button">Reset stance</button>
+        </div>
+
+        <details>
+          <summary>Lower body</summary>
+          <div class="knob-list">
+            <label><span>Hip Blade</span><input data-knob="hipBladeDeg" type="range" min="-20" max="75" step="1"><output></output></label>
+            <label><span>Foot Stagger</span><input data-knob="footStagger" type="range" min="0" max="0.65" step="0.01"><output></output></label>
+            <label><span>Stance Width</span><input data-knob="stanceWidth" type="range" min="-0.05" max="0.30" step="0.01"><output></output></label>
+            <label><span>Hip Drop</span><input data-knob="hipDrop" type="range" min="0" max="0.22" step="0.005"><output></output></label>
+          </div>
+        </details>
+
+        <details>
+          <summary>Upper body</summary>
+          <div class="knob-list">
+            <label><span>Torso Lean</span><input data-knob="torsoLeanDeg" type="range" min="-15" max="30" step="1"><output></output></label>
+            <label><span>Shoulder Twist</span><input data-knob="shoulderTwistDeg" type="range" min="-25" max="45" step="1"><output></output></label>
+            <label><span>Head Pitch</span><input data-knob="headPitchDeg" type="range" min="-20" max="25" step="1"><output></output></label>
+            <label><span>Upper Inertia</span><input data-knob="inertiaScale" type="range" min="0" max="1.5" step="0.05"><output></output></label>
+          </div>
+        </details>
+
+        <details>
+          <summary>Movement</summary>
+          <div class="knob-list">
+            <label><span>Run Lean</span><input data-knob="runLeanDeg" type="range" min="4" max="26" step="1"><output></output></label>
+            <label><span>Run Stance</span><input data-knob="runStanceHold" type="range" min="0" max="1" step="0.05"><output></output></label>
+            <label><span>Speed Scale</span><input data-knob="speedScale" type="range" min="0.70" max="1.20" step="0.02"><output></output></label>
+          </div>
+        </details>
+      </section>
+    </aside>
+  </div>
+
   <footer>
-    <section>
-      <button id="pause" title="Pause or resume (P)">Pause</button>
-      <button id="reset" title="Reset (R)">Reset</button>
-      <select id="view" aria-label="Camera view">
-        <option value="rear">Rear</option>
-        <option value="side">Side</option>
-        <option value="front">Front</option>
-        <option value="overview">Course</option>
-      </select>
-      <label class="feel" title="Motion matching responsiveness (0% Grounded to 100% Snappy)"><span>Feel</span><input id="feel" type="range" min="0" max="100" step="5" value="50"><output id="feel-value">Balanced 50%</output></label>
-    </section>
+    <output id="telemetry" aria-live="off">Idle · 0.00 m/s</output>
+    <div id="touch-bar">
+      <button id="touch" type="button">Hold to move</button>
+      <button id="touch-jump" type="button">Jump</button>
+      <div id="touch-paces" class="segmented cols-3" role="group" aria-label="Touch speed">
+        <button type="button" data-pace="walk" aria-pressed="false">Walk</button>
+        <button type="button" data-pace="run" aria-pressed="true">Run</button>
+        <button type="button" data-pace="sprint" aria-pressed="false">Sprint</button>
+      </div>
+    </div>
     <nav id="actions" aria-label="Actions">
-      <button id="crouch"><kbd>C</kbd> Crouch</button>
-      <button id="stance" title="Open live stance & posture knobs">Stance</button>
-      <button id="pickup" title="Pick up or swap at the table, equip or holster elsewhere"><kbd>E</kbd> Pick up</button>
-      <button id="aim" title="Toggle aim or hold the right mouse button"><kbd>Q</kbd> Aim</button>
-      <button id="attack" title="Attack or click the left mouse button"><kbd>F</kbd> Fire / Slash</button>
+      <button id="crouch" type="button" aria-pressed="false"><kbd>C</kbd> Crouch</button>
+      <button id="pickup" type="button" title="Pick up or swap at the table, equip or holster elsewhere"><kbd>E</kbd> <span>Pick up</span></button>
+      <button id="aim" type="button" aria-pressed="false" title="Toggle aim or hold right mouse button"><kbd>Q</kbd> Aim</button>
+      <button id="attack" type="button" title="Attack or left-click"><kbd>F</kbd> <span>Attack</span></button>
     </nav>
-    <div id="guide"><span><kbd>WASD</kbd> Move</span><span><kbd>Alt</kbd> Walk</span><span><kbd>Shift</kbd> Sprint</span><span>Drag to look / aim</span><span>Scroll to zoom</span><span><kbd>Space</kbd> Jump, vault or clamber</span><span>Right-click to aim</span></div>
-    <button id="touch" hidden>Hold to move forward</button>
   </footer>
   <p role="status">Loading motion library…</p>
   <script type="module" src="./main.ts"></script>

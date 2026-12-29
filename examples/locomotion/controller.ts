@@ -151,7 +151,9 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     if(state==='curve'&&freeStanding&&!changed&&take.loop&&take.role==='arc'&&arcTierOk(take.speedTier)&&take.turnAngle*turnSign>0)return
     if(state==='shift'&&freeStanding&&!changed&&!end&&take.role==='shift'&&take.speedTier===goalTier)return
 
-    const urgent=changed||end||state==='stop'||state==='start'||state==='cut'||state==='transition'
+    const dirMismatch=(stance==='crouch'||combat.aiming)&&goal>.25&&take.loop&&take.travelAngle!==undefined&&
+      Math.abs(wrap(travelRel-take.travelAngle))>=.45
+    const urgent=changed||end||dirMismatch||state==='stop'||state==='start'||state==='cut'||state==='transition'
     if(!urgent&&!inputChanged&&sinceCut<.42)return
 
     // 5. Metadata-driven eligibility (zero hardcoded filenames).

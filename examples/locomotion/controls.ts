@@ -4,17 +4,19 @@ const keys=new Map([
   ['KeyW',[0,1]],['ArrowUp',[0,1]],['KeyS',[0,-1]],['ArrowDown',[0,-1]],
   ['KeyA',[-1,0]],['ArrowLeft',[-1,0]],['KeyD',[1,0]],['ArrowRight',[1,0]]
 ])
-const paces: Gait[]=['walk','run','sprint']
 
 export type OrbitCamera={yaw:number,pitch:number,distance:number}
 
 export function controls(stage:HTMLElement,camera:OrbitCamera,toggle:()=>void,reset:()=>void,play:()=>void){
   const held=new Set<string>()
   const touch=document.getElementById('touch')!
-  const buttons=paces.map(gait=>document.getElementById(gait)!)
-  let pace:Gait='run',pending:string|undefined,orbit:PointerEvent|undefined,jump=false
-  let equip:MoveInput['equip'],interact=false,fire=false,toggled=false,rmb=false,drag=0
+  const touchJump=document.getElementById('touch-jump')!
+  const touchPaceButtons=[...document.querySelectorAll<HTMLButtonElement>('#touch-paces button')]
+  const weaponButtons=[...document.querySelectorAll<HTMLButtonElement>('#weapons button')]
   const aim=document.getElementById('aim')!
+  let touchPace:Gait='run',pending:string|undefined,orbit:PointerEvent|undefined,jump=false
+  let equip:MoveInput['equip'],interact=false,fire=false,toggled=false,rmb=false,drag=0
+
   const aiming=()=>toggled||rmb
   function updateAim(){
     aim.setAttribute('aria-pressed',String(aiming()))
@@ -29,25 +31,33 @@ export function controls(stage:HTMLElement,camera:OrbitCamera,toggle:()=>void,re
     else if(id==='attack')fire=true
     else equip=id
   }
-  for(const id of commands)document.getElementById(id)!.onclick=()=>command(id)
-  function gait(){
+  for(const id of ['pickup','aim','attack'] as const){
+    document.getElementById(id)!.onclick=()=>command(id)
+  }
+  for(const b of weaponButtons){
+    b.onclick=()=>{
+      const next=b.dataset.weapon
+      if(next==='unarmed'||next==='katana'||next==='carbine')command(next)
+    }
+  }
+  for(const b of touchPaceButtons){
+    b.onclick=()=>{
+      const next=b.dataset.pace
+      touchPace=next==='walk'||next==='sprint'?next:'run'
+      for(const btn of touchPaceButtons)btn.setAttribute('aria-pressed',String(btn.dataset.pace===touchPace))
+    }
+  }
+  function gait():Gait{
     if(held.has('ShiftLeft')||held.has('ShiftRight'))return 'sprint'
     if(held.has('AltLeft')||held.has('AltRight'))return 'walk'
-    return pace
+    return touchPace
   }
-  function select(value:Gait){
-    pace=value
-    for(const button of buttons)button.setAttribute('aria-pressed',String(button.id===gait()))
-  }
-  buttons.forEach((button,i)=>button.onclick=()=>select(paces[i]))
-  select(pace)
   function clear(){
     held.clear()
     jump=toggled=rmb=interact=fire=false
     equip=undefined
     updateAim()
     pending=orbit=undefined
-    select(pace)
   }
   function press(key:string){
     play()
@@ -61,22 +71,20 @@ export function controls(stage:HTMLElement,camera:OrbitCamera,toggle:()=>void,re
   window.addEventListener('keydown',event=>{
     if(event.ctrlKey||event.metaKey)return
     const key=event.code
-    if(event.target instanceof HTMLSelectElement&&key.startsWith('Arrow'))return
+    const onControl=event.target instanceof HTMLInputElement||event.target instanceof HTMLSelectElement
+    if(onControl&&key.startsWith('Arrow'))return
     if(keys.has(key)){
       event.preventDefault()
       if(!event.repeat)press(key)
     }else if(key.startsWith('Alt')||key.startsWith('Shift')){
       event.preventDefault()
       held.add(key)
-      select(pace)
     }else if(!event.repeat){
-      const index=['Digit1','Digit2','Digit3'].indexOf(key)
-      const action=['Digit4','Digit5','Digit6','KeyE','KeyQ','KeyF'].indexOf(key)
+      const action=['Digit1','Digit2','Digit3','KeyE','KeyQ','KeyF'].indexOf(key)
       if(action>=0)command(commands[action])
-      else if(index>=0)select(paces[index])
       else if(key==='KeyR')reset()
       else if(key==='KeyP')toggle()
-      else if(key==='Space'&&!(event.target instanceof HTMLButtonElement||event.target instanceof HTMLSelectElement)){
+      else if(key==='Space'&&!(event.target instanceof HTMLButtonElement||onControl)){
         event.preventDefault()
         play()
         jump=true
@@ -85,13 +93,14 @@ export function controls(stage:HTMLElement,camera:OrbitCamera,toggle:()=>void,re
   })
   window.addEventListener('keyup',event=>{
     held.delete(event.code)
-    select(pace)
   })
   touch.onpointerdown=event=>{
     touch.setPointerCapture(event.pointerId)
     press('touch')
   }
   touch.onpointerup=touch.onpointercancel=touch.onlostpointercapture=()=>held.delete('touch')
+  touchJump.onclick=()=>{play();jump=true}
+
   stage.oncontextmenu=event=>event.preventDefault()
   stage.addEventListener('wheel',event=>{
     event.preventDefault()
@@ -166,12 +175,12 @@ export function controls(stage:HTMLElement,camera:OrbitCamera,toggle:()=>void,re
       }
     }
     const c=Math.cos(camera.yaw),s=Math.sin(camera.yaw)
-    const aim=aiming()
-    const input={x:side*c+forward*s,z:side*s-forward*c,gait:gait(),jump,aim,
-      facingYaw:aim?Math.PI-camera.yaw:undefined,pitch:camera.pitch,equip,interact,fire}
+    const aimNow=aiming()
+    const out:MoveInput={x:side*c+forward*s,z:side*s-forward*c,gait:gait(),jump,aim:aimNow,
+      facingYaw:aimNow?Math.PI-camera.yaw:undefined,pitch:camera.pitch,equip,interact,fire}
     jump=interact=fire=false
     equip=undefined
-    return input
+    return out
   }
   return {input,clear,aiming}
 }
