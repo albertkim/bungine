@@ -86,7 +86,7 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     if(take===heavy&&!inFlight&&impact<1){
       light.bound.sample(tick*dt,impactPose,{inPlace:'root'})
       blendPose(impactPose,target,impact,target)
-    }else if(impact&&take.family==='traversal'&&take!==heavy){
+    }else if(impact>.15&&take===light){
       heavy.bound.sample(tick*dt,impactPose,{inPlace:'root'})
       blendPose(target,impactPose,impact,target)
     }
@@ -229,7 +229,9 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
 
   type Obstacle=NonNullable<ReturnType<typeof probeLedge>>
   const gravity=9.81
-  const light=required('standingJump'),heavy=required('drop'),impactPose=createPose(skeleton)
+  const landingImpact=(speed:number)=>MathUtils.clamp((speed-3)/2.3,0,1)
+  const light=required('standingJump'),running=required('runningJump'),heavy=required('drop')
+  const impactPose=createPose(skeleton)
   const armModel=createPose(skeleton),freeArm=createPose(skeleton)
   const hands=(['left','right'] as const).map(side=>({
     side,
@@ -318,7 +320,7 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
   let inFlight=false,impact=0,impulse=0
   function begin(ledge:Obstacle|null,fall:boolean){
     const name=ledge?ledge.kind==='vault'?'speedVault':ledge.height-y>1.3?'chestClamber':'waistClamber':
-      fall?'drop':speed>.6?'runningJump':'standingJump'
+      fall?'drop':speed>=1?'runningJump':'standingJump'
     take=required(name)
     obstacle=ledge?crossing(ledge):undefined
     impulse=2.12+Math.min(.52,Math.hypot(vx,vz)*.093)
@@ -341,13 +343,15 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
       vy=(y-oldY)/dt
       support=1-MathUtils.smoothstep(tick,1,9)+MathUtils.smoothstep(tick,obstacle.vault?40:67,obstacle.vault?46:75)
     }else{
-      if(!inFlight&&tick===16){
+      const launch=take===running?10:16
+      if(!inFlight&&tick===launch){
         vy=impulse
         inFlight=true
       }
       // Carry takeoff momentum. The player can brake into the landing.
       if(!inFlight&&tick>=50){
-        const retention=Math.max(0,1-(strength&&take!==heavy?.9:8)*dt)
+        const braking=!strength||take===heavy?8:take===running?0:.9
+        const retention=1-braking*dt
         vx*=retention;vz*=retention
       }
       const next=resolveCapsule(x+vx*dt,y,z+vz*dt,capsuleRadius,1.78)
@@ -357,7 +361,7 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
         y+=dt*(vy-.5*gravity*dt)
         vy-=gravity*dt
         if(y<=floor&&vy<0){
-          impact=MathUtils.clamp((-vy-3)/2.3,0,1)
+          impact=landingImpact(-vy)
           inFlight=false
           y=floor;vy=0;tick=50
         }else{
@@ -365,9 +369,21 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
           // surface under the incoming feet, including when jumping off a deck.
           const horizon=(vy+Math.sqrt(Math.max(0,vy*vy+2*gravity*(y-floor))))/gravity
           const landing=sampleRootGround(x+vx*horizon,z+vz*horizon,y).height
-          const remain=(vy+Math.sqrt(Math.max(0,vy*vy+2*gravity*(y-landing))))/gravity
-          const phase=take===heavy?50-60*remain:vy>0?33-17*vy/impulse:Math.max(33,50-60*remain)
+          const landingSpeed=Math.sqrt(Math.max(0,vy*vy+2*gravity*(y-landing)))
+          const remain=(vy+landingSpeed)/gravity
+          // Both clips touch down at 50. Map each half of the authored
+          // flight to the ballistic clock so neither stalls at the crest.
+          const apex=(launch+50)/2
+          const rate=(apex-launch)/impulse
+          const phase=take===heavy?50-60*remain:vy>0?apex-rate*vy:Math.max(apex,50-rate*gravity*remain)
           tick+=MathUtils.clamp(phase-tick,0,1.8)
+          // A jump off a deck needs a second foot under the body before
+          // impact. Enter the drop in flight, leaving flat catches intact.
+          if(take===running&&vy<0&&landingImpact(landingSpeed)>.15){
+            take=heavy
+            tick=Math.max(18,50-60*remain)
+            blend.transition(sample(),.24)
+          }
         }
       }else if(y-floor>.09){
         begin(null,true)
@@ -375,7 +391,7 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
         tick++
         y=floor
       }
-      support=tick<17?1-MathUtils.smoothstep(tick,11,16):MathUtils.smoothstep(tick,49,55)
+      support=tick<=launch?1-MathUtils.smoothstep(tick,launch-5,launch):MathUtils.smoothstep(tick,44,50)
     }
     groundingWeight+=clamp(support-groundingWeight,.22)
     speed=Math.hypot(x-oldX,z-oldZ)/dt
@@ -395,6 +411,11 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     return tick>=(input.x||input.z?Math.min(take.ticks,66+Math.round(impact*10)):take.ticks)
   }
   function resume(input:MoveInput,strength:number,angle:number){
+    if(take===running&&strength){
+      const next=required(input.gait)
+      const strike=next.strikes.find(s=>s.foot===1)!
+      return {name:next.clip.name,time:strike.tick*dt}
+    }
     if(obstacle&&!obstacle.vault){
       const next=required(strength?input.gait:'stopWalkLeft')
       const strike=next.strikes.find(s=>s.foot===0)!
