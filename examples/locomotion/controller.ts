@@ -3,7 +3,7 @@ import {blend as blendPose,copyPose,createAnimator,createInertializer,createPose
 import {applyJointLimits} from '@bungine/renderer/animation/limits'
 import {createContactLock} from '@bungine/renderer/animation/contacts'
 import {createLimbSolver,pelvisOffset,pivotContact,softenReach,transportPole} from '@bungine/renderer/animation/ik'
-import {createMotionWarp} from '@bungine/renderer/animation/warping'
+import {createMotionWarp,warpStride} from '@bungine/renderer/animation/warping'
 import {createInteraction} from '@bungine/renderer/animation/interactions'
 import {capsuleRadius,probeLedge,sampleRootGround,sampleFootSurface,resolveCapsule} from './course.ts'
 import type {createRig} from './rig.ts'
@@ -66,7 +66,7 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
   const limits={soft:false,scratch:new Float32Array(12)}
   let take=idle,tick=0,age=0,speed=0,vx=0,vz=0
   let x=0,y=0,z=0,yaw=0,look=0,bank=0,turnRate=0,steer=0
-  let vy=0,slopeLean=0,groundingWeight=1
+  let vy=0,slopeLean=0,groundingWeight=1,stride=1
   let lateral=0,lastHeading=0,lastGait:Gait='run',moving=false
   function sample(){
     return take.bound.sample(tick*dt,target,{loop:take.loop,inPlace:'root'})
@@ -92,14 +92,14 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
         .toArray(pose.rotations,j)
     }
     applyJointLimits(pose,limits)
-    ground.update(pose,x,y,z,yaw,seconds,groundingWeight)
+    ground.update(pose,x,y,z,yaw,seconds,groundingWeight,stride)
   }
   function reset(startX=0,startZ=0,heading=0){
     take=idle
     tick=age=speed=vx=vy=vz=look=bank=slopeLean=turnRate=steer=lateral=lastHeading=0
     x=startX;z=startZ;yaw=heading
     y=sampleRootGround(x,z,Infinity).height
-    groundingWeight=1
+    groundingWeight=stride=1
     inFlight=false;obstacle=undefined;impact=0
     moving=false
     ground.reset()
@@ -285,6 +285,7 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     inFlight=fall
     vy=impact=0
     age=0
+    stride=1
     turnRate=steer=lateral=0
     blend.transition(sample(),fall?.16:.14)
   }
@@ -427,11 +428,15 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     if(moving&&(family==='start'||Math.abs(lateral)>.0001)&&Math.abs(change)<.001)
       lateral+=velocity*dt*Math.sin(travel-desired)
     const dx=Math.sin(travel),dz=Math.cos(travel)
+    const onStairs=sampleRootGround(x,z,y).kind==='stairs'
+    const targetStride=onStairs?(input.gait==='walk'?.56:.62):1
+    stride+=(targetStride-stride)*(1-Math.exp(-10*dt))
     vx=velocity*dx
     vz=velocity*dz
-    const next=resolveCapsule(x+vx*dt,y,z+vz*dt,capsuleRadius,1.78)
+    const next=resolveCapsule(x+vx*dt*stride,y,z+vz*dt*stride,capsuleRadius,1.78)
     const surface=sampleRootGround(next.x,next.z,y)
     if(y-surface.height>.09){
+      vx*=stride;vz*=stride
       begin(null,true)
       advance(input,strength,desired)
       return {}
@@ -453,7 +458,7 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
   }
   return {
     step,reset,pose,
-    get x(){return x},get y(){return y},get z(){return z},get yaw(){return yaw},get speed(){return speed},
+    get x(){return x},get y(){return y},get z(){return z},get yaw(){return yaw},get speed(){return speed*stride},
     get groundingWeight(){return groundingWeight},
     get take(){return take},get time(){return tick*dt},
   }
@@ -532,7 +537,7 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
     return clearance(foot,end)
   }
 
-  function update(pose:Pose,x:number,y:number,z:number,yaw:number,seconds:number,weight:number){
+  function update(pose:Pose,x:number,y:number,z:number,yaw:number,seconds:number,weight:number,stride=1){
     if(!weight){reset();return}
     if(weight<1)copyPose(pose,ungrounded)
     forwardKinematics(pose,model)
@@ -561,6 +566,8 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
       const pivot=pitch<0?heelPoint:hinge
       roll.copy(pivot).applyAxisAngle(pitchAxis,pitch).sub(pivot).applyAxisAngle(up,heading)
       target.copy(end)
+      if(stride<.999)target.fromArray(warpStride(end.toArray(),start.toArray(),
+        {heading:0,yaw:0,maxYaw:0,scale:stride,scaleRange:[.5,1]}))
       point.copy(target).add(roll).applyAxisAngle(up,yaw).add(root).setY(y)
       origin.copy(start).applyAxisAngle(up,yaw).add(root).setY(y)
       const signal=!lock.state.planted&&lift>.012?0:pose.curves[i]
@@ -581,7 +588,12 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
         }
         planted.y=margin-heel[1]
         // Roll about the planted ball as the hip passes the footprint.
-        const trail=MathUtils.smoothstep(start.z-planted.z,toe[2],toe[2]+ball[2])
+        // On uphill slopes and stairs, peel the trailing heel onto the
+        // toes much sooner so the back leg pushes off instead of dragging flat.
+        const footGround=sampleFootSurface(x+c*planted.x+s*planted.z,z-s*planted.x+c*planted.z,y)
+        const uphill=Math.max(0,-(footGround.normal[0]*s+footGround.normal[2]*c))
+        const early=uphill*.12
+        const trail=MathUtils.smoothstep(start.z-planted.z,toe[2]*stride-early,(toe[2]+ball[2])*stride-early)
         if(pitch>0||trail>0||swivel>0){
           localHip.copy(start).sub(planted).applyQuaternion(q.copy(rotation).invert())
           const reach=start.distanceTo(end)
@@ -620,14 +632,16 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
         applyJointLimits(pose,{bones:[tip],soft:false})
         toeRotation.fromArray(pose.rotations,4*tip)
       }
-      // Transform the slope into the shoe's heading frame. A pump at its
-      // pitch stop bears on the forefoot instead of driving the heel down.
+      // Transform the slope into the shoe's heading frame. On visual stairs
+      // the treads are horizontal, so keep shoes level on the treads instead
+      // of tilting them parallel to the diagonal collision ramp.
       const surface=sampleFootSurface(x+c*target.x+s*target.z,z-s*target.x+c*target.z,y)
       const [nx,ny,nz]=surface.normal
       const a=yaw+angles.setFromQuaternion(orientation,'YXZ').y
       const k=1-Math.exp(-26*seconds)
-      foot.tilt+=(Math.atan2(nx*Math.sin(a)+nz*Math.cos(a),ny)-foot.tilt)*k
-      foot.bank+=(Math.asin(nz*Math.sin(a)-nx*Math.cos(a))-foot.bank)*k
+      const stairFlat=surface.kind==='stairs'
+      foot.tilt+=((stairFlat?0:Math.atan2(nx*Math.sin(a)+nz*Math.cos(a),ny))-foot.tilt)*k
+      foot.bank+=((stairFlat?0:Math.asin(nz*Math.sin(a)-nx*Math.cos(a)))-foot.bank)*k
       if(Math.abs(foot.tilt)+Math.abs(foot.bank)>1e-5){
         angles.x=Math.max(-maxDorsiflexion,angles.x+foot.tilt)
         angles.z=clamp(angles.z+foot.bank,.42)
