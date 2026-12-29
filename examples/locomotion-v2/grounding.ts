@@ -1,0 +1,297 @@
+import {Euler,MathUtils,Quaternion,Vector3} from 'three'
+import {blend as blendPose,copyPose,createPose,forwardKinematics,type Pose} from '@bungine/renderer/animation'
+import {applyJointLimits} from '@bungine/renderer/animation/limits'
+import {createContactLock} from '@bungine/renderer/animation/contacts'
+import {createLimbSolver,pelvisOffset,pivotContact,softenReach,transportPole} from '@bungine/renderer/animation/ik'
+import {sampleFootSurface} from '../locomotion/course.ts'
+import type {createRig} from '../locomotion/rig.ts'
+
+type Rig=ReturnType<typeof createRig>
+const clamp=(a:number,max:number)=>MathUtils.clamp(a,-max,max)
+
+// Keep the reach buffer below the extension reserve in the sampled gait.
+const softZone=.0005
+const up=new Vector3(0,1,0)
+const pitchAxis=new Vector3(1,0,0)
+const position=(pose:Pose,bone:number)=>new Vector3().fromArray(pose.translations,3*bone)
+
+// In the shoe's sagittal plane, solve the hip-pivot-ankle triangle for
+// the roll that preserves the sampled hip-to-ankle distance (knee bend).
+function contactPitch(hip:Vector3,pivot:Vector3,arm:Vector3,reach:number){
+  const x=hip.x-pivot.x,y=hip.y-pivot.y,z=hip.z-pivot.z
+  const cosine=(x*x+y*y+z*z+arm.lengthSq()-reach*reach)/(2*Math.hypot(y,z)*arm.length())
+  return Math.atan2(z,y)-Math.atan2(arm.z,arm.y)-Math.acos(Math.min(1,Math.max(-1,cosine)))
+}
+
+export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig){
+  const model=createPose(skeleton),ungrounded=createPose(skeleton),solve=createLimbSolver(skeleton)
+  const toeTip=new Vector3(...toe),heelPoint=new Vector3(...heel)
+  const pelvis=skeleton.index('pelvis')
+  const feet=['left','right'].map(side=>{
+    const hip=skeleton.index(side+'Hip'),knee=skeleton.index(side+'Knee')
+    const ankle=skeleton.index(side+'Ankle'),tip=skeleton.index(side+'Toe')
+    const hinge=position(skeleton.rest,tip)
+    const length=position(skeleton.rest,knee).length()+position(skeleton.rest,ankle).length()
+    const lock=createContactLock({confidence:[.5,.6],engageRate:60,releaseRate:10,
+      reach:[.72,.87],turn:[.4,.7],compliance:{maxCorrection:.35,maxTwist:.4}})
+    const forefoot=[ball,toe].map(offset=>new Vector3(...offset).sub(hinge))
+    const release={offset:new Vector3(),turn:new Quaternion(),bend:new Quaternion(),weight:0}
+    const support={hip:new Vector3().toArray(),target:new Vector3().toArray(),weight:0,reach:length-softZone}
+    return {hip,knee,ankle,tip,hinge,length,lock,forefoot,release,support,chain:[hip,knee,ankle] as const,
+      tilt:0,bank:0,pivot:new Vector3(),probe:-1,
+      options:{pole:new Vector3().toArray(),orientation:new Quaternion().toArray(),limits:true}}
+  })
+  const supports=feet.map(f=>f.support)
+  type Foot=typeof feet[number]
+  const root=new Vector3(),start=new Vector3(),mid=new Vector3(),end=new Vector3()
+  const point=new Vector3(),origin=new Vector3(),target=new Vector3(),planted=new Vector3()
+  const roll=new Vector3(),lever=new Vector3(),localHip=new Vector3(),arm=new Vector3(),v=new Vector3()
+  const orientation=new Quaternion(),toeRotation=new Quaternion(),rotation=new Quaternion()
+  const q=new Quaternion(),angles=new Euler()
+  let drop=0,c=1,s=0
+  function reset(){
+    for(const foot of feet){
+      foot.lock.reset()
+      foot.release.weight=foot.tilt=foot.bank=0
+      foot.probe=-1
+    }
+    drop=0
+  }
+
+  // Sample under each articulated probe, including the free shoe. At the
+  // probe's XZ the signed plane distance is dy * normal.y. Divide by
+  // normal.y for the vertical ankle correction, never by the root normal.
+  function gap(p:Vector3,offset:Vector3){
+    const px=root.x+c*(p.x+offset.x)+s*(p.z+offset.z)
+    const pz=root.z-s*(p.x+offset.x)+c*(p.z+offset.z)
+    const surface=sampleFootSurface(px,pz,root.y)
+    return p.y+offset.y-(surface.height-root.y)
+  }
+  function clearance(foot:Foot,p:Vector3){
+    const {hinge,forefoot}=foot
+    let low=gap(p,v.copy(heelPoint).applyQuaternion(orientation))
+    for(const offset of forefoot){
+      v.copy(offset).applyQuaternion(toeRotation).add(hinge).applyQuaternion(orientation)
+      low=Math.min(low,gap(p,v))
+    }
+    return low
+  }
+  function solvedGap(pose:Pose,foot:Foot){
+    end.fromArray(model.translations,3*foot.ankle)
+    orientation.fromArray(model.rotations,4*foot.ankle)
+    toeRotation.fromArray(pose.rotations,4*foot.tip)
+    return clearance(foot,end)
+  }
+
+  function update(pose:Pose,x:number,y:number,z:number,yaw:number,seconds:number,weight:number,
+    vx:number,vz:number,grade:number){
+    if(!weight)reset()
+    if(weight&&weight<1)copyPose(pose,ungrounded)
+    forwardKinematics(pose,model)
+    root.set(x,y,z)
+    c=Math.cos(yaw);s=Math.sin(yaw)
+    const distance=Math.hypot(vx,vz)
+    const flight=pose.curves.every(v=>v<.5)
+    if(weight)for(let i=0;i<feet.length;i++){
+      const foot=feet[i]
+      const {hip,knee,ankle,tip,hinge,lock,forefoot,release,support,options}=foot
+      if(flight)lock.reset()
+      start.fromArray(model.translations,3*hip)
+      mid.fromArray(model.translations,3*knee)
+      end.fromArray(model.translations,3*ankle)
+      orientation.fromArray(model.rotations,4*ankle)
+      const {x:angle,y:heading}=angles.setFromQuaternion(orientation,'YXZ')
+      toeRotation.fromArray(pose.rotations,4*tip)
+      const flex=-2*Math.atan(toeRotation.x/toeRotation.w)
+      const pitch=Math.min(grade?Math.max(0,angle):angle,Math.max(0,flex))
+      const margin=.0006+.0009*Math.min(1,Math.abs(pitch)/.13)
+      // Preserve the swing height from the cooked gait. The lock owns
+      // horizontal travel only, the surface solver owns vertical reach.
+      const height=(p:Vector3)=>end.y+p.y-grade*(end.z+p.z)
+      let lift=height(v.copy(heelPoint).applyQuaternion(orientation))
+      for(const offset of forefoot){
+        lift=Math.min(lift,height(v.copy(offset).applyQuaternion(toeRotation).add(hinge).applyQuaternion(orientation)))
+      }
+      const pivot=pitch<0?heelPoint:hinge
+      roll.copy(pivot).applyAxisAngle(pitchAxis,pitch).sub(pivot).applyAxisAngle(up,heading)
+      target.copy(end)
+      point.copy(target).add(roll).applyAxisAngle(up,yaw).add(root).setY(y)
+      origin.copy(start).applyAxisAngle(up,yaw).add(root).setY(y)
+      const signal=pose.curves[i]>.5
+      const {anchor,weight:lockWeight,swivelDelta,planted:active}=lock.update(point.toArray(),origin.toArray(),yaw+heading,
+        signal,seconds,[0,0,ball[2]])
+      const contact=active?lockWeight:0
+      support.weight=contact
+      if(contact){
+        rotation.setFromAxisAngle(up,heading+swivelDelta)
+        planted.fromArray(anchor).sub(root).applyAxisAngle(up,-yaw)
+        const swivel=MathUtils.smoothstep(Math.abs(swivelDelta),.16,.32)
+        const curl=Math.max(.08*swivel,pitch>0?MathUtils.clamp(flex-pitch,0,.08):0)
+        if(curl>0){
+          lever.set(0,0,ball[2])
+          planted.add(v.copy(lever).applyQuaternion(rotation))
+          rotation.setFromAxisAngle(up,heading+swivelDelta*(1-MathUtils.smoothstep(curl,0,.07)))
+          planted.sub(lever.applyQuaternion(rotation))
+        }
+        planted.y=margin-heel[1]
+        // Roll about the planted ball as the hip passes the footprint.
+        // On uphill slopes and stairs, peel the trailing heel onto the
+        // toes much sooner so the back leg pushes off instead of dragging flat.
+        const footGround=sampleFootSurface(x+c*planted.x+s*planted.z,z-s*planted.x+c*planted.z,y)
+        const uphill=distance?Math.max(0,-(footGround.normal[0]*vx+footGround.normal[2]*vz)/distance):0
+        const stairUp=footGround.kind==='stairs'&&uphill>.2
+        const early=uphill*.12
+        localHip.copy(start).sub(planted).applyQuaternion(q.copy(rotation).invert())
+        const shoeYaw=yaw+heading+swivelDelta
+        const forward=vx*Math.sin(shoeYaw)+vz*Math.cos(shoeYaw)
+        // Behind the hip is a landing, not a push-off, during a backpedal.
+        const trail=forward<=.15||localHip.z<=0?0:stairUp
+          ?MathUtils.smoothstep(localHip.z,.01,.16)
+          :grade?0:MathUtils.smoothstep(localHip.z,toe[2]-early,(toe[2]+ball[2])-early)
+        if(pitch>0||trail>0||swivel>0){
+          const reach=start.distanceTo(end)
+          arm.copy(hinge).negate()
+          const push=stairUp?trail*.52:0
+          const bend=Math.min(maxToeFlex,Math.max(.14*swivel,push,pitch+(contactPitch(localHip,hinge,arm,reach)-pitch)*trail))
+          if(bend===maxToeFlex){
+            support.weight=0
+            arm.applyAxisAngle(pitchAxis,bend).sub(forefoot[1])
+            const tipPitch=trail*Math.max(0,contactPitch(localHip,toeTip,arm,reach))
+            planted.sub(v.copy(toeTip).applyAxisAngle(pitchAxis,tipPitch).sub(toeTip).applyQuaternion(rotation))
+            rotation.multiply(q.setFromAxisAngle(pitchAxis,tipPitch))
+          }
+          const rolled=pivotContact(pose,ankle,tip,planted.toArray(),rotation.toArray(),[1,0,0],bend,{restWeight:1})
+          if(curl>0)q.setFromAxisAngle(pitchAxis,-Math.min(maxToeFlex,bend+curl)).toArray(pose.rotations,4*tip)
+          planted.fromArray(rolled.position)
+          rotation.fromArray(rolled.rotation)
+        }else{
+          planted.sub(roll.applyAxisAngle(up,swivelDelta))
+          rotation.multiply(q.setFromAxisAngle(pitchAxis,pitch))
+          pose.rotations.set(skeleton.rest.rotations.subarray(4*tip,4*tip+4),4*tip)
+        }
+        q.fromArray(pose.rotations,4*tip)
+        release.weight=contact
+        release.offset.copy(planted).sub(target)
+        release.turn.copy(orientation).invert().multiply(rotation)
+        release.bend.copy(toeRotation).invert().multiply(q)
+        toeRotation.slerp(q,contact).toArray(pose.rotations,4*tip)
+        orientation.slerp(rotation,contact)
+        target.lerp(planted,contact)
+      }else if(release.weight){
+        release.weight=Math.max(0,release.weight-10*seconds)
+        const fade=MathUtils.smoothstep(release.weight,0,1)
+        target.addScaledVector(release.offset,fade)
+        orientation.multiply(q.identity().slerp(release.turn,fade))
+        toeRotation.multiply(q.identity().slerp(release.bend,fade)).toArray(pose.rotations,4*tip)
+        applyJointLimits(pose,{bones:[tip],soft:false})
+        toeRotation.fromArray(pose.rotations,4*tip)
+      }
+      // Transform the slope into the shoe's heading frame. On visual stairs
+      // the treads are horizontal, so keep shoes level on the treads instead
+      // of tilting them parallel to the diagonal collision ramp.
+      const surface=sampleFootSurface(x+c*target.x+s*target.z,z-s*target.x+c*target.z,y)
+      const [nx,ny,nz]=surface.normal
+      const a=yaw+angles.setFromQuaternion(orientation,'YXZ').y
+      const k=1-Math.exp(-26*seconds)
+      const stairFlat=surface.kind==='stairs'
+      foot.tilt+=((stairFlat?0:Math.atan2(nx*Math.sin(a)+nz*Math.cos(a),ny))-foot.tilt)*k
+      foot.bank+=((stairFlat?0:Math.asin(nz*Math.sin(a)-nx*Math.cos(a)))-foot.bank)*k
+      if(Math.abs(foot.tilt)+Math.abs(foot.bank)>1e-5){
+        angles.x=Math.max(-maxDorsiflexion,angles.x+foot.tilt)
+        if(grade>0&&contact&&angles.x<0){
+          // Load the forefoot on the climb. Give the toe hinge the part
+          // of the pitch that would otherwise bind a bent knee's ankle.
+          const remaining=maxToeFlex+2*Math.atan2(toeRotation.x,toeRotation.w)
+          const bend=Math.min(-angles.x,Math.max(0,remaining))
+          angles.x+=bend
+          toeRotation.multiply(q.setFromAxisAngle(pitchAxis,-bend)).toArray(pose.rotations,4*tip)
+          release.turn.multiply(q.setFromAxisAngle(pitchAxis,bend))
+          release.bend.multiply(q.setFromAxisAngle(pitchAxis,-bend))
+        }
+        angles.z=clamp(angles.z+foot.bank,.42)
+        orientation.setFromEuler(angles)
+      }
+      const surfaceGap=clearance(foot,target)
+      const floor=target.y+margin-surfaceGap
+      const swing=Math.max(0,lift-margin,target.y-end.y+lift-margin)
+      target.y=floor+(1-contact)*swing
+      // A free shoe must not chase the bottom of a drop.
+      if(surface.height<y-.45)target.y=Math.max(target.y,end.y)
+      else if(surface.height<y){
+        // Start lowering during the approach to a downhill plant, while
+        // the supporting knee can still absorb the change in height.
+        support.weight=Math.max(support.weight,MathUtils.smoothstep(y-surface.height,0,.06)*
+          (1-MathUtils.smoothstep(lift,.015,.15)))
+      }
+      start.toArray(support.hip)
+      target.toArray(support.target)
+      const pole=transportPole(support.hip,mid.toArray(),end.toArray(),support.target,[start.x,start.y,start.z+1])
+      options.pole[0]=pole[0];options.pole[1]=pole[1];options.pole[2]=pole[2]
+      orientation.toArray(options.orientation)
+    }
+    if(weight){
+      const lower=pelvisOffset(supports,drop,seconds,{maxDrop:.38,response:65})
+      drop=Math.min(lower,drop*Math.exp(-12*seconds))
+      pose.translations[3*pelvis+1]+=drop
+      for(const {support,length,chain,options} of feet){
+        support.hip[1]+=drop
+        solve(pose,chain,softenReach(support.hip,support.target,length,softZone),options)
+      }
+      if(weight<1)blendPose(ungrounded,pose,weight,pose)
+    }
+    applyJointLimits(pose,{soft:false})
+    // Limit projection can change the support point. Correct the affected
+    // leg first so the other foot stays down, including on a descent.
+    forwardKinematics(pose,model)
+    let low=0
+    for(const foot of feet){
+      let d=solvedGap(pose,foot)
+      // Ankle limits can move a planted probe as pitch changes between
+      // the authored ramp and the course. Refine full-weight locks only.
+      // Yield to the reach limit as soon as a shoe starts releasing.
+      const {lock,forefoot,hinge,release}=foot
+      if(lock.state.planted&&lock.state.weight>.99){
+        // Keep the loaded point in world space through a pivot, including
+        // when the ankle swivels around the ball and rolls onto the toe.
+        const probe=(index:number)=>index===0?v.copy(heelPoint):
+          v.copy(forefoot[index-1]).applyQuaternion(toeRotation).add(hinge)
+        const heelGap=gap(end,probe(0).applyQuaternion(orientation))
+        const ballGap=gap(end,probe(1).applyQuaternion(orientation))
+        const toeGap=gap(end,probe(2).applyQuaternion(orientation))
+        let index=heelGap<=d+.002?0:1
+        if(grade>0)index=2
+        else if(!grade){
+          // Retain the old pivot while it is still loaded. Dropping the
+          // heel onto the floor should never displace a planted forefoot.
+          if(foot.probe===2&&toeGap<=d+.003)index=2
+          else if(foot.probe===1&&ballGap<=d+.003)index=1
+          else if(index===1&&toeGap<=ballGap+.001)index=2
+        }
+        for(let pass=0;pass<3;pass++){
+          probe(index).applyQuaternion(orientation).add(end).applyAxisAngle(up,yaw).add(root).setY(0)
+          if(!pass&&foot.probe!==index)foot.pivot.copy(v)
+          v.sub(foot.pivot).applyAxisAngle(up,-yaw)
+          if(v.lengthSq()<1e-8&&d>=0)break
+          end.sub(v)
+          release.offset.sub(v)
+          end.y+=.0008-clearance(foot,end)
+          orientation.toArray(foot.options.orientation)
+          solve(pose,foot.chain,end.toArray(),foot.options)
+          forwardKinematics(pose,model)
+          d=solvedGap(pose,foot)
+        }
+        foot.probe=index
+      }else foot.probe=-1
+      if(d<-.001&&(!grade||!lock.state.planted)){
+        end.y+=Math.max(0,.0006-d)
+        if(weight<1)orientation.toArray(foot.options.orientation)
+        solve(pose,foot.chain,end.toArray(),foot.options)
+        forwardKinematics(pose,model)
+        d=solvedGap(pose,foot)
+      }
+      low=Math.min(low,d)
+    }
+    if(low<0)pose.translations[3*pelvis+1]+=.00035-low
+  }
+  return {reset,update}
+}

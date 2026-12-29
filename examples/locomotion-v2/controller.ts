@@ -1,0 +1,331 @@
+import {MathUtils} from 'three'
+import {blend as blendPose,copyPose,createInertializer,createPose} from '@bungine/renderer/animation'
+import {applyJointLimits} from '@bungine/renderer/animation/limits'
+import {capsuleRadius,probeLedge,sampleRootGround,resolveCapsule} from '../locomotion/course.ts'
+import type {createRig} from '../locomotion/rig.ts'
+import type {MoveInput as Controls} from '../locomotion/controller.ts'
+import {createCombat} from './combat.ts'
+import {createGrounding} from './grounding.ts'
+import {horizons,type Library,type Stance} from './library.ts'
+import {createCrossing,type Obstacle} from './traversal.ts'
+
+export type MoveInput=Controls & {crouch?:boolean}
+const dt=1/60,degree=Math.PI/180,tail=horizons[horizons.length-1]+dt
+const wrap=(a:number)=>Math.atan2(Math.sin(a),Math.cos(a))
+const clamp=(a:number,max:number)=>MathUtils.clamp(a,-max,max)
+const pace={walk:1.45,run:2.93,sprint:5.26}
+
+export function createController(rig:ReturnType<typeof createRig>,library:Library){
+  const {skeleton}=rig,{required,db}=library
+  const pose=createPose(skeleton),lower=createPose(skeleton),previous=createPose(skeleton),target=createPose(skeleton)
+  const ground=createGrounding(rig),blend=createInertializer(skeleton)
+  const combat=createCombat(pose,library),crossing=createCrossing(pose)
+  const slash=required('katanaSlash')
+  const hipHeight=3*skeleton.index('pelvis')+1
+  const limits={soft:false,scratch:new Float32Array(12)}
+  let take=required('standing'),tick=0,x=0,y=0,z=0,yaw=0,speed=0,vx=0,vy=0,vz=0
+  let responsiveness=.5,groundingWeight=1,backward=false,untilSearch=0,turnRate=0
+  let lastGoal=0,lastTravel=0,lastAim=false
+
+  function sample(){
+    return take.bound.sample(tick*dt,target,{inPlace:'root'})
+  }
+  function update(seconds:number,grade=0){
+    sample()
+    if(take===heavy&&!inFlight&&impact<1){
+      light.bound.sample(tick*dt,impactPose,{inPlace:'root'})
+      blendPose(impactPose,target,impact,target)
+    }else if(impact>.15&&take===light){
+      heavy.bound.sample(tick*dt,impactPose,{inPlace:'root'})
+      blendPose(target,impactPose,impact,target)
+    }
+    // Keep the wrists, velocities and pelvis from the blended locomotion.
+    // The weapon and terrain solve must never feed back into matching.
+    copyPose(lower,previous)
+    blend.update(target,seconds,lower)
+    lower.curves.set(target.curves)
+    copyPose(lower,pose)
+    combat.compose(seconds,!!take.stance,x,y,z,yaw)
+    applyJointLimits(pose,limits)
+    ground.update(pose,x,y,z,yaw,seconds,groundingWeight,vx,vz,grade)
+  }
+
+  function reset(startX=0,startZ=0,heading=0){
+    take=required('standing')
+    x=startX;z=startZ;yaw=heading
+    y=sampleRootGround(x,z,Infinity).height
+    tick=speed=vx=vy=vz=impact=untilSearch=turnRate=lastGoal=0
+    lastTravel=yaw
+    groundingWeight=1
+    lastAim=backward=inFlight=false
+    obstacle=undefined
+    combat.reset(yaw)
+    ground.reset()
+    blend.reset()
+    update(0)
+    copyPose(lower,previous)
+  }
+
+  // Predict a damped velocity in world space. Carry the last sampled height
+  // forward in small steps so a steep stair flight is not mistaken for a wall.
+  function predict(goal:number,travel:number,angle:number){
+    const gx=goal*Math.sin(travel),gz=goal*Math.cos(travel)
+    const rate=(speed>goal||vx*gx+vz*gz<0?15:11)+responsiveness*10
+    const c=Math.cos(yaw),s=Math.sin(yaw)
+    let height=y,px=0,pz=0
+    return horizons.map(horizon=>{
+      const t=rate*horizon,decay=Math.exp(-t)
+      const integral=(2-(2+t)*decay)/rate
+      const dx=gx*horizon+(vx-gx)*integral,dz=gz*horizon+(vz-gz)*integral
+      const turn=angle*(1-(1+t)*decay)
+      height=sampleRootGround(x+(px+dx)/2,z+(pz+dz)/2,height).height
+      height=sampleRootGround(x+dx,z+dz,height).height
+      px=dx;pz=dz
+      return {horizon,position:[c*dx-s*dz,height-y,s*dx+c*dz],facing:[Math.sin(turn),Math.cos(turn)]}
+    })
+  }
+
+  function match(stance:Stance,goal:number,travel:number,angle:number){
+    const time=tick*dt,r=responsiveness
+    const end=time>=take.clip.duration-tail
+    const changed=take.stance!==stance
+    const reversal=goal>0&&lastGoal>0&&Math.abs(wrap(travel-lastTravel))>1.2
+    const inputChanged=lastAim!==combat.aiming||Math.abs(lastGoal-goal)>.35||reversal
+    lastGoal=goal;lastTravel=travel;lastAim=combat.aiming
+    if(!changed&&!inputChanged&&!end&&--untilSearch>0)return
+    untilSearch=Math.round(7-4*r)
+    const braking=!goal&&speed>.18,launch=goal>.15&&speed<.18
+    const urgent=changed||end||braking||launch||reversal||Math.abs(goal-speed)>.8
+    const changingHeight=changed&&!!take.stance&&(take.stance==='crouch'||stance==='crouch')
+    const trajectory=predict(goal,travel,angle)
+    const path=1.6+.8*r
+    const transition=take.stance&&take.stance!==take.clip.name
+    const poseWeight=changingHeight||transition?1:urgent?.12:.55
+    const result=db.search({pose:lower,previous,dt,trajectory},{
+      eligible:(clip,t)=>{
+        const next=required(clip.name)
+        if(next.stance!==stance||t>=clip.duration-tail)return false
+        // Entry and exit are open takes. Search them by pelvis pose and
+        // velocity, then allow forward playback or a cut to the steady card.
+        const entry=clip.name!==stance
+        if(changingHeight)return entry
+        if(entry&&clip!==take.clip)return false
+        if(clip!==take.clip)return true
+        if(!end&&Math.abs(t-time)<1e-6)return true
+        // A short rewind can replay one planted step forever. A backward
+        // cut must reach past the current support phase.
+        return !entry&&(t>time+.15||t<time-.65)
+      },
+      continuation:!changed&&!end?{clipId:take.clip.name,time}:undefined,
+      transitionCost:urgent?0:.23-.17*r,
+      weights:{trajectory:path,facing:combat.aiming?1.05:path,elevation:9,positions:poseWeight,
+        velocities:poseWeight*.55,curves:poseWeight*.56}
+    })
+    if(!result)throw Error('No eligible motion for '+stance)
+    if(result.continued)return
+    const hemisphere=changed&&(take.stance==='backpedal'||stance==='backpedal')
+    take=required(result.clip.name)
+    tick=Math.round(result.time/dt)
+    blend.transition(sample(),hemisphere?.18:changingHeight?.24:.24-.13*r)
+  }
+
+  function move(input:MoveInput,strength:number,travel:number){
+    const {aiming,aimYaw}=combat
+    const rel=wrap(travel-aimYaw),side=Math.abs(rel)
+    const walk=input.gait==='walk'
+    const limit=48*degree
+    const tactical=walk?1.1:1.3+.55*Math.max(0,Math.cos(rel))**2
+    const goal=strength*(input.crouch?walk?1.05:1.9:aiming?tactical:pace[input.gait])
+    backward=aiming&&goal>=.15&&side>(backward?92:108)*degree
+    // Both upright hemispheres share the exit from crouch. Keep matching
+    // its standing destination until the pelvis has risen into stride range.
+    const rising=take.stance==='crouch'||take.clip.name==='crouchToStand'&&
+      lower.translations[hipHeight]<skeleton.rest.translations[hipHeight]-.10
+    const stance=input.crouch?'crouch':backward&&!rising?'backpedal':'standing'
+    const opening=goal<.15?-28*degree:clamp(backward?wrap(rel-Math.PI):rel,limit)
+    const facing=aiming?aimYaw+opening:input.crouch?input.facingYaw??yaw:travel
+    const angle=wrap(facing-yaw)
+    match(stance,goal,travel,angle)
+    const {translation,rotation}=take.bound.rootMotion('root',tick*dt,(tick+1)*dt)
+    const [dx,dy,dz]=translation
+    const spin=wrap(2*Math.atan2(rotation[1],rotation[3]))
+    const r=responsiveness
+    const distance=Math.hypot(dx,dz)
+    const turning=clamp(angle*(7+9*r),4+7*r)
+    turnRate+=((aiming?turning:spin/dt*.45+turning*.8)-turnRate)*(.26+.3*r)
+    yaw+=turnRate*dt
+    if(aiming&&Math.abs(angle)<=Math.abs(turnRate*dt)&&angle*turnRate>=0){
+      yaw+=wrap(facing-yaw)
+      turnRate=0
+    }
+    // Preserve the matched cadence and its changes of speed, steering the
+    // small residual between the selected root velocity and the stick.
+    const measured=distance/dt
+    // In a pivot the body must brake before it can push off the other way.
+    // Never pull a stationary transition sideways while both feet are loaded.
+    const moving=take.clip.name===stance&&goal>0
+    const turn=aiming||input.crouch?0:MathUtils.smoothstep(Math.abs(angle),.5,2.3)
+    const stride=MathUtils.lerp(measured,goal,aiming?.84:.25+.5*r)
+    const pivot=aiming?0:MathUtils.smoothstep(Math.abs(turnRate),2,5)
+    const velocity=moving?Math.min(stride,measured*1.5)*(1-Math.max(turn,pivot)*(.9-.28*r)):0
+    const direction=travel+wrap(yaw+Math.atan2(dx,dz)-travel)*turn*(1-.72*r)
+    const k=1-Math.exp(-dt*(10+16*r))
+    vx+=(velocity*Math.sin(direction)-vx)*k
+    vz+=(velocity*Math.cos(direction)-vz)*k
+    if(!goal&&Math.hypot(vx,vz)<.01)vx=vz=0
+    tick++
+    integrate(input,strength,distance>.001?dy/distance:0)
+  }
+
+  function integrate(input:MoveInput,strength:number,grade:number){
+    const next=resolveCapsule(x+vx*dt,y,z+vz*dt,capsuleRadius,input.crouch?1.25:1.78)
+    const floor=sampleRootGround(next.x,next.z,y).height
+    if(y-floor>.09){
+      begin(null,true)
+      advance(strength)
+      return
+    }
+    vx=(next.x-x)/dt;vz=(next.z-z)/dt
+    speed=Math.hypot(vx,vz)
+    x=next.x;y=floor;z=next.z
+    groundingWeight=Math.min(1,groundingWeight+12*dt)
+    update(dt,grade)
+  }
+
+  const gravity=9.81,touchdown=58
+  // Flat sprint impacts are below 4.1 m/s even on the next simulation
+  // tick. A walk off the lowest clamber deck (1.1 m) reaches 4.65 m/s.
+  const landingImpact=(speed:number)=>MathUtils.clamp((speed-4.2)/.4,0,1)
+  const light=required('standingJump'),running=required('runningJump'),sprinting=required('sprintJump'),heavy=required('drop')
+  const impactPose=createPose(skeleton)
+  let obstacle:ReturnType<typeof crossing>|undefined
+  let inFlight=false,impact=0
+  function begin(ledge:Obstacle|null,fall:boolean){
+    take=ledge?required(ledge.kind==='vault'?'speedVault':ledge.height-y>1.3?'chestClamber':'waistClamber'):
+      fall?heavy:speed>=3.8?sprinting:speed>=.8?running:light
+    obstacle=ledge?crossing(ledge,take,x,y,z,yaw):undefined
+    tick=fall?18:!ledge&&responsiveness?Math.round((take===light?10:5)*responsiveness):0
+    inFlight=fall
+    vy=impact=0
+    blend.transition(sample(),fall?.16:MathUtils.lerp(.14,.07,responsiveness))
+  }
+  function advance(strength:number){
+    const oldX=x,oldZ=z,oldY=y
+    let support=0
+    if(obstacle){
+      tick++
+      const root=obstacle.advance(tick)
+      x=root.x;y=root.y;z=root.z;yaw=root.yaw
+      vy=(y-oldY)/dt
+      support=1-MathUtils.smoothstep(tick,1,9)+MathUtils.smoothstep(tick,obstacle.vault?40:67,obstacle.vault?46:75)
+    }else{
+      const launch=take===light?16:10
+      const impulse=take===light?3.38:take===running?3.60:3.96
+      if(!inFlight&&tick===launch){
+        vy=impulse
+        inFlight=true
+      }
+      // Carry takeoff momentum. The player can brake into the landing.
+      if(!inFlight&&tick>=touchdown){
+        const braking=!strength||take===heavy?8:take===light?.9:0
+        const retention=1-braking*dt
+        vx*=retention;vz*=retention
+      }
+      const next=resolveCapsule(x+vx*dt,y,z+vz*dt,capsuleRadius,1.78)
+      x=next.x;z=next.z
+      const floor=sampleRootGround(x,z,y).height
+      if(inFlight){
+        y+=dt*(vy-.5*gravity*dt)
+        vy-=gravity*dt
+        // Accept the last few millimetres of clearance on this tick so
+        // the authored strike and ground contact arrive together.
+        if(y<=floor+.003&&vy<0){
+          impact=landingImpact(-vy)
+          inFlight=false
+          y=floor;vy=0;tick=touchdown
+        }else{
+          // Rise follows vertical speed. Start unfolding for the predicted
+          // surface under the incoming feet, including when jumping off a deck.
+          const horizon=(vy+Math.sqrt(Math.max(0,vy*vy+2*gravity*(y-floor))))/gravity
+          const landing=sampleRootGround(x+vx*horizon,z+vz*horizon,y).height
+          const landingSpeed=Math.sqrt(Math.max(0,vy*vy+2*gravity*(y-landing)))
+          const remain=(vy+landingSpeed)/gravity
+          // Map ascent and descent separately. Vertical speed passes through
+          // zero at the authored apex even when the landing floor is lower.
+          const apex=(launch+touchdown)/2
+          const phase=take===heavy?touchdown-remain/dt:
+            apex-(apex-launch)*vy/(vy>=0?impulse:Math.max(-vy,landingSpeed))
+          tick+=MathUtils.clamp(phase-tick,0,1.8)
+          // A jump off a deck needs a second foot under the body before
+          // impact. Enter the drop in flight, leaving flat catches intact.
+          if(take!==heavy&&vy<0&&landingImpact(landingSpeed)>.15){
+            take=heavy
+            tick=Math.max(18,touchdown-remain/dt)
+            blend.transition(sample(),.24)
+          }
+        }
+      }else if(y-floor>.09){
+        begin(null,true)
+      }else{
+        tick++
+        y=floor
+      }
+      support=tick<=launch?1-MathUtils.smoothstep(tick,launch-5,launch):MathUtils.smoothstep(tick,touchdown-6,touchdown)
+    }
+    groundingWeight+=clamp(support-groundingWeight,.22)
+    speed=Math.hypot(x-oldX,z-oldZ)/dt
+    update(dt)
+    obstacle?.support(tick,x,y,z,yaw,vy)
+    applyJointLimits(pose,limits)
+  }
+  function done(input:MoveInput){
+    if(inFlight)return false
+    if(obstacle){
+      if(obstacle.vault)return tick>=(input.x||input.z?58:take.ticks)
+      return tick>=take.ticks
+    }
+    const trim=Math.round(8*responsiveness)
+    return tick>=(input.x||input.z?Math.min(take.ticks,touchdown+16-trim+Math.round(impact*10)):take.ticks)
+  }
+
+  function step(input:MoveInput){
+    const strength=Math.min(1,Math.hypot(input.x,input.z))
+    const travel=strength?Math.atan2(input.x,input.z):input.facingYaw??yaw
+    const traversing=take.family==='traversal'&&!done(input)
+    const slashing=take===slash&&tick<take.ticks
+    combat.command(input,!slashing&&!traversing)
+    if(!traversing&&!slashing&&input.jump&&!combat.busy)begin(probeLedge(x,y,z,yaw),false)
+    if(take.family==='traversal'&&!done(input)){
+      advance(strength)
+      return
+    }
+    obstacle=undefined
+    vy=impact=0
+    if(!slashing&&input.fire&&combat.weapon==='katana'&&!combat.busy){
+      blend.update(pose,0)
+      take=slash
+      tick=0
+      blend.transition(sample(),.11)
+    }
+    if(take===slash&&tick<take.ticks){
+      const [,,distance]=take.bound.rootMotion('root',tick*dt,(tick+1)*dt).translation
+      vx=Math.sin(yaw)*distance/dt
+      vz=Math.cos(yaw)*distance/dt
+      tick++
+      integrate(input,strength,0)
+      return
+    }
+    move(input,strength,travel)
+  }
+  reset()
+  return {
+    step,reset,pose,
+    get weapon(){return combat.weapon},get aiming(){return combat.aiming},
+    get aimYaw(){return combat.aimYaw},get pitch(){return combat.pitch},
+    get flash(){return combat.flash},get action(){return combat.action},
+    get x(){return x},get y(){return y},get z(){return z},get yaw(){return yaw},get speed(){return speed},
+    get responsiveness(){return responsiveness},
+    set responsiveness(v:number){responsiveness=MathUtils.clamp(v,0,1)},
+    get take(){return take},get time(){return tick*dt}
+  }
+}

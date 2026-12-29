@@ -34,7 +34,9 @@ Use the [MotionBricks pipeline](pipeline/motion-bricks/README.md) to generate SO
 
 Use Node 22.12+ and a desktop browser with WebGPU enabled. Run `npm ci` and `npm run dev`. The lab opens at `/examples/` with Lighting Lab, Grasslands and Forest ready to use.
 
-Open **Motion Studio** at `/examples/locomotion/` to compare the same movement in trainers and heels. Select Male or Female to explore the ramps, stairs and ledges. Choose Course in the camera menu for an overview. Move with WASD, the arrow keys or the left stick. Choose Walk (1), Run (2) or Sprint (3). Hold Alt to walk or Shift to sprint. Drag to orbit. Press Space to jump, vault the low barrier or climb a ledge in front of you. Press P to pause or R to reset.
+Open **Motion Studio v2** at `/examples/locomotion-v2/`. Press C to toggle crouch. Hold right-click or toggle Q to shoulder the carbine. The hips open into forward diagonals or switch to backpedalling while the weapon tracks the camera. Hold Shift to walk while aiming. Move Feel toward Snappy for quicker turns and shorter blends. Run `npm run cook:motion:v2` to rebuild and audit both rigs from the saved dance card.
+
+Open **Motion Studio v1** at `/examples/locomotion/` to compare the same movement in trainers and heels. Select Male or Female to explore the ramps, stairs and ledges. Choose Course in the camera menu for an overview. Move with WASD, the arrow keys or the left stick. Choose Walk (1), Run (2) or Sprint (3). Hold Alt to walk or Shift to sprint. Drag to orbit. Press Space to jump, vault the low barrier or climb a ledge in front of you. Press P to pause or R to reset.
 
 Press 4 for unarmed, 5 for katana or 6 for carbine. Press E near the pedestal to pick up or swap weapons, or elsewhere to holster or equip. Hold the right mouse button or toggle Q to aim and strafe at a walk or run. Left-click or press F to dash-slash or fire.
 

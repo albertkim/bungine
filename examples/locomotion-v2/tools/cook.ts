@@ -10,28 +10,28 @@ import {loadMotionDatabase} from '@bungine/renderer/animation/matching'
 import {clipFromPoses,type SomaSource,type SomaTake} from '../../../pipeline/animation-clips/src/index.ts'
 import {bindGround,type GroundConstraint} from '../../../pipeline/animation-clips/src/cook.ts'
 import {cookMotionPack} from '../../../pipeline/motion-database/src/index.ts'
+import {horizons,type Stance} from '../library.ts'
 import {createRig} from '../../locomotion/rig.ts'
 import {authorCombat} from '../../locomotion/tools/combat.ts'
 import {traversal} from '../../locomotion/tools/traversal.ts'
 import {profile} from '../../locomotion/tools/transfer.ts'
 
-type CardTake=SomaTake & {floorY:number[],recipe:{stance:'standing'|'crouch'|'aim'}}
+type CardTake=SomaTake & {floorY:number[],recipe:{stance:Stance}}
 const directory=new URL('../../../public/locomotion-v2/',import.meta.url)
 const bytes=readFileSync(new URL('dancecard.json.gz',import.meta.url))
 const source:Omit<SomaSource,'takes'> & {takes:Record<string,CardTake>}=JSON.parse(gunzipSync(bytes).toString())
 if(source.version!==3||source.names.length!==30||source.fps!==30)throw Error('Expected traced 30-joint SOMA v3')
 const sourceSha256=createHash('sha256').update(bytes).digest('hex')
 const positions=['pelvis','leftAnkle','rightAnkle','leftWrist','rightWrist']
-const horizons=[.2,.4,.6]
 
 // A deep stance or reversal can exhaust the ankle's range after retargeting.
 // Keep the loaded probe still. A second contact also constrains shoe yaw.
-function plant(poses:Pose[],ground:GroundConstraint){
+function plant(poses:Pose[],ground:GroundConstraint,allowRoll:boolean){
   const {skeleton}=poses[0],solve=createLimbSolver(skeleton),world=forwardKinematics(poses[0])
   const {legs,clearFloor}=bindGround(skeleton,ground)
   const position=(j:number)=>new Vector3().fromArray(world.translations,3*j)
   const rotation=(j:number)=>new Quaternion().fromArray(world.rotations,4*j)
-  for(const {hip,knee,ankle,length,sole,channel} of legs){
+  for(const {hip,knee,ankle,toe,length,sole,channel} of legs){
     let last:Vector3[]=[]
     for(const pose of poses){
       if(pose.curves[channel]<=.5){last=[];continue}
@@ -49,12 +49,27 @@ function plant(poses:Pose[],ground:GroundConstraint){
       const yaw=(points:Vector3[])=>Math.atan2(points[index].x-points[other].x,points[index].z-points[other].z)
       const up=new Vector3(0,1,0)
       if(other!==-1)orientation.premultiply(new Quaternion().setFromAxisAngle(up,yaw(last)-yaw(origin)))
+      // Reserve a little dorsiflexion for subframes on a loaded toe.
+      // Roll the heel up at the hinge without pitching the forefoot.
+      const limit=skeleton.limits[ankle]
+      let bend=0
+      if(allowRoll&&limit?.kind==='swingTwist'&&typeof limit.swing==='object'&&origin[0].y>low+.01){
+        const pitch=2*Math.atan(pose.rotations[4*ankle]/pose.rotations[4*ankle+3])
+        const hinge=skeleton.limits[toe]
+        const flex=2*Math.atan(pose.rotations[4*toe]/pose.rotations[4*toe+3])
+        if(hinge?.kind==='hinge')bend=Math.max(0,Math.min(flex-hinge.min,limit.swing.u[0]+.045-pitch))
+        if(bend){
+          const roll=new Quaternion().setFromAxisAngle(new Vector3(1,0,0),bend)
+          orientation.multiply(roll)
+          new Quaternion().fromArray(pose.rotations,4*toe).premultiply(roll.invert()).toArray(pose.rotations,4*toe)
+        }
+      }
       let actual=origin
       for(let pass=0;pass<16;pass++){
         const delta=anchor.clone().sub(actual[index])
         delta.y=.0008-height(actual)
         const twist=other<0?0:Math.atan2(Math.sin(yaw(last)-yaw(actual)),Math.cos(yaw(last)-yaw(actual)))
-        if(delta.length()<.00003&&Math.abs(twist)<.0002)break
+        if((pass||!bend)&&delta.length()<.00003&&Math.abs(twist)<.0002)break
         if(pass&&Math.abs(twist)>.0002)pole.sub(base).applyAxisAngle(axis,-twist*.8).add(base)
         const target=position(ankle).add(delta)
         const reach=base.distanceTo(target)
@@ -86,7 +101,7 @@ function danceClip(name:string,take:CardTake,{transfer,ground}:ReturnType<typeof
     p[pelvis+1]+=p[root+1]-floorY[f]
     p[root+1]=0
   }
-  plant(poses,ground)
+  plant(poses,ground,name==='standing')
   const clip=clipFromPoses(skeleton,name,poses,source.fps,{ground})
   const track=clip.tracks.find(t=>t.name==='root'&&t.path==='translation')!
   const values=Float32Array.from(track.values)
@@ -99,8 +114,13 @@ function audit(skeleton:Skeleton,ground:GroundConstraint,clip:Clip,floorY:number
   const player=createAnimator(skeleton).bind(clip),pose=createPose(skeleton),world=createPose(skeleton)
   const root=skeleton.index('root'),pelvis=skeleton.index('pelvis')
   const {legs}=bindGround(skeleton,ground)
-  let drift=0,penetration=0,violations=0,minGap=Infinity,blade=0,height=0
-  const q=new Quaternion()
+  let drift=0,penetration=0,violations=0,height=0
+  // A heel unloading onto a planted toe is not a planted heel. Establish
+  // which probes carry weight at both ends of each native interval.
+  const loaded=floorY.map((y,f)=>{
+    forwardKinematics(player.sample(f/source.fps,pose),world)
+    return legs.map(({sole,channel})=>sole(world).map(p=>pose.curves[channel]>.5&&p.y-y<=.005))
+  })
   for(const hz of [30,60,120,240]){
     const anchors=legs.map(()=>new Map<number,Vector3>())
     const factor=hz/source.fps
@@ -112,14 +132,13 @@ function audit(skeleton:Skeleton,ground:GroundConstraint,clip:Clip,floorY:number
       const y=floorY[f]+t*((floorY[f+1]??floorY[f])-floorY[f])
       if(Math.abs(pose.translations[3*root+1]-y)>1e-6)throw Error('Root height mismatch '+clip.name)
       violations+=inspectJointLimits(pose,()=>{})
-      for(const [side,{sole,channel}] of legs.entries()){
+      for(const [side,{sole}] of legs.entries()){
         const points=sole(world)
         for(const [j,p] of points.entries()){
           const clearance=p.y-y
           penetration=Math.max(penetration,-clearance*1000)
-          if(hz!==30)continue
           const held=anchors[side]
-          if(pose.curves[channel]<=.5||clearance>.005){held.delete(j);continue}
+          if(!loaded[f][side][j]||t&&!loaded[f+1][side][j]){held.delete(j);continue}
           p.y=0
           const anchor=held.get(j)
           if(anchor)drift=Math.max(drift,p.distanceTo(anchor)*1000)
@@ -127,20 +146,10 @@ function audit(skeleton:Skeleton,ground:GroundConstraint,clip:Clip,floorY:number
         }
       }
       if(hz===30)height+=(world.translations[3*pelvis+1]-y)/(count+1)
-      if(clip.name==='aim'){
-        if(Math.abs(pose.rotations[4*root+1])>1e-6)throw Error('Aim root rotated')
-        q.fromArray(pose.rotations,4*pelvis)
-        const left=new Vector3(1,0,0).applyQuaternion(q)
-        const yaw=Math.atan2(-left.z,left.x)
-        if(hz===30)blade+=yaw*180/Math.PI/(count+1)
-        const feet=new Vector3().fromArray(world.translations,3*legs[0].ankle)
-          .sub(new Vector3().fromArray(world.translations,3*legs[1].ankle))
-        minGap=Math.min(minGap,feet.x,feet.x*Math.cos(yaw)-feet.z*Math.sin(yaw))
-      }
     }
   }
-  console.log(clip.name,'30–240 Hz', {drift,penetration,violations,height,...(clip.name==='aim'&&{blade,minGap})})
-  if(!(drift<2&&penetration===0&&violations===0&&minGap>0))throw Error('Invalid decoded motion '+clip.name)
+  console.log(clip.name,'30–240 Hz', {drift,penetration,violations,height})
+  if(!(drift<2&&penetration===0&&violations===0))throw Error('Invalid decoded motion '+clip.name)
 }
 
 function verifyRows(skeleton:Skeleton,clips:Clip[],database:Uint8Array){

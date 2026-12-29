@@ -102,10 +102,11 @@ def coverage_report(take, motion, rest, *, speed_edges, turn_edges, grade_edges,
                   flight_pct=round(float(100*np.mean(~plants.any(axis=1))), 2),
                   crossovers=int(np.sum(gap <= 0)), uncovered=[])
 
-    def histogram(name, values, edges):
+    def histogram(name, values, edges, required=None):
         bins = np.histogram(values, [-np.inf, *edges, np.inf])[0]
         report[name] = dict(edges=edges, counts=bins.tolist())
-        report['uncovered'].extend(f'{name}[{i}]' for i in np.flatnonzero(bins == 0))
+        report['uncovered'].extend(f'{name}[{i}]' for i in np.flatnonzero(bins == 0)
+                                   if required is None or i in required)
 
     histogram('speed_mps', speed, speed_edges)
     histogram('turn_dps', rate, turn_edges)
@@ -119,7 +120,9 @@ def coverage_report(take, motion, rest, *, speed_edges, turn_edges, grade_edges,
         angle = np.arctan2(delta[:, 0], delta[:, 1])-path[:-1, 2]
         sectors = (np.degrees(angle)+22.5) % 360
         for gait, mask in [('walk', (.4 < speed) & (speed < 1.5)), ('jog', speed >= 1.5)]:
-            histogram(gait+'_degrees', sectors[mask], list(range(45, 360, 45)))
+            # Directional cards only require the sectors they are authored to cover.
+            required = None if compass is True else {degrees//45 for degrees in compass}
+            histogram(gait+'_degrees', sectors[mask], list(range(45, 360, 45)), required)
     return report
 
 
