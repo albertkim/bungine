@@ -263,8 +263,11 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
       const prop={position:[across,top-y,forward],rotation:new Quaternion().setFromAxisAngle(up,facing-yaw).toArray()} as const
       for(const {s,clavicle,solve,side} of hands){
         if(vault&&s===1)continue
-        const contact=plant+(s===1?-1:0),release=vault?28:s===1?55:59
-        const weight=MathUtils.smoothstep(tick,1,contact-2)*(1-MathUtils.smoothstep(tick,release,release+11))
+        // Release the right palm early as the right knee rises past the lip,
+        // keeping the left hand supporting the mantle until the hips drive up.
+        const contact=plant+(s===1?-1:0),release=vault?28:s===1?57:37
+        const fade=vault||s===1?11:8
+        const weight=MathUtils.smoothstep(tick,1,contact-2)*(1-MathUtils.smoothstep(tick,release,release+fade))
         if(!weight)continue
         copyPose(pose,freeArm)
         const load=weight*clamp((vy+.9)*.05,.1)
@@ -336,7 +339,7 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
       const root=obstacle.advance(tick)
       x=root.x;y=root.y;z=root.z;yaw=root.yaw
       vy=(y-oldY)/dt
-      support=1-MathUtils.smoothstep(tick,1,9)+MathUtils.smoothstep(tick,obstacle.vault?40:76,obstacle.vault?46:83)
+      support=1-MathUtils.smoothstep(tick,1,9)+MathUtils.smoothstep(tick,obstacle.vault?40:67,obstacle.vault?46:75)
     }else{
       if(!inFlight&&tick===16){
         vy=impulse
@@ -395,7 +398,9 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     if(obstacle&&!obstacle.vault){
       const next=required(strength?input.gait:'stopWalkLeft')
       const strike=next.strikes.find(s=>s.foot===0)!
-      return {name:next.clip.name,time:strike.tick*dt}
+      const leadIn=strength?5:3
+      const t=(strike.tick-leadIn+next.ticks)%next.ticks
+      return {name:next.clip.name,time:(strength?t:Math.max(0,strike.tick-leadIn))*dt}
     }
     const cruise=speed>1.7?'run':'walk'
     if(!strength&&speed<.6)return {name:'idle',time:0}
