@@ -1,7 +1,7 @@
+import {MathUtils} from 'three'
 import type {Draw,V} from '@bungine/renderer'
 import type {Vec3} from '@bungine/renderer/animation'
-
-type Surface={height:number,normal:Vec3,kind:'flat'|'slope'|'stairs'|'deck'}
+import type {Surface,WorldQuery} from './motor.ts'
 type Block={
   left:number,right:number,start:number,end:number,top:number,grade:number,
   normal:Vec3,kind:'slope'|'stairs'|'deck'
@@ -107,6 +107,22 @@ export function resolveCapsule(x:number,y:number,z:number,radius:number,height:n
 }
 
 export const capsuleRadius=.28
+
+export const courseWorld:WorldQuery={
+  capsuleRadius,
+  sampleGround:sampleRootGround,
+  sampleFoot:sampleFootSurface,
+  resolveCapsule,
+  capsuleRadiusAt(x,y,z,inputX,inputZ){
+    const nearTable=Math.abs(x-pedestal.x)<pedestal.width/2+1&&
+      Math.abs(z-pedestal.z-pedestal.depth/2)<pedestal.depth/2+1
+    if(!nearTable)return capsuleRadius
+    const px=x-MathUtils.clamp(x,pedestal.x-pedestal.width/2,pedestal.x+pedestal.width/2)
+    const pz=z-MathUtils.clamp(z,pedestal.z,pedestal.z+pedestal.depth)
+    const away=px*inputX+pz*inputZ>0
+    return away?Math.min(.70,Math.hypot(px,pz)+.027):.40
+  }
+}
 
 // Clip the boom against each solid's X/Z slabs, floor and inclined top.
 // Expand by a small near-plane margin, including along shallow grazing rays.

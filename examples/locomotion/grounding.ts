@@ -3,7 +3,7 @@ import {blend as blendPose,copyPose,createPose,forwardKinematics,type Pose} from
 import {applyJointLimits} from '@bungine/renderer/animation/limits'
 import {createContactLock} from '@bungine/renderer/animation/contacts'
 import {createLimbSolver,pelvisOffset,pivotContact,softenReach,transportPole} from '@bungine/renderer/animation/ik'
-import {sampleFootSurface} from './course.ts'
+import type {WorldQuery} from './motor.ts'
 import type {createRig} from './rig.ts'
 
 type Rig=ReturnType<typeof createRig>
@@ -22,7 +22,7 @@ function contactPitch(hip:Vector3,pivot:Vector3,arm:Vector3,reach:number){
   return Math.atan2(z,y)-Math.atan2(arm.z,arm.y)-Math.acos(Math.min(1,Math.max(-1,cosine)))
 }
 
-export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig){
+export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig,world:Pick<WorldQuery,'sampleFoot'>){
   const model=createPose(skeleton),ungrounded=createPose(skeleton),solve=createLimbSolver(skeleton)
   const toeTip=new Vector3(...toe),heelPoint=new Vector3(...heel)
   const pelvis=skeleton.index('pelvis')
@@ -69,12 +69,12 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
     if(stairH!==undefined)return p.y+offset.y-(stairH-root.y)
     const px=root.x+c*(p.x+offset.x)+s*(p.z+offset.z)
     const pz=root.z-s*(p.x+offset.x)+c*(p.z+offset.z)
-    const surface=sampleFootSurface(px,pz,root.y)
+    const surface=world.sampleFoot(px,pz,root.y)
     return p.y+offset.y-(surface.height-root.y)
   }
   function clearance(foot:Foot,p:Vector3){
     const {hinge,forefoot}=foot
-    const surf=sampleFootSurface(root.x+c*p.x+s*p.z,root.z-s*p.x+c*p.z,root.y)
+    const surf=world.sampleFoot(root.x+c*p.x+s*p.z,root.z-s*p.x+c*p.z,root.y)
     const stairH=surf.kind==='stairs'?surf.height:undefined
     let low=gap(p,v.copy(heelPoint).applyQuaternion(orientation),stairH)
     for(const offset of forefoot){
@@ -150,7 +150,7 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
       // Seed the first footprint under the already pitched forefoot.
       // A descending toe landing may be far ahead of the flat heel.
       const arriving=!lock.state.planted&&distance>.15&&foot.lastPitch>0&&pose.curves[i]>.5
-      if(arriving&&sampleFootSurface(x+c*target.x+s*target.z,z-s*target.x+c*target.z,y).height<y-.005){
+      if(arriving&&world.sampleFoot(x+c*target.x+s*target.z,z-s*target.x+c*target.z,y).height<y-.005){
         const bend=MathUtils.clamp(foot.lastFlex,0,foot.lastPitch)
         roll.copy(forefoot[1]).applyAxisAngle(pitchAxis,-bend).add(hinge)
           .applyAxisAngle(pitchAxis,foot.lastPitch).sub(toeTip).applyAxisAngle(up,heading)
@@ -250,7 +250,7 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
       // Transform the slope into the shoe's heading frame. On visual stairs
       // the treads are horizontal, so keep shoes level on the treads instead
       // of tilting them parallel to the diagonal collision ramp.
-      const surface=sampleFootSurface(x+c*target.x+s*target.z,z-s*target.x+c*target.z,y)
+      const surface=world.sampleFoot(x+c*target.x+s*target.z,z-s*target.x+c*target.z,y)
       const [nx,ny,nz]=surface.normal
       const a=yaw+angles.setFromQuaternion(orientation,'YXZ').y
       const k=1-Math.exp(-26*seconds)

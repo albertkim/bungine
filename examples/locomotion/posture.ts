@@ -82,8 +82,8 @@ export function createPosture(skeleton:Skeleton){
   let recoverySpeed=defaultRecoverySpeed
   let stanceW=0,carriageW=0,bankRoll=0,lookYaw=0,lagSpeed=0,momentum=0,athleticLean=0
   let smoothPitch=0,heldPitch=0,pitchTarget=0,pitchRiseVel=0
-  let smoothPelvisDrop=0,heldPelvisDrop=0,dropTarget=0,dropRiseVel=0
-  let prevPelvisY=NaN,prevPelvisVy=0,pendingPitchHit=0
+  let smoothPelvisDrop=0,heldPelvisDrop=0,dropTarget=0,dropRiseVel=0,lastSampleDrop=0
+  let pendingPitchHit=0
   const cur:PostureProfile={...profiles.unarmed}
 
   // Smooth slew-rate limiter: compresses downward fast, rises upward at a consistent global
@@ -118,11 +118,20 @@ export function createPosture(skeleton:Skeleton){
     q.fromArray(pose.rotations,4*bone).premultiply(rot).toArray(pose.rotations,4*bone)
   }
 
+  /** Trigger explicit vertical landing absorption from a known touchdown speed (m/s). */
+  function onImpact(downSpeed:number){
+    if(downSpeed<=1.35)return
+    const hitDrop=MathUtils.clamp((downSpeed-1.35)*.036,0,.14)*cur.inertiaScale
+    const hitPitch=MathUtils.clamp((downSpeed-1.35)*.072,0,.28)*cur.inertiaScale
+    dropTarget=Math.min(.32,Math.max(dropTarget,Math.max(lastSampleDrop,.11)+hitDrop))
+    pendingPitchHit=Math.max(pendingPitchHit,hitPitch)
+  }
+
   /** Step 1 (before combat): apply stance pelvis blade, coupled impact/launch pelvis height
    * recovery, hip drop, and staggered leg IK so pelvis height and torso uncoil together. */
   function applyLower(
     pose:Pose,seconds:number,weapon:PostureKey,speed:number,crouch:boolean,active:boolean,
-    aiming:boolean,goalSpeed=speed,worldY=0,recoverActive=active
+    aiming:boolean,goalSpeed=speed,recoverActive=active
   ){
     activeKey=weapon
     const tgt=profiles[weapon]
@@ -132,27 +141,11 @@ export function createPosture(skeleton:Skeleton){
     const kLag=seconds?1-Math.exp(-3.2*seconds):1
     lagSpeed+=(speed-lagSpeed)*kLag
 
-    // Measure authored pelvis height & live vertical deceleration BEFORE modifying pelvis height.
-    // Downward compression uses fast spring attack; upward stand-up uses one consistent global
-    // rise speed so heavy drops, jumps, vaults, and gait shifts all recover at an even pace.
+    // Measure authored pelvis height BEFORE modifying it. Downward compression uses fast spring
+    // attack (driven by explicit onImpact calls or clip crouch); upward rise uses one global speed.
     const authoredPelvisY=pose.translations[3*pelvis+1]
-    const worldPelvisY=worldY+authoredPelvisY
     const sampleDrop=MathUtils.clamp(restPelvisY-authoredPelvisY,0,.36)
-    if(seconds>0&&Number.isFinite(prevPelvisY)){
-      const pelvisVy=(worldPelvisY-prevPelvisY)/seconds
-      const pelvisAy=(pelvisVy-prevPelvisVy)/seconds
-      // Detect any vertical landing arrest (jump, drop, vault, clamber) cleanly above sprint bounce (~-1.1 m/s).
-      if(prevPelvisVy<-1.50&&pelvisAy>18){
-        const hitDrop=MathUtils.clamp((-prevPelvisVy-1.35)*.036,0,.14)*cur.inertiaScale
-        const hitPitch=MathUtils.clamp((-prevPelvisVy-1.35)*.072,0,.28)*cur.inertiaScale
-        dropTarget=Math.min(.32,Math.max(dropTarget,sampleDrop+hitDrop))
-        pendingPitchHit=Math.max(pendingPitchHit,hitPitch)
-      }
-      prevPelvisVy=pelvisVy
-    }else{
-      prevPelvisVy=0
-    }
-    prevPelvisY=worldPelvisY
+    lastSampleDrop=sampleDrop
 
     // Horizontal acceleration drive signal (pushes hips slightly lower & torso forward on launch).
     const rawMom=active&&!aiming&&!crouch
@@ -326,7 +319,7 @@ export function createPosture(skeleton:Skeleton){
    * upper-body recovery lag, anticipatory turn look & bank, shoulder twist, and horizon gaze. */
   function applyUpper(
     pose:Pose,weapon:PostureKey,speed:number,active:boolean,aiming:boolean,
-    seconds=0,turnRate=0,goalSpeed=speed,turnError=0,crouch=false,grade=0,_worldY=0,recoverActive=active
+    seconds=0,turnRate=0,goalSpeed=speed,turnError=0,crouch=false,grade=0,recoverActive=active
   ){
     const kDyn=seconds?1-Math.exp(-8*seconds):1
 
@@ -387,7 +380,7 @@ export function createPosture(skeleton:Skeleton){
     const basePitch=active?authoredChestPitch+athleticLean:authoredChestPitch
     const pitchLag=Math.max(0,heldPitch-basePitch)
     const recoveryPitch=MathUtils.clamp(pitchLag*lagAllowance,0,32*degree)*posRoom
-    const leanRad=(active?cur.torsoLeanDeg*degree+athleticLean:0)*postImpactWeight+recoveryPitch*recoverWeight
+    const leanRad=(active?(!aiming?cur.torsoLeanDeg*degree:0)+athleticLean:0)*postImpactWeight+recoveryPitch*recoverWeight
 
     const hold=MathUtils.clamp(cur.runStanceHold,0,1)
     const moveTwist=MathUtils.lerp(hold,1,stanceW)
@@ -436,8 +429,8 @@ export function createPosture(skeleton:Skeleton){
   function reset(){
     stanceW=carriageW=bankRoll=lookYaw=lagSpeed=momentum=athleticLean=0
     smoothPitch=heldPitch=pitchTarget=pitchRiseVel=0
-    smoothPelvisDrop=heldPelvisDrop=dropTarget=dropRiseVel=0
-    prevPelvisVy=pendingPitchHit=0;prevPelvisY=NaN
+    smoothPelvisDrop=heldPelvisDrop=dropTarget=dropRiseVel=lastSampleDrop=0
+    pendingPitchHit=0
     for(const leg of legs)leg.dx=leg.dz=leg.yaw=leg.w=leg.step=leg.stepDist=0
     Object.assign(cur,profiles[activeKey])
   }
@@ -448,7 +441,7 @@ export function createPosture(skeleton:Skeleton){
   }
 
   return {
-    applyLower,applyUpper,reset,resetPreset,profiles,
+    applyLower,applyUpper,onImpact,reset,resetPreset,profiles,
     get current(){return cur},
     get speedScale(){return cur.speedScale},
     get recoverySpeed(){return recoverySpeed},

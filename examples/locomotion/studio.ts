@@ -1,8 +1,9 @@
 import {assetBytes,basis,createRenderer,daylightAir,defaultPresentation,registerMeshes,
   type Camera,type Draw,type TransientLight} from '@bungine/renderer'
 import {createCharacter} from './character.ts'
-import {geometry,raycastCamera} from './course.ts'
+import {courseWorld,geometry,pedestal,raycastCamera} from './course.ts'
 import {inHand,onTable,placeProp,propDraw,propSource,weapons} from './props.ts'
+import type {PickupTable} from './combat.ts'
 import type {Kind} from './rig.ts'
 import {createController,type MoveInput} from './controller.ts'
 import {loadLibrary} from './library.ts'
@@ -33,10 +34,16 @@ async function bytes(file:string){
 }
 
 export async function studio(canvas:HTMLCanvasElement){
+  const coursePickup:PickupTable={
+    near:(x,y,z)=>y<.2&&Math.abs(x-pedestal.x)<pedestal.width/2+.66&&
+      Math.abs(z-pedestal.z-pedestal.depth/2)<pedestal.depth/2+.83,
+    choose:(weapon,_x,_y,z)=>weapon==='katana'?'carbine':weapon==='carbine'?'katana':z<=pedestal.z+pedestal.depth/2?'katana':'carbine',
+    prop:(id)=>({...onTable(id),front:id==='katana'}),
+  }
   async function actor(kind:Kind){
     const rig=createCharacter(kind)
     const [pack,table]=await Promise.all([bytes(kind+'.bin'),bytes(kind+'.bmm')])
-    return {...rig,controller:createController(rig,loadLibrary(rig.skeleton,pack,table))}
+    return {...rig,controller:createController(rig,loadLibrary(rig.skeleton,pack,table),courseWorld,coursePickup)}
   }
   const [male,female]=await Promise.all([actor('male'),actor('female')])
   const actors={male,female}

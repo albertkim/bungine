@@ -1,13 +1,12 @@
 import {MathUtils} from 'three'
 import {blend as blendPose,boneMask,copyPose,createInertializer,createPose,layer} from '@bungine/renderer/animation'
 import {applyJointLimits} from '@bungine/renderer/animation/limits'
-import {capsuleRadius,resolveCapsule,sampleRootGround} from './course.ts'
 import type {Weapon} from './props.ts'
 import type {createRig} from './rig.ts'
-import {createCombat} from './combat.ts'
+import {createCombat,type PickupTable} from './combat.ts'
 import {createGrounding} from './grounding.ts'
 import {horizons,type Library,type SpeedTier,type Stance} from './library.ts'
-import {createMotor} from './motor.ts'
+import {createMotor,type WorldQuery} from './motor.ts'
 import {createPosture} from './posture.ts'
 import {createCrossing,probeLedge,type Obstacle} from './traversal.ts'
 
@@ -20,17 +19,16 @@ const dt=1/60,tail=horizons[horizons.length-1]+dt
 const wrap=(a:number)=>Math.atan2(Math.sin(a),Math.cos(a))
 const clamp=(a:number,max:number)=>MathUtils.clamp(a,-max,max)
 const crouchDepth=.24,standingDepth=.11
-const tierOf=(speed:number):SpeedTier=>speed<1.9?'walk':speed<2.65?'jog':speed<4.5?'run':'fast'
 const tierOrder:Record<SpeedTier,number>={idle:0,walk:1,jog:2,run:3,fast:4,any:2}
 
-export function createController(rig:ReturnType<typeof createRig>,library:Library){
-  const {skeleton}=rig,{required,db,idleTake}=library
+export function createController(rig:ReturnType<typeof createRig>,library:Library,world:WorldQuery,pickupTable?:PickupTable){
+  const {skeleton}=rig,{required,db,idleTake,maxHubSpeed,tierOf,transitionTier,aimTier:aimTierOf}=library
   const pose=createPose(skeleton),lower=createPose(skeleton),previous=createPose(skeleton),target=createPose(skeleton)
   const upperPose=createPose(skeleton),upperMask=boneMask(skeleton,{spine:1})
-  const motor=createMotor()
-  const ground=createGrounding(rig),blend=createInertializer(skeleton),upperBlend=createInertializer(skeleton)
-  const combat=createCombat(pose,library),crossing=createCrossing(pose),posture=createPosture(skeleton)
-  const slash=required('katanaSlash'),slashEnd=29
+  const motor=createMotor(world)
+  const ground=createGrounding(rig,world),blend=createInertializer(skeleton),upperBlend=createInertializer(skeleton)
+  const combat=createCombat(pose,library,pickupTable),crossing=createCrossing(pose,world),posture=createPosture(skeleton)
+  const slash=required('katanaSlash'),slashEnd=slash.events.cancel??29
   const hipHeight=3*skeleton.index('pelvis')+1
   const limits={soft:false,scratch:new Float32Array(12)}
   let take=idleTake,tick=0,playRate=1,strideCompress=1
@@ -44,10 +42,12 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     sample()
     obstacle?.clearLip(tick,target)
     if(take===heavy&&!inFlight&&impact<1){
-      light.bound.sample(tick*dt,impactPose,{inPlace:'root'})
+      const tLight=Math.max(0,(light.events.touchdown??58)+(tick-(heavy.events.touchdown??58)))
+      light.bound.sample(tLight*dt,impactPose,{inPlace:'root'})
       blendPose(impactPose,target,impact,target)
     }else if(impact>.15&&take===light){
-      heavy.bound.sample(tick*dt,impactPose,{inPlace:'root'})
+      const tHeavy=Math.max(0,(heavy.events.touchdown??58)+(tick-(light.events.touchdown??58)))
+      heavy.bound.sample(tHeavy*dt,impactPose,{inPlace:'root'})
       blendPose(target,impactPose,impact,target)
     }
     copyPose(lower,previous)
@@ -58,10 +58,10 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     layer(pose,upperPose,{mask:upperMask},pose)
     const stanceActive=!!take.stance&&take!==slash
     const crouched=take.stance==='crouch'
-    const postTouchdown=!inFlight&&(!obstacle||(obstacle.vault&&tick>=46))&&take!==slash
-    posture.applyLower(pose,seconds,combat.weapon,motor.speed,crouched,stanceActive,combat.aiming,motor.goalSpeed,motor.y,stanceActive||postTouchdown)
+    const postTouchdown=!inFlight&&(!obstacle||(obstacle.vault&&tick>=obstacle.touchdownFrame))&&take!==slash
+    posture.applyLower(pose,seconds,combat.weapon,motor.speed,crouched,stanceActive,combat.aiming,motor.goalSpeed,stanceActive||postTouchdown)
     combat.compose(seconds,take,motor.x,motor.y,motor.z,motor.yaw,motor.speed)
-    posture.applyUpper(pose,combat.weapon,motor.speed,stanceActive,combat.aiming,seconds,motor.turnRate,motor.goalSpeed,motor.turnError,crouched,grade,motor.y,stanceActive||postTouchdown)
+    posture.applyUpper(pose,combat.weapon,motor.speed,stanceActive,combat.aiming,seconds,motor.turnRate,motor.goalSpeed,motor.turnError,crouched,grade,stanceActive||postTouchdown)
     applyJointLimits(pose,limits)
     ground.update(pose,motor.x,motor.y,motor.z,motor.yaw,seconds,groundingWeight,motor.vx,motor.vz,grade,!!take.stance,take.clipGrade,strideCompress)
   }
@@ -90,7 +90,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     const end=!take.loop&&time>=take.clip.duration-tail
     const changed=take.stance!==stance
     const steering=Math.abs(wrap(travel-lastTravel))
-    const reversal=motor.reversing||(goal>0&&lastGoal>0&&steering>2.1)
+    const reversal=motor.reversing
     const needTurnInPlace=!goal&&take.role==='idle'&&take.loop&&Math.abs(angle)>=.25
     const inputChanged=lastAim!==combat.aiming||Math.abs(lastGoal-goal)>.35||reversal||steering>.8||needTurnInPlace
     lastGoal=goal;lastTravel=travel;lastAim=combat.aiming
@@ -113,7 +113,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     if(r<.55&&take.role==='start'&&!changed&&!end&&goal>.25&&steering<.55&&motor.speed<goal*.78&&time<1.1)return
 
     // 3. Classify one explicit movement state from current motor intent & forecast.
-    const trajectory=motor.forecast(r,combat.aiming)
+    const trajectory=motor.forecast(r,combat.aiming,maxHubSpeed)
     const endRise=trajectory[trajectory.length-1].position[1]
     const goalTier=tierOf(goal)
     const freeStanding=stance==='standing'&&!combat.aiming
@@ -134,7 +134,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
 
     const turnSign=Math.abs(angle)>.08?Math.sign(angle):Math.sign(motor.turnRate)
     const arcTierOk=(t:SpeedTier)=>goalTier==='walk'?t==='walk':goalTier==='fast'?(t==='fast'||t==='run'):t===goalTier
-    const aimTier:SpeedTier=goal<1.6?'walk':'run'
+    const aimTier:SpeedTier=aimTierOf(goal)
     const travelRel=wrap(travel-motor.yaw)
 
     // 4. Stay cleanly on any matching seamless loop (idle, straight hub, directional arc, 8-way crouch,
@@ -156,19 +156,20 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
 
     // 5. Metadata-driven eligibility (zero hardcoded filenames).
     const steadyAim=combat.aiming&&goal>0&&!inputChanged&&steering<.08&&Math.abs(angle)<.15
-    const level=stance==='crouch'?'standToCrouch':'crouchToStand'
-    const variant=level+(!goal?'':goal<=1.7?'Walk':'Jog')
-    const transStart=stance==='crouch'?1.0:.7
+    const transTier=transitionTier(goal)
     const poseWeight=state==='transition'||take.role==='transition'?1:urgent?.14:MathUtils.lerp(.95,.35,r)
     const path=combat.aiming||stance==='crouch'?4.8:state==='curve'?2.8+.8*r:1.8+.8*r
-    const queryGoal=Math.min(goal,4.8)
+    const queryGoal=Math.min(goal,maxHubSpeed)
     const needSpeedUp=goal>motor.speed+.35
 
     const runSearch=(strict:boolean)=>db.search({pose:lower,previous,dt,trajectory},{
       eligible:(clip,t)=>{
         const next=required(clip.name)
         if(next.stance!==stance||(!next.loop&&t>=clip.duration-tail))return false
-        if(state==='transition')return clip.name===variant&&t>=transStart-.15&&t<=transStart+.25
+        if(state==='transition'){
+          return next.role==='transition'&&(next.speedTier===transTier||next.speedTier==='any')&&
+            t>=next.entryStart&&t<=next.entryEnd
+        }
         if(next.role==='transition')return false
         // Invariants that hold even in relaxed search: never pick idle/stop when moving.
         if(goal>.25&&(next.role==='idle'||next.role==='stop'))return false
@@ -264,7 +265,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     if(result.continued)return
     const fromSlash=take===slash
     const fromTraversal=take.family==='traversal'
-    const fromVault=take.clip.name==='speedVault'||take.clip.name==='speedVaultLeft'
+    const fromVault=take.events.actionKind==='vault'
     const hemisphere=changed&&(take.stance==='backpedal'||stance==='backpedal')
     take=required(result.clip.name)
     tick=Math.round(result.time/dt)
@@ -281,7 +282,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
   }
 
   function move(input:MoveInput,strength:number){
-    const rising=take.stance==='crouch'||take.clip.name.startsWith('crouchToStand')&&
+    const rising=take.stance==='crouch'||(take.role==='transition'&&take.stance==='standing')&&
       lower.translations[hipHeight]<skeleton.rest.translations[hipHeight]-standingDepth
     const intent={
       x:input.x,z:input.z,gait:input.gait,crouch:!!input.crouch,
@@ -341,20 +342,22 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     update(dt,motor.grade)
   }
 
-  const touchdown=58
   // Continuous Low (<0.9m) -> Medium (1.0-1.6m) -> High (1.8-2.2m+) landing scale.
   const landingImpact=(speed:number)=>MathUtils.clamp((speed-4.0)/2.6,0,1)
   const light=required('standingJump'),running=required('runningJump'),sprinting=required('sprintJump'),heavy=required('drop')
   const impactPose=createPose(skeleton)
   let obstacle:ReturnType<typeof crossing>|undefined
-  let inFlight=false,impact=0
+  let inFlight=false,impact=0,vaultImpactFired=false
   function begin(ledge:Obstacle|null,fall:boolean,airCatch=false){
     const vaultName=combat.weapon!=='unarmed'?'speedVaultLeft':'speedVault'
     take=ledge?required(ledge.kind==='vault'?vaultName:airCatch||ledge.height-motor.y>1.25?'chestClamber':'waistClamber'):
       fall?heavy:motor.speed>=5?sprinting:motor.speed>=.8?running:light
     obstacle=ledge?crossing(ledge,take,motor.x,motor.y,motor.z,motor.yaw,motor.speed,airCatch):undefined
-    tick=airCatch&&ledge?(ledge.kind==='vault'?14:10):fall?18:!ledge&&responsiveness?Math.round((take===light?10:5)*responsiveness):0
+    const ev=take.events
+    tick=airCatch&&ledge?(ev.airStart??(ledge.kind==='vault'?14:10)):fall?(ev.airStart??18):
+      !ledge&&responsiveness?Math.round((ev.trimScale??5)*responsiveness):0
     inFlight=fall
+    vaultImpactFired=false
     motor.vy=0;impact=0
     const entry=sample()
     const dur=airCatch?.09:fall?.16:MathUtils.lerp(.14,.07,responsiveness)
@@ -364,17 +367,25 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
   function advance(strength:number,input?:MoveInput){
     const oldX=motor.x,oldZ=motor.z,oldY=motor.y
     const gravity=motor.config.gravity
+    const ev=take.events
+    const touchdown=ev.touchdown??58
     let support=0
     if(obstacle){
+      const prevTick=tick
       tick+=obstacle.rate(tick)
       const root=obstacle.advance(tick)
       motor.override(root.x,root.y,root.z,root.yaw,(root.x-oldX)/dt,(root.y-oldY)/dt,(root.z-oldZ)/dt)
-      const plant=obstacle.vault?MathUtils.smoothstep(tick,45,50):
-        take.clip.name==='waistClamber'?MathUtils.smoothstep(tick,49,54):MathUtils.smoothstep(tick,50,58)
+      if(obstacle.vault&&!vaultImpactFired&&prevTick<obstacle.touchdownFrame&&tick>=obstacle.touchdownFrame){
+        vaultImpactFired=true
+        posture.onImpact(MathUtils.clamp(3.0+motor.speed*.12,3.0,4.2))
+      }
+      const sStart=ev.supportStart??(obstacle.vault?45:50)
+      const sEnd=ev.supportEnd??(obstacle.vault?50:58)
+      const plant=MathUtils.smoothstep(tick,sStart,sEnd)
       support=1-MathUtils.smoothstep(tick,1,9)+plant
     }else{
-      const launch=take===light?16:10
-      const impulse=take===light?3.38:take===running?3.60:3.96
+      const launch=ev.launch??10
+      const impulse=ev.impulse??3.60
       if(!inFlight&&tick===launch){
         motor.vy=impulse
         inFlight=true
@@ -385,7 +396,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
       if(inFlight&&tick>launch+3&&(motor.speed>.5||strength>.1)){
         const dirX=motor.speed>.45?motor.vx:strength>.1&&input?input.x:Math.sin(motor.yaw)
         const dirZ=motor.speed>.45?motor.vz:strength>.1&&input?input.z:Math.cos(motor.yaw)
-        const caught=probeLedge(motor.x,motor.y,motor.z,motor.yaw,motor.speed,dirX,dirZ,true)
+        const caught=probeLedge(world,motor.x,motor.y,motor.z,motor.yaw,motor.speed,dirX,dirZ,true)
         const towardWall=!caught||motor.speed<=.45||
           (motor.vx*caught.normal[0]+motor.vz*caught.normal[2]<=.05*motor.speed)
         if(caught&&towardWall){
@@ -400,40 +411,38 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
         const retention=Math.max(0,1-braking*dt)
         motor.vx*=retention;motor.vz*=retention
       }
-      const next=resolveCapsule(motor.x+motor.vx*dt,motor.y,motor.z+motor.vz*dt,capsuleRadius,1.78)
-      let nx=next.x,nz=next.z,ny=motor.y,nvy=motor.vy
-      const floor=sampleRootGround(nx,nz,ny).height
-      if(inFlight){
-        ny+=dt*(nvy-.5*gravity*dt)
-        nvy-=gravity*dt
-        if(ny<=floor+.003&&nvy<0){
-          impact=landingImpact(-nvy)
-          inFlight=false
-          ny=floor;nvy=0;tick=touchdown
-        }else{
-          const horizon=(nvy+Math.sqrt(Math.max(0,nvy*nvy+2*gravity*(ny-floor))))/gravity
-          const landing=sampleRootGround(nx+motor.vx*horizon,nz+motor.vz*horizon,ny).height
-          const landingSpeed=Math.sqrt(Math.max(0,nvy*nvy+2*gravity*(ny-landing)))
-          const remain=(nvy+landingSpeed)/gravity
-          const apex=(launch+touchdown)/2
-          const phase=take===heavy?touchdown-remain/dt:
-            apex-(apex-launch)*nvy/(nvy>=0?impulse:Math.max(-nvy,landingSpeed))
-          tick+=MathUtils.clamp(phase-tick,0,1.8)
-          if(take!==heavy&&nvy<0&&landingImpact(landingSpeed)>.25){
-            take=heavy
-            tick=Math.max(18,touchdown-remain/dt)
-            const entry=sample()
-            blend.transition(entry,.24)
-            upperBlend.transition(entry,.24)
-          }
+      const air=motor.stepAir(dt,inFlight)
+      let {nx,nz,ny,nvy}=air
+      const {floor}=air
+      if(air.landed){
+        impact=landingImpact(air.impactSpeed)
+        inFlight=false
+        tick=touchdown
+        posture.onImpact(air.impactSpeed)
+      }else if(inFlight){
+        const horizon=(nvy+Math.sqrt(Math.max(0,nvy*nvy+2*gravity*(ny-floor))))/gravity
+        const landing=world.sampleGround(nx+motor.vx*horizon,nz+motor.vz*horizon,ny).height
+        const landingSpeed=Math.sqrt(Math.max(0,nvy*nvy+2*gravity*(ny-landing)))
+        const remain=(nvy+landingSpeed)/gravity
+        const apex=(launch+touchdown)/2
+        const phase=take===heavy?touchdown-remain/dt:
+          apex-(apex-launch)*nvy/(nvy>=0?impulse:Math.max(-nvy,landingSpeed))
+        tick+=MathUtils.clamp(phase-tick,0,1.8)
+        if(take!==heavy&&nvy<0&&landingImpact(landingSpeed)>.25){
+          take=heavy
+          const hEv=heavy.events
+          const hTouch=hEv.touchdown??58
+          tick=Math.max(hEv.airStart??18,hTouch-remain/dt)
+          const entry=sample()
+          blend.transition(entry,.24)
+          upperBlend.transition(entry,.24)
         }
-      }else if(ny-floor>.09){
+      }else if(air.fellOff){
         motor.override(nx,ny,nz,motor.yaw,(nx-oldX)/dt,0,(nz-oldZ)/dt)
         begin(null,true)
         return
       }else{
         tick++
-        ny=floor
       }
       motor.override(nx,ny,nz,motor.yaw,(nx-oldX)/dt,nvy,(nz-oldZ)/dt)
       support=tick<=launch?1-MathUtils.smoothstep(tick,launch-5,launch):MathUtils.smoothstep(tick,touchdown-6,touchdown)
@@ -445,10 +454,12 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
   }
   function done(input:MoveInput){
     if(inFlight)return false
+    const ev=take.events
     if(obstacle){
-      if(obstacle.vault)return tick>=(input.x||input.z?59:take.ticks)
-      return tick>=(input.x||input.z?68:take.ticks)
+      const cancel=ev.cancel??(obstacle.vault?59:68)
+      return tick>=(input.x||input.z?cancel:take.ticks)
     }
+    const touchdown=ev.touchdown??58
     const trim=Math.round(8*responsiveness)
     const recover=take===heavy?Math.round(6+16*impact):14+Math.round(10*impact)
     return tick>=(input.x||input.z?Math.min(take.ticks,touchdown+recover-trim):take.ticks)
@@ -461,7 +472,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     combat.command(input,!slashing&&!traversing)
     if(!traversing&&!slashing&&input.jump&&!combat.busy){
       const dirX=strength>.1?input.x:Math.sin(motor.yaw),dirZ=strength>.1?input.z:Math.cos(motor.yaw)
-      begin(probeLedge(motor.x,motor.y,motor.z,motor.yaw,motor.speed,dirX,dirZ,false),false)
+      begin(probeLedge(world,motor.x,motor.y,motor.z,motor.yaw,motor.speed,dirX,dirZ,false),false)
     }
     if(take.family==='traversal'&&!done(input)){
       advance(strength,input)

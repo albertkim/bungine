@@ -238,13 +238,54 @@ const packs=(['male','female'] as const).map(kind=>{
     const shin=rest('shin')
     return sum+length/(shin.distanceTo(rest('thigh'))+shin.distanceTo(rest('foot')))
   },0)/2
+  const animator=createAnimator(skeleton)
+  const pelvis=skeleton.index('pelvis')
+  const quatYaw=(q:readonly number[]|Float32Array)=>Math.atan2(2*(q[3]*q[1]+q[0]*q[2]),1-2*(q[0]*q[0]+q[1]*q[1]))
   const cards=Object.entries(source.takes).map(([name,take])=>{
     const isLoop=!!take.loop
     const floorY=isLoop?Array(take.path.length).fill(0):(take.floorY??Array(take.path.length).fill(0)).map(y=>y*scale)
     const clip=danceClip(name,take,style,floorY)
-    const {stance,role='move',speed_tier:speedTier='any',from_tier:fromTier,turn_deg:turnDeg=0,travel_deg:travelDeg,support='any',flagged=false}=take.recipe
-    const entryStart=role==='cut'?.30:role==='start'?.12:0
-    const entryEnd=role==='cut'?.85:role==='start'?.55:role==='idle'?1.6:clip.duration
+    const {stance,role='move',speed_tier:rawTier='any',from_tier:fromTier,turn_deg:turnDeg=0,travel_deg:travelDeg,support='any',flagged=false}=take.recipe
+    const bound=animator.bind(clip)
+    // Derive speedTier cleanly for height transitions too so runtime never matches filenames.
+    let speedTier=rawTier
+    if(role==='transition'&&speedTier==='any'){
+      const rm=bound.rootMotion('root',0,clip.duration,false).translation
+      const avgSpd=Math.hypot(rm[0],rm[2])/Math.max(.1,clip.duration)
+      speedTier=avgSpd<.35?'idle':avgSpd<1.75?'walk':'jog'
+    }
+    let entryStart=role==='start'?.12:0
+    let entryEnd=role==='start'?.55:role==='idle'?1.6:clip.duration
+    // Derive cut plant-entry window directly from the clip's own root yaw curve.
+    if(role==='cut'&&!isLoop){
+      const totalTurn=Math.abs(quatYaw(bound.rootMotion('root',0,clip.duration,false).rotation))
+      if(totalTurn>.6){
+        let tTurn=.85
+        for(let t=.2;t<clip.duration-.4;t+=.05){
+          if(Math.abs(quatYaw(bound.rootMotion('root',t,clip.duration,false).rotation))<totalTurn*.75){tTurn=t;break}
+        }
+        entryStart=Math.max(.25,tTurn-.60)
+        entryEnd=Math.max(entryStart+.35,tTurn-.05)
+      }else{
+        entryStart=.30;entryEnd=.85
+      }
+    }
+    // Derive crouch/stand transition entry window from the clip's own pelvis-Y inflection curve.
+    if(role==='transition'&&!isLoop){
+      const sampleY=(t:number)=>bound.sample(t,undefined,{inPlace:'root'}).translations[3*pelvis+1]
+      const y0=sampleY(.05),y1=sampleY(Math.max(.1,clip.duration-.15))
+      const span=y1-y0
+      let tInflect=stance==='crouch'?1.0:.7
+      if(Math.abs(span)>.08){
+        const thresh=y0+span*.22
+        for(let t=.1;t<clip.duration-.5;t+=.05){
+          const y=sampleY(t)
+          if(span<0?y<=thresh:y>=thresh){tInflect=t;break}
+        }
+      }
+      entryStart=Math.max(.1,tInflect-.18)
+      entryEnd=Math.min(clip.duration-.45,tInflect+.25)
+    }
     const metadata={
       family:'dancecard',stance,role,speedTier,fromTier,support,loop:isLoop,
       turnAngle:turnDeg*Math.PI/180,

@@ -507,7 +507,7 @@ function clamber({f,body,joint,leg,hand,pumps,curve:c}:Frame,high:boolean){
 }
 
 export function traversal(rig:Rig){
-  function take(name:string,length:number,animate:(sample:Frame)=>void,gait:'idle'|'walk'|'run'|'sprint'){
+  function take(name:string,length:number,animate:(sample:Frame)=>void,gait:'idle'|'walk'|'run'|'sprint',events:Record<string,unknown>){
     const samples:Pose[]=[]
     for(let i=0;i<=4*length;i++){
       const sample=frame(rig,i/4)
@@ -516,23 +516,25 @@ export function traversal(rig:Rig){
       samples.push(sample.pose)
     }
     const clip=clipFromPoses(rig.skeleton,name,samples,240)
-    const metadata={family:'traversal',gait,lead:-1,angle:0,speed:0,offset:0}
+    const metadata={family:'traversal',gait,events}
     return {clip,loop:false,metadata}
   }
-  const rightVault=take('speedVault',66,vault,'run')
+  const vaultEvents={actionKind:'vault',handSide:'right',plant:20,release:28,airStart:14,touchdown:46,supportStart:45,supportEnd:50,cancel:59}
+  const rightVault=take('speedVault',66,vault,'run',vaultEvents)
   const lrBones=rig.skeleton.names.filter(n=>n.startsWith('left')).map(n=>[n,'right'+n.slice(4)] as [string,string])
   const leftVault={
     ...rightVault,
-    clip:{...mirrorClip(rig.skeleton,rightVault.clip,{bones:lrBones,curves:[['leftPlant','rightPlant']]}),name:'speedVaultLeft'}
+    clip:{...mirrorClip(rig.skeleton,rightVault.clip,{bones:lrBones,curves:[['leftPlant','rightPlant']]}),name:'speedVaultLeft'},
+    metadata:{...rightVault.metadata,events:{...vaultEvents,handSide:'left'}}
   }
   return [
-    take('standingJump',103,standingJump,'idle'),
-    take('runningJump',74,runningJump,'run'),
-    take('sprintJump',74,sprintJump,'sprint'),
-    take('drop',103,drop,'idle'),
+    take('standingJump',103,standingJump,'idle',{actionKind:'jump',launch:16,touchdown:58,impulse:3.38,trimScale:10}),
+    take('runningJump',74,runningJump,'run',{actionKind:'jump',launch:10,touchdown:58,impulse:3.60,trimScale:5}),
+    take('sprintJump',74,sprintJump,'sprint',{actionKind:'jump',launch:10,touchdown:58,impulse:3.96,trimScale:5}),
+    take('drop',103,drop,'idle',{actionKind:'drop',airStart:18,touchdown:58}),
     rightVault,
     leftVault,
-    take('waistClamber',76,s=>clamber(s,false),'idle'),
-    take('chestClamber',76,s=>clamber(s,true),'idle')
+    take('waistClamber',76,s=>clamber(s,false),'idle',{actionKind:'clamber',plant:14,leftRelease:57,rightRelease:37,airStart:10,supportStart:49,supportEnd:54,cancel:68}),
+    take('chestClamber',76,s=>clamber(s,true),'idle',{actionKind:'clamber',plant:14,leftRelease:57,rightRelease:37,airStart:10,supportStart:50,supportEnd:58,cancel:68})
   ]
 }

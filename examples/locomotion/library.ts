@@ -5,6 +5,25 @@ import {loadMotionDatabase} from '@bungine/renderer/animation/matching'
 export type Stance='standing'|'backpedal'|'crouch'
 export type Role='idle'|'move'|'arc'|'shift'|'start'|'stop'|'cut'|'slope'|'transition'|'combo'
 export type SpeedTier='idle'|'walk'|'jog'|'run'|'fast'|'any'
+export type ClipEvents={
+  actionKind?:'jump'|'drop'|'vault'|'clamber'
+  handSide?:'left'|'right'
+  launch?:number
+  touchdown?:number
+  impulse?:number
+  trimScale?:number
+  airStart?:number
+  plant?:number
+  release?:number
+  leftRelease?:number
+  rightRelease?:number
+  supportStart?:number
+  supportEnd?:number
+  cancel?:number
+  equip?:number
+  reachEnd?:number
+  end?:number
+}
 export const horizons=[.2,.4,.6]
 
 const quatYaw=(q:readonly number[]|Float32Array)=>Math.atan2(2*(q[3]*q[1]+q[0]*q[2]),1-2*(q[0]*q[0]+q[1]*q[1]))
@@ -27,6 +46,7 @@ export function loadLibrary(skeleton:Skeleton,bytes:Uint8Array,table:Uint8Array)
     const travelAngle=typeof m.travelAngle==='number'?m.travelAngle:undefined
     const entryStart=typeof m.entryStart==='number'?m.entryStart:0
     const entryEnd=typeof m.entryEnd==='number'?m.entryEnd:clip.duration
+    const events=((m.events??{}) as ClipEvents)
     const bound=animator.bind(clip)
 
     const path=clip.tracks.find(t=>t.name==='root'&&t.path==='translation')
@@ -62,8 +82,9 @@ export function loadLibrary(skeleton:Skeleton,bytes:Uint8Array,table:Uint8Array)
 
     function segmentSpeed(time:number){
       if(loop)return loopSpeed
-      if(!segmentSpeeds||!segmentSpeeds.length)return 0
-      const idx=Math.max(0,Math.min(segmentSpeeds.length-1,Math.round(time*30)))
+      if(!segmentSpeeds||!segmentSpeeds.length||clip.duration<=0)return 0
+      const u=Math.max(0,Math.min(1,time/clip.duration))
+      const idx=Math.round(u*(segmentSpeeds.length-1))
       return segmentSpeeds[idx]
     }
 
@@ -72,38 +93,46 @@ export function loadLibrary(skeleton:Skeleton,bytes:Uint8Array,table:Uint8Array)
       return quatYaw(bound.rootMotion('root',time,clip.duration,false).rotation)
     }
 
-    // For cut clips, derive the exact plant-entry window directly from the clip's own root yaw
-    // curve so cuts with longer braking gathers (like cut_fast) always match right before the plant.
-    let effEntryStart=entryStart,effEntryEnd=entryEnd
-    if(role==='cut'&&!loop){
-      const totalTurn=Math.abs(remainingYaw(0))
-      if(totalTurn>.6){
-        let tTurn=entryEnd
-        for(let t=.2;t<clip.duration-.4;t+=.05){
-          if(Math.abs(remainingYaw(t))<totalTurn*.75){tTurn=t;break}
-        }
-        effEntryStart=Math.max(.25,tTurn-.60)
-        effEntryEnd=Math.max(effEntryStart+.35,tTurn-.05)
-      }
-    }
-
     const rm=bound.rootMotion('root',0,clip.duration,false).translation
     const clipGrade=rm[2]>.15?Math.max(-.6,Math.min(.6,rm[1]/rm[2])):0
 
     return [clip.name,{
       clip,stance:tag,family,role,speedTier,fromTier,loop,turnAngle,travelAngle,clipGrade,
-      entryStart:effEntryStart,entryEnd:effEntryEnd,
+      entryStart,entryEnd,events,
       bound,speeds,segmentSpeed,remainingYaw,ticks:Math.round(60*clip.duration)
     }]
   }))
+
+  // Derive standing idle take, hub speed thresholds, and top hub speed dynamically from the
+  // loaded library so regenerated packs with different clip speeds adapt automatically.
+  const hubSpeeds=new Map<SpeedTier,number>()
+  let idleTake:ReturnType<typeof clips.get>|undefined
+  for(const take of clips.values()){
+    if(!idleTake&&take.stance==='standing'&&take.role==='idle'&&take.loop)idleTake=take
+    if(take.stance==='standing'&&take.role==='move'&&take.loop&&take.travelAngle===undefined){
+      const spd=take.segmentSpeed(0)
+      if(spd>0)hubSpeeds.set(take.speedTier,spd)
+    }
+  }
+  const walkSpd=hubSpeeds.get('walk')??1.45
+  const jogSpd=hubSpeeds.get('jog')??2.30
+  const runSpd=hubSpeeds.get('run')??3.40
+  const fastSpd=hubSpeeds.get('fast')??4.80
+  const walkCut=(walkSpd+jogSpd)*.5
+  const jogCut=(jogSpd+runSpd)*.5
+  const runCut=(runSpd+fastSpd)*.5
+  const maxHubSpeed=Math.max(runSpd,fastSpd)
+  const tierOf=(speed:number):SpeedTier=>speed<walkCut?'walk':speed<jogCut?'jog':speed<runCut?'run':'fast'
+  const transitionTier=(goal:number):SpeedTier=>!goal?'idle':goal<walkCut?'walk':'jog'
+  const aimTier=(goal:number):SpeedTier=>goal<(walkSpd+jogSpd)*.45?'walk':'run'
 
   function required(name:string){
     const take=clips.get(name)
     if(!take)throw Error('Missing take '+name)
     return take
   }
-  const idleTake=required('hub_idle')
-  return {db,clips,required,idleTake}
+  if(!idleTake)throw Error('Missing standing idle loop take')
+  return {db,clips,required,idleTake,maxHubSpeed,tierOf,transitionTier,aimTier}
 }
 export type Library=ReturnType<typeof loadLibrary>
 export type Take=ReturnType<Library['required']>

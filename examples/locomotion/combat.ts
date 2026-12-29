@@ -2,23 +2,33 @@ import {Euler,MathUtils,Quaternion,Vector3} from 'three'
 import {boneMask,layer,lookAt,type Vec3,copyPose,createInertializer,createPose,forwardKinematics,type Pose} from '@bungine/renderer/animation'
 import {applyJointLimits} from '@bungine/renderer/animation/limits'
 import {createInteraction} from '@bungine/renderer/animation/interactions'
-import {foregrip,grip,inHand,onTable,palm,reach,type Weapon} from './props.ts'
-import {pedestal} from './course.ts'
+import {foregrip,grip,inHand,palm,reach,type Weapon} from './props.ts'
 import type {Library,Take} from './library.ts'
 import type {MoveInput} from './controller.ts'
+
+export type PickupTable={
+  near(x:number,y:number,z:number):boolean
+  choose(weapon:Weapon|'unarmed',x:number,y:number,z:number):Weapon
+  prop(id:Weapon):{position:Vec3,rotation:number[],front:boolean}
+}
 
 const dt=1/60,degree=Math.PI/180,up=new Vector3(0,1,0),pitchAxis=new Vector3(1,0,0)
 const wrap=(a:number)=>Math.atan2(Math.sin(a),Math.cos(a))
 const clamp=(a:number,max:number)=>MathUtils.clamp(a,-max,max)
 const slashBlend=.22
 
-export function createCombat(pose:Pose,{required,idleTake}:Library){
+export function createCombat(pose:Pose,{required,idleTake}:Library,pickupTable?:PickupTable){
   const {skeleton}=pose
   const adjustment=new Quaternion()
   const limits={soft:false,scratch:new Float32Array(12)}
   let x=0,y=0,z=0,yaw=0
   const ready=required('combatReady')
   const katana=required('katanaCarry'),guard=required('katanaGuard'),slash=required('katanaSlash')
+  const tablePickup=required('tablePickup'),recoilClip=required('carbineRecoil')
+  const pickupEquipTick=tablePickup.events.equip??16
+  const pickupReachEnd=tablePickup.events.reachEnd??18
+  const pickupEndTick=tablePickup.events.end??33
+  const recoilEndTick=recoilClip.events.end??14
   const raisedMask=boneMask(skeleton,{rightClavicle:.82,rightWrist:1})
   const carryMask=boneMask(skeleton,{rightClavicle:.45,rightShoulder:.82,rightElbow:.78,rightWrist:.98})
   const sword=katana.bound.sample(0),raised=guard.bound.sample(0)
@@ -63,8 +73,7 @@ export function createCombat(pose:Pose,{required,idleTake}:Library){
   }
 
   function nearTable(){
-    return y<.2&&Math.abs(x-pedestal.x)<pedestal.width/2+.66&&
-      Math.abs(z-pedestal.z-pedestal.depth/2)<pedestal.depth/2+.83
+    return !!pickupTable&&pickupTable.near(x,y,z)
   }
 
   function command(input:MoveInput,active:boolean){
@@ -87,9 +96,8 @@ export function createCombat(pose:Pose,{required,idleTake}:Library){
       equip(input.equip)
     }
     if(!input.equip&&input.interact&&!pickup){
-      if(nearTable()){
-        const front=z<=pedestal.z+pedestal.depth/2
-        const id=weapon==='katana'?'carbine':weapon==='carbine'?'katana':front?'katana':'carbine'
+      if(pickupTable&&pickupTable.near(x,y,z)){
+        const id=pickupTable.choose(weapon,x,y,z)
         pendingShot=false
         pickup={id,tick:0}
         recoil=Infinity
@@ -97,8 +105,8 @@ export function createCombat(pose:Pose,{required,idleTake}:Library){
     }
     if(pickup){
       pickup.tick++
-      if(pickup.tick===16)equip(pickup.id)
-      if(pickup.tick===33)pickup=undefined
+      if(pickup.tick===pickupEquipTick)equip(pickup.id)
+      if(pickup.tick===pickupEndTick)pickup=undefined
     }else if(input.fire&&weapon==='carbine'&&recoil>=7)pendingShot=true
   }
 
@@ -129,13 +137,13 @@ export function createCombat(pose:Pose,{required,idleTake}:Library){
   function compose(seconds:number,take:Take,px:number,py:number,pz:number,heading:number,speed:number){
     x=px;y=py;z=pz;yaw=heading
     // Preserve weapon hold during jumps/falls, and keep right-hand weapons carried cleanly
-    // during left-hand vaults (speedVaultLeft) where the left palm anchors on the barrier.
-    const airborne=take.clip.name==='standingJump'||take.clip.name==='runningJump'||
-      take.clip.name==='sprintJump'||take.clip.name==='drop'
-    const leftVault=take.clip.name==='speedVaultLeft'
+    // during left-hand vaults where the left palm anchors on the barrier.
+    const kind=take.events.actionKind
+    const airborne=kind==='jump'||kind==='drop'
+    const leftVault=kind==='vault'&&take.events.handSide==='left'
     const active=!!take.stance||airborne||leftVault
-    const reaching=pickup&&pickup.tick<=18
-    const next=!active?undefined:reaching?required('tablePickup'):
+    const reaching=pickup&&pickup.tick<=pickupReachEnd
+    const next=!active?undefined:reaching?tablePickup:
       weapon==='carbine'?carbine:aiming&&!leftVault?(weapon==='katana'?guard:ready):undefined
     // Compose carry locally before the transition so the free arm and torso
     // continue their stride. Raise just the sword while clearing the table.
@@ -218,8 +226,8 @@ export function createCombat(pose:Pose,{required,idleTake}:Library){
         adjustment.setFromEuler(cross.set(6*degree*sprintCarry,24*degree*sprintCarry,-8*degree*sprintCarry,'YXZ'))
         mid.fromArray(pose.rotations,rArm).multiply(adjustment).toArray(pose.rotations,rArm)
       }
-      if(recoil<=14){
-        required('carbineRecoil').bound.sample(recoil*dt,over)
+      if(recoil<=recoilEndTick){
+        recoilClip.bound.sample(recoil*dt,over)
         layer(pose,over,{additiveFrom:neutral,mask:upperBodyMask},pose)
       }
     }
@@ -268,7 +276,7 @@ export function createCombat(pose:Pose,{required,idleTake}:Library){
     applyJointLimits(pose,limits)
     if(armed&&!leftVault){
       const prop=inHand(forwardKinematics(pose,scratch),'carbine')
-      const weight=pickup?(pickup.tick-18)/15:upperWeight
+      const weight=pickup?(pickup.tick-pickupReachEnd)/Math.max(1,pickupEndTick-pickupReachEnd):upperWeight
       const {residual}=leftHand.solve(pose,prop,foregrip,{limits:true,weight})
       if(weight===1&&residual>.0001){
         // When a cross-body reach exhausts the elbow's carrying angle,
@@ -285,16 +293,17 @@ export function createCombat(pose:Pose,{required,idleTake}:Library){
   }
 
   function liftFromTable(pickup:{id:Weapon,tick:number}){
+    if(!pickupTable)return
     if(pickup.tick>=6&&pickup.tick<26){
-      const table=onTable(pickup.id)
+      const table=pickupTable.prop(pickup.id)
       const p=new Vector3(...table.position).sub(new Vector3(x,y,z)).applyAxisAngle(up,-yaw)
       // An approach from the side, a moving pickup or a swap across the
       // pedestal can put the socket behind the shoulder. Keep the reach
       // inside the common arm span and snap the prop to the hand there.
-      const front=pickup.id==='katana',facing=front?0:Math.PI
+      const front=table.front,facing=front?0:Math.PI
       p.x=MathUtils.clamp(p.x,-.30,front?-.10:-.19)
       p.z=MathUtils.clamp(p.z,.35,.48)
-      const lift=Math.max(0,pickup.tick-16)
+      const lift=Math.max(0,pickup.tick-pickupEquipTick)
       p.y+=Math.min(.28,.046*lift)
       p.z-=Math.min(.14,.021*lift)
       const q=new Quaternion().setFromAxisAngle(up,-facing-clamp(wrap(yaw-facing),.12))
@@ -329,6 +338,6 @@ export function createCombat(pose:Pose,{required,idleTake}:Library){
     get busy(){return !!pickup},
     get weapon(){return weapon},get aiming(){return aiming},get aimYaw(){return aimYaw},get pitch(){return aimPitch},
     get flash(){return weapon==='carbine'&&recoil<4?1-recoil/4:0},
-    get action(){return pickup?'tablePickup':draw?'carbineDraw':recoil<14?'carbineRecoil':undefined}
+    get action(){return pickup?'tablePickup':draw?'carbineDraw':recoil<recoilEndTick?'carbineRecoil':undefined}
   }
 }

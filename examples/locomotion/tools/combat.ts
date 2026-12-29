@@ -195,7 +195,7 @@ function slash({pose,f,c,body,joint,hand,foot}:Frame){
 
 export function authorCombat(rig:Rig,ground:GroundConstraint){
   const {skeleton}=rig,{clearFloor}=bindGround(skeleton,ground)
-  function take(name:string,length:number,animate:(sample:Frame)=>void){
+  function take(name:string,length:number,animate:(sample:Frame)=>void,events:Record<string,unknown>={}){
     const poses=Array.from({length:length*4+1},(_,i)=>{
       const sample=frame(rig,i/4)
       animate(sample)
@@ -205,13 +205,16 @@ export function authorCombat(rig:Rig,ground:GroundConstraint){
       return pose
     })
     const clip=clipFromPoses(skeleton,name,poses,240)
-    const metadata={family:'combat',gait:'idle',lead:1,angle:0,speed:0,offset:0}
+    const metadata={family:'combat',gait:'idle',events}
     return {clip,loop:false,metadata}
   }
   return [
     take('combatReady',2,s=>guard(s,false)),take('katanaCarry',2,s=>guard(s,true)),
-    take('katanaGuard',2,s=>guard(s,true,true)),take('tablePickup',33,pickup),take('katanaSlash',58,slash),
+    take('katanaGuard',2,s=>guard(s,true,true)),
+    take('tablePickup',33,pickup,{equip:16,reachEnd:18,end:33}),
+    take('katanaSlash',58,slash,{cancel:29}),
     take('carbineAimNeutral',2,s=>carbine(s,0)),take('carbineAimUp',2,s=>carbine(s,35)),
-    take('carbineAimDown',2,s=>carbine(s,-35)),take('carbineRecoil',14,s=>carbine(s,0))
+    take('carbineAimDown',2,s=>carbine(s,-35)),
+    take('carbineRecoil',14,s=>carbine(s,0),{end:14})
   ]
 }

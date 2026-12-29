@@ -1,12 +1,12 @@
-import {Euler,Matrix4,MathUtils,Quaternion,Vector3} from 'three'
+import {Euler,MathUtils,Quaternion,Vector3} from 'three'
 import {blend as blendPose,copyPose,createPose,forwardKinematics,type Pose,type Vec3} from '@bungine/renderer/animation'
 import {createInteraction} from '@bungine/renderer/animation/interactions'
 import {createMotionWarp} from '@bungine/renderer/animation/warping'
-import {capsuleRadius,sampleRootGround} from './course.ts'
+import type {WorldQuery} from './motor.ts'
 import type {Take} from './library.ts'
+import {reach as solveArmReach} from './props.ts'
 
 const dt=1/60,up=new Vector3(0,1,0),pitchAxis=new Vector3(1,0,0)
-const position=(pose:Pose,bone:number)=>new Vector3().fromArray(pose.translations,3*bone)
 const wrap=(a:number)=>Math.atan2(Math.sin(a),Math.cos(a))
 const clamp=(a:number,max:number)=>MathUtils.clamp(a,-max,max)
 
@@ -21,15 +21,16 @@ export type Obstacle={
 }
 
 const rayAngles=[0,-.28,.28]
-const probeSurface=(x:number,z:number,refY:number)=>sampleRootGround(x,z,refY+2.2).height
 
 // Generic surface-based ledge prober: works on any solid surface too high to
 // jump onto (including stairs sides, ramp sides/decks, pedestal, and blocks)
 // and scales trigger reach to jumping distance.
 export function probeLedge(
+  world:WorldQuery,
   x:number,y:number,z:number,yaw:number,
   speed=0,dirX=Math.sin(yaw),dirZ=Math.cos(yaw),airborne=false
 ):Obstacle|null{
+  const probeSurface=(px:number,pz:number,refY:number)=>world.sampleGround(px,pz,refY+2.2).height
   const dirLen=Math.hypot(dirX,dirZ)
   const baseX=dirLen>.05?dirX/dirLen:Math.sin(yaw)
   const baseZ=dirLen>.05?dirZ/dirLen:Math.cos(yaw)
@@ -38,7 +39,7 @@ export function probeLedge(
     :MathUtils.clamp(2.15+speed*.32,2.15,3.8)
   const minH=airborne?.58:.72
   const maxH=airborne?1.75:1.95
-  const floorHere=sampleRootGround(x,z,y).height
+  const floorHere=world.sampleGround(x,z,y).height
   const step=.06
   let best:Obstacle|null=null,bestScore=Infinity
 
@@ -91,7 +92,7 @@ export function probeLedge(
         let kind:'vault'|'clamber'=canVault?'vault':'clamber'
         let landY=lipY
         if(kind==='vault'){
-          const farDist=depth+capsuleRadius+.32
+          const farDist=depth+world.capsuleRadius+.32
           const farH=probeSurface(ex-nx*farDist,ez-nz*farDist,y)
           if(farH>lipY-.25||Math.abs(farH-floorHere)>.60){
             kind='clamber'
@@ -100,7 +101,7 @@ export function probeLedge(
           }
         }
         if(kind==='clamber'){
-          const inset=capsuleRadius+.24
+          const inset=world.capsuleRadius+.24
           const topH=probeSurface(ex-nx*inset,ez-nz*inset,y)
           if(Math.abs(topH-lipY)>.35){blocked=true;break}
           // Check headroom / no taller wall right behind the landing spot.
@@ -115,20 +116,16 @@ export function probeLedge(
         }
         break
       }
-      if(hSurf>y+.45&&rise<.45){
-        // Gently climbing a ramp or front of stairs, keep tracking surface height.
-        prevH=hSurf
-      }else{
-        prevH=hSurf
-      }
+      prevH=hSurf
       if(blocked)break
     }
   }
   return best
 }
 
-export function createCrossing(pose:Pose){
+export function createCrossing(pose:Pose,world:WorldQuery){
   const {skeleton}=pose
+  const probeSurface=(px:number,pz:number,refY:number)=>world.sampleGround(px,pz,refY+2.2).height
   const euler=new Euler(),joint=new Quaternion(),adjustment=new Quaternion()
   const armModel=createPose(skeleton),freeArm=createPose(skeleton)
   const hands=(['left','right'] as const).map(side=>({
@@ -138,39 +135,41 @@ export function createCrossing(pose:Pose){
   }))
   return (ledge:Obstacle,take:Take,x:number,y:number,z:number,yaw:number,speed=0,airborne=false)=>{
     const vault=ledge.kind==='vault'
-    const leftHandVault=take.clip.name==='speedVaultLeft'
+    const ev=take.events
+    const leftHandVault=ev.handSide==='left'
     const origin={x,y,z,yaw},[nx,,nz]=ledge.normal,[ex,top,ez]=ledge.edge
     const facing=yaw+wrap(Math.atan2(-nx,-nz)-yaw)
     const distance=vault?.82:.79
-    // Mid-air clamber starts at frame 10 of chestClamber (lowest hang point, arms reaching up)
+    // Mid-air clamber starts at the clip's airStart frame (lowest hang point, arms reaching up)
     // and maps the climb monotonically from a true overhead hang below the lip to ledge.height.
-    const startFrame=airborne?(vault?14:10):0
-    const floorUnder=sampleRootGround(x,z,y).height
+    const startFrame=airborne?(ev.airStart??(vault?14:10)):0
+    const floorUnder=world.sampleGround(x,z,y).height
     const hangStartY=airborne&&!vault?Math.min(origin.y,Math.max(floorUnder+.02,top-1.50)):origin.y
     function path(frame:number){
       const [,rise,travel]=take.bound.rootMotion('root',startFrame*dt,frame*dt).translation
       return {x:origin.x+travel*Math.sin(origin.yaw),y:origin.y+rise,z:origin.z+travel*Math.cos(origin.yaw),yaw:origin.yaw}
     }
     // Finish steering before loading the palm, then keep the lip fixed.
-    const plant=vault?20:14
+    const plant=ev.plant??(vault?20:14)
+    const touchdownFrame=ev.touchdown??46
     // When already against the wall, make room for the knees on the
     // loading step, before the free shoe swings past the near corner.
     const gap=(x-ex)*nx+(z-ez)*nz
-    const approach=airborne?(vault?plant:startFrame+8):MathUtils.lerp(10,plant,MathUtils.smoothstep(gap,capsuleRadius,distance))
+    const approach=airborne?(vault?plant:startFrame+8):MathUtils.lerp(10,plant,MathUtils.smoothstep(gap,world.capsuleRadius,distance))
     const entry=path(approach)
     const gripDist=airborne&&!vault?.48:distance
     const offset=Math.hypot(entry.x-x,entry.z-z)-gripDist
     const align=createMotionWarp(startFrame,approach,entry,{x:ex-nx*offset,y:entry.y,z:ez-nz*offset,yaw:facing})
 
     // Preserve incoming momentum smoothly through the entire vault:
-    // - Unhurried athletic air arc (1.0x-1.24x) carrying extra distance while airborne (22..46)
-    // - Springy speed-matched landing stride (up to 1.88x on sprint) from frame 45 onward so
-    //   horizontal velocity never drops at touchdown before blending into locomotion.
+    // - Unhurried athletic air arc (1.0x-1.24x) carrying extra distance while airborne
+    // - Springy speed-matched landing stride (up to 1.88x on sprint) around touchdown so
+    //   horizontal velocity never drops before blending into locomotion.
     const vaultEntrySpeed=vault?Math.max(3.2,speed*.96):0
     const vaultRate=vault?MathUtils.clamp(1+(vaultEntrySpeed-3.0)*.065,1.0,1.24):1
     const vaultExitRate=vault?MathUtils.clamp(vaultEntrySpeed/3.35,1.0,1.88):1
-    const baseClear=ledge.depth+capsuleRadius+.85
-    let clearance=ledge.depth+capsuleRadius+.35
+    const baseClear=ledge.depth+world.capsuleRadius+.85
+    let clearance=ledge.depth+world.capsuleRadius+.35
     if(vault){
       const extraCarry=MathUtils.clamp((vaultEntrySpeed-2.4)*.32,0,1.35)
       const maxClear=baseClear+extraCarry
@@ -183,7 +182,7 @@ export function createCrossing(pose:Pose){
         clearance=c
       }
     }
-    const settle=vault?createMotionWarp(22,46,align(46,path(46)),
+    const settle=vault?createMotionWarp(plant+2,touchdownFrame,align(touchdownFrame,path(touchdownFrame)),
       {x:ex-nx*clearance,y:ledge.landY,z:ez-nz*clearance,yaw:facing}):undefined
     // Smoothly warp clamber vertical climb so any ledge height (0.72..1.95 m)
     // lands exactly on the target surface instead of floating or sinking.
@@ -262,7 +261,7 @@ export function createCrossing(pose:Pose){
         if(vault&&(leftHandVault?s===-1:s===1))continue
         // Release the right palm early as the right knee rises past the lip,
         // keeping the left hand supporting the mantle until the hips drive up.
-        const contact=plant+(s===1?-1:0),release=vault?28:s===1?57:37
+        const contact=plant+(s===1?-1:0),release=vault?(ev.release??28):(s===1?(ev.leftRelease??57):(ev.rightRelease??37))
         const fade=vault||s===1?11:8
         const weight=MathUtils.smoothstep(tick,1,contact-2)*(1-MathUtils.smoothstep(tick,release,release+fade))
         if(!weight)continue
@@ -275,29 +274,16 @@ export function createCrossing(pose:Pose){
         const push=MathUtils.smoothstep(tick,release-1,release+9)
         const clearance=.14*reach+(vault?.24:.14)*push
         const width=vault||s===1?.28:.342,depth=(vault?.163:.095)-reach*.32
-        const wrist=new Vector3(s*width,.047+clearance,depth-.07).applyQuaternion(new Quaternion(...prop.rotation)).add(new Vector3(...prop.position))
-        forwardKinematics(pose,armModel)
-        const upper=skeleton.index(side+'Shoulder'),mid=skeleton.index(side+'Elbow'),end=skeleton.index(side+'Wrist')
-        const a=position(pose,mid),b=position(pose,end)
-        const goal=wrist.sub(position(armModel,upper))
-        const flex=Math.acos(MathUtils.clamp((goal.lengthSq()-a.lengthSq()-b.lengthSq()-2*a.x*b.x)/(2*a.y*b.y),-.86,.997))
-        const elbow=new Quaternion().setFromAxisAngle(pitchAxis,-flex)
-        const axis=a.clone().add(b.applyQuaternion(elbow))
-        function plane(line:Vector3,hint:Vector3){
-          const z=line.clone().normalize(),x=hint.clone().cross(z).normalize()
-          return new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(x,z.clone().cross(x),z))
-        }
-        const pole=new Vector3(s*.54,-.27,-.55)
-        const shoulder=new Quaternion().fromArray(armModel.rotations,clavicle).invert()
-          .multiply(plane(goal,pole)).multiply(plane(axis,a).invert())
-        shoulder.toArray(pose.rotations,4*upper)
-        elbow.toArray(pose.rotations,4*mid)
+        const propRot=new Quaternion(...prop.rotation)
+        const wrist=new Vector3(s*width,.047+clearance,depth-.07).applyQuaternion(propRot).add(new Vector3(...prop.position))
+        solveArmReach(pose,side,wrist,propRot.clone().multiply(palm),[0,0,0],new Vector3(s*.54,-.27,-.55))
         // Roll onto the fingertips when the forearm approaches vertical.
         // The wrist stops at its own range, so shift the socket by the
         // remaining projected finger length instead of forcing more flexion.
         const socket={position:[s*width,.036+clearance,depth],rotation:palm.toArray(),palm:[0,-.07,0]} as const
         solve(pose,prop,socket,{limits:true,softZone:.01})
         forwardKinematics(pose,armModel)
+        const end=skeleton.index(side+'Wrist')
         const finger=new Vector3(0,-.165,0).applyQuaternion(joint.fromArray(armModel.rotations,4*end))
         const height=Math.max(.025,.017-finger.y*.60)+clearance
         solve(pose,prop,{position:[s*width-finger.x*.43,height,depth-finger.z*.43],rotation:palm.toArray()},
@@ -305,11 +291,11 @@ export function createCrossing(pose:Pose){
         blendPose(freeArm,pose,weight,pose)
       }
     }
-    return {vault,support,clearLip,
+    return {vault,touchdownFrame,support,clearLip,
       rate(frame:number){
         if(vault){
           const air=Math.max(vaultRate,frame<plant?approachRate*vaultRate:vaultRate)
-          return MathUtils.lerp(air,vaultExitRate,MathUtils.smoothstep(frame,43,49))
+          return MathUtils.lerp(air,vaultExitRate,MathUtils.smoothstep(frame,touchdownFrame-3,touchdownFrame+3))
         }
         return frame<plant?approachRate*clamberRate:clamberRate
       },
@@ -320,8 +306,8 @@ export function createCrossing(pose:Pose){
       }
       if(settle){
         const root=settle(frame,aligned)
-        // Keep the far heel off the cap until the extended flight clears the barrier and descends to frame 46.
-        root.y+=(.10+vaultLift)*MathUtils.smoothstep(frame,10,19)*(1-MathUtils.smoothstep(frame,32,45))
+        // Keep the far heel off the cap until the extended flight clears the barrier and descends to touchdown.
+        root.y+=(.10+vaultLift)*MathUtils.smoothstep(frame,10,19)*(1-MathUtils.smoothstep(frame,32,touchdownFrame-1))
         return root
       }
       const hit=MathUtils.smoothstep(frame,airborne?10:11,airborne?16:16)*(1-MathUtils.smoothstep(frame,20,33))

@@ -1,6 +1,16 @@
 import {MathUtils} from 'three'
-import {capsuleRadius,pedestal,resolveCapsule,sampleRootGround} from './course.ts'
+import type {Vec3} from '@bungine/renderer/animation'
 import {horizons} from './library.ts'
+
+export type Surface={height:number,normal:Vec3,kind?:'flat'|'slope'|'stairs'|'deck'}
+export type WorldQuery={
+  capsuleRadius:number
+  sampleGround(x:number,z:number,refY:number):Surface
+  sampleFoot(x:number,z:number,refY:number):Surface
+  resolveCapsule(x:number,y:number,z:number,radius:number,height:number):{x:number,z:number}
+  /** Optional hook for custom per-location capsule radius (e.g. demo table clearance). */
+  capsuleRadiusAt?(x:number,y:number,z:number,inputX:number,inputZ:number):number
+}
 
 export type MotorConfig={
   walkSpeed:number
@@ -87,7 +97,7 @@ function stepMotorModel(
  * Preserves within-stride lateral sway & root rotation on aligned straight loops so
  * planted shoes never slip sideways, while honoring requested speed (including partial input).
  */
-export function createMotor(initial?:Partial<MotorConfig>){
+export function createMotor(world:WorldQuery,initial?:Partial<MotorConfig>){
   const config:MotorConfig={...defaultMotorConfig,...initial}
   let x=0,y=0,z=0,yaw=0,vx=0,vy=0,vz=0,speed=0,turnRate=0
   let backward=false,aimSprint=false,goalSpeed=0,travelYaw=0,facingYaw=0,turnError=0,reversing=false
@@ -95,15 +105,10 @@ export function createMotor(initial?:Partial<MotorConfig>){
 
   function reset(startX=0,startZ=0,heading=0){
     x=startX;z=startZ;yaw=heading
-    y=sampleRootGround(x,z,Infinity).height
+    y=world.sampleGround(x,z,Infinity).height
     vx=vy=vz=speed=turnRate=goalSpeed=turnError=lastGoal=grade=0
     travelYaw=facingYaw=lastTravel=heading
     backward=aimSprint=reversing=false
-  }
-
-  function applyImpulse(ix:number,iy:number,iz:number){
-    vx+=ix;vy+=iy;vz+=iz
-    speed=Math.hypot(vx,vz)
   }
 
   /** Explicit handoff when a root-motion action (vault, clamber, dash-slash) drives the capsule. */
@@ -114,18 +119,32 @@ export function createMotor(initial?:Partial<MotorConfig>){
   }
 
   function resolveGround(nx:number,nz:number,inputX:number,inputZ:number,crouch:boolean){
-    const nearTable=Math.abs(x-pedestal.x)<pedestal.width/2+1&&
-      Math.abs(z-pedestal.z-pedestal.depth/2)<pedestal.depth/2+1
-    let radius=capsuleRadius
-    if(nearTable){
-      const px=x-MathUtils.clamp(x,pedestal.x-pedestal.width/2,pedestal.x+pedestal.width/2)
-      const pz=z-MathUtils.clamp(z,pedestal.z,pedestal.z+pedestal.depth)
-      const away=px*inputX+pz*inputZ>0
-      radius=away?Math.min(.70,Math.hypot(px,pz)+.027):.40
-    }
-    const next=resolveCapsule(nx,y,nz,radius,crouch?1.25:1.78)
-    const floor=sampleRootGround(next.x,next.z,y).height
+    const radius=world.capsuleRadiusAt?world.capsuleRadiusAt(x,y,z,inputX,inputZ):world.capsuleRadius
+    const next=world.resolveCapsule(nx,y,nz,radius,crouch?1.25:1.78)
+    const floor=world.sampleGround(next.x,next.z,y).height
     return {x:next.x,z:next.z,floor}
+  }
+
+  /** Integrate one airborne/landing physics tick using the injected WorldQuery. */
+  function stepAir(dt:number,inFlight:boolean){
+    const next=world.resolveCapsule(x+vx*dt,y,z+vz*dt,world.capsuleRadius,1.78)
+    let nx=next.x,nz=next.z,ny=y,nvy=vy
+    const floor=world.sampleGround(nx,nz,ny).height
+    let landed=false,impactSpeed=0,fellOff=false
+    if(inFlight){
+      ny+=dt*(nvy-.5*config.gravity*dt)
+      nvy-=config.gravity*dt
+      if(ny<=floor+.003&&nvy<0){
+        landed=true
+        impactSpeed=-nvy
+        ny=floor;nvy=0
+      }
+    }else if(ny-floor>.09){
+      fellOff=true
+    }else{
+      ny=floor
+    }
+    return {nx,nz,ny,nvy,floor,landed,impactSpeed,fellOff}
   }
 
   /** Compute desired speeds, facing and turn errors from game intent before motion matching. */
@@ -241,10 +260,10 @@ export function createMotor(initial?:Partial<MotorConfig>){
   }
 
   /** Analytical trajectory forecast using the exact same stepMotorModel as stepGround. */
-  function forecast(r:number,aiming:boolean){
-    // Cap query speed to SOMA's native hub_fast envelope (4.8 m/s); playRate scales above that.
-    const queryGoal=Math.min(goalSpeed,4.8)
-    const scale=speed>4.8?4.8/speed:1
+  function forecast(r:number,aiming:boolean,maxHubSpeed=4.8){
+    // Cap query speed to the library's native top hub speed; playRate scales above that.
+    const queryGoal=Math.min(goalSpeed,maxHubSpeed)
+    const scale=speed>maxHubSpeed?maxHubSpeed/speed:1
     let svx=vx*scale,svz=vz*scale,syaw=yaw,sturn=turnRate
     const c=Math.cos(yaw),s=Math.sin(yaw)
     const stepDt=.05
@@ -258,7 +277,7 @@ export function createMotor(initial?:Partial<MotorConfig>){
         px+=svx*h;pz+=svz*h
         simT+=h
       }
-      height=sampleRootGround(x+px,z+pz,height).height
+      height=world.sampleGround(x+px,z+pz,height).height
       const climb=aiming&&queryGoal>1.5?.18:.24
       const rise=Math.min(height-y,climb*Math.hypot(px,pz))
       const relTurn=wrap(syaw-yaw)
@@ -268,7 +287,7 @@ export function createMotor(initial?:Partial<MotorConfig>){
 
   reset()
   return {
-    config,reset,prepare,stepGround,forecast,applyImpulse,override,resolveGround,
+    config,reset,prepare,stepGround,stepAir,forecast,override,resolveGround,
     get x(){return x},get y(){return y},get z(){return z},
     get yaw(){return yaw},set yaw(v:number){yaw=v},
     get vx(){return vx},set vx(v:number){vx=v},
