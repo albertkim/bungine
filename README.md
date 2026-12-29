@@ -40,7 +40,7 @@ Press 4 for unarmed, 5 for katana or 6 for carbine. Press E near the pedestal to
 
 Jump height and footwork depend on takeoff speed. Jump from a standstill for a two-foot tuck, walk or run for a stride leap, or sprint for a longer jump with a mid-air leg exchange. Dropping from a high deck brings both feet under the body for a deeper landing.
 
-The example pairs hand-authored traversal, combat and strafe clips with athletic locomotion generated offline with [NVIDIA MotionBricks SOMA](https://huggingface.co/nvidia/MotionBricks/blob/main/soma/README.md). On Node 24+, run `npm run cook:motion` to retarget the saved motion for each rig and shoe, rebuild both clip packs in `public/locomotion/` and inspect the decoded clips. Only generating new source motion requires the model.
+The example layers hand-authored weapon poses over forward and backward gaits from [NVIDIA MotionBricks SOMA](https://huggingface.co/nvidia/MotionBricks/blob/main/soma/README.md). When aiming, the legs turn toward travel while the chest and weapon track the camera. Traversal, pickups and the katana slash use authored clips. On Node 24+, run `npm run cook:motion` to retarget the saved motion for each rig and shoe, rebuild both clip packs in `public/locomotion/` and inspect the decoded clips. Only generating new source motion requires the model.
 
 Run `npm run build` then `npm run preview` to preview the scenes in production mode. The build includes the Grasslands and Forest assets from `public/nature/`. The scene manifests identify the [Poly Haven CC0](https://polyhaven.com/license) scans. The renderer package excludes the labs and sample assets.
 

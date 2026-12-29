@@ -94,8 +94,8 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
   const spine=new Quaternion(),chest=new Quaternion(),mid=new Quaternion()
   let weapon:Weapon|'unarmed'='unarmed',lastWeapon:Weapon='katana'
   let pickup:{id:Weapon,tick:number}|undefined
-  let aiming=false,aimYaw=0,aimPitch=0,warp=0,turning=false
-  let recoil=Infinity,upperWeight=0,shoulder=0
+  let aiming=false,aimingLastTick=false,aimYaw=0,aimPitch=0,warp=0,turning=false,stanceYaw=0
+  let recoil=Infinity,upperWeight=0,shoulder=0,offset=0
   let upperTake:Bound|undefined
 
   function equip(id:typeof weapon){
@@ -110,8 +110,9 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
   }
 
   function command(input:MoveInput){
+    aimingLastTick=aiming
     aiming=!!input.aim
-    aimYaw=input.facingYaw??yaw
+    aimYaw=input.facingYaw??(aiming&&aimingLastTick?aimYaw:yaw)
     aimPitch=clamp(input.pitch??0,35*degree)
     recoil++
     if(input.equip){
@@ -140,8 +141,9 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
   function distributeTwist(){
     spine.fromArray(pose.rotations,spineIndex)
     chest.fromArray(pose.rotations,chestIndex).premultiply(spine)
+    // The spine can take 0.52 rad and the chest 0.61 rad.
     const angle=wrap(2*Math.atan2(spine.y,spine.w))
-    mid.setFromAxisAngle(up,-.49*angle).multiply(spine)
+    mid.setFromAxisAngle(up,-.54*angle).multiply(spine)
     mid.toArray(pose.rotations,spineIndex)
     chest.premultiply(mid.invert()).toArray(pose.rotations,chestIndex)
   }
@@ -163,7 +165,7 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
       upperBlend.update(pose,seconds,upper)
       upperWeight=active?Math.max(0,upperWeight-seconds/.14):0
       if(upperWeight)layer(pose,upper,{weight:upperWeight,mask:upperBodyMask,space:'model',curves:false},pose)
-      shoulder=0
+      shoulder=offset=0
       return
     }
     next.bound.sample(pickup&&reaching?pickup.tick*dt:0,over)
@@ -173,7 +175,8 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     }
     upperBlend.update(over,seconds,upper)
     upperWeight=Math.min(1,upperWeight+seconds*12)
-    const offset=aiming&&!pickup?wrap(aimYaw-yaw):0
+    // Ease out of a sideways guard without snapping the stock to the hips.
+    offset=aiming&&!pickup?wrap(aimYaw-yaw):offset*Math.exp(-seconds*19)
     adjustment.setFromAxisAngle(up,offset).toArray(upper.rotations,0)
     layer(pose,upper,{weight:upperWeight,mask:upperBodyMask,space:'model',curves:false},pose)
 
@@ -237,7 +240,6 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
 
   function sample(){
     take.bound.sample(tick*dt,target,{loop:take.loop,inPlace:'root'})
-    if(take.family==='strafe')adjustment.setFromAxisAngle(up,warp).toArray(target.rotations,0)
     return target
   }
   function update(seconds:number,angle:number,spin:number){
@@ -267,9 +269,10 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     // straight and lowers the pelvis before contact.
     const groundY=inFlight&&groundingWeight?sampleRootGround(x,z,y).height:y
     // A new side step must not inherit a world anchor from the old stance.
-    const changing=(take.family==='strafe'||take===ready)&&age<=9
-    const lockScale=changing?0:responsiveness?MathUtils.clamp(1-responsiveness*(.32+.65*MathUtils.smoothstep(Math.abs(steer),1.2,6)),.08,1):1
-    ground.update(pose,x,groundY,z,yaw,seconds,groundingWeight,stride,take.grade,lockScale)
+    const aimingOnFoot=aiming&&take!==slash&&take.family!=='traversal'
+    const lockScale=aimingOnFoot?Number(age>9):MathUtils.clamp(1-responsiveness*(.32+.65*MathUtils.smoothstep(Math.abs(steer),1.2,6)),.08,1)
+    ground.update(pose,x,groundY,z,yaw,seconds,groundingWeight,
+      {stride,grade:take.grade,lockScale,vx,vz,warp,aiming:aimingOnFoot})
   }
   function reset(startX=0,startZ=0,heading=0){
     take=idle
@@ -278,9 +281,10 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     y=sampleRootGround(x,z,Infinity).height
     groundingWeight=stride=1
     inFlight=false;obstacle=undefined;impact=0
-    moving=turning=aiming=false
+    moving=turning=aiming=aimingLastTick=false
+    stanceYaw=yaw
     weapon='unarmed';lastWeapon='katana';pickup=upperTake=undefined
-    aimPitch=upperWeight=shoulder=warp=0;aimYaw=yaw;recoil=Infinity
+    aimPitch=upperWeight=shoulder=offset=warp=0;aimYaw=yaw;recoil=Infinity
     upperBlend.reset()
     ground.reset()
     blend.reset()
@@ -613,41 +617,72 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     return match(pace[input.gait]*strength,angle,t=>t.loop&&t.family===input.gait)
   }
 
-  // Stage 1. A diagonal is a side step rotated as a unit at the ground
-  // frame. Both knee planes, shoe headings and contact curves follow it.
+  // In aim the root follows the gait, leaving the chest free to face the
+  // camera. Hold the current hemisphere through the 78°–102° overlap.
   function tactical(input:MoveInput,strength:number,desired:number){
     const error=wrap(aimYaw-yaw)
-    const sector=Math.round(wrap(desired-aimYaw)/(Math.PI/4))
-    const side=Math.abs(sector)>0&&Math.abs(sector)<4
+    const angle=wrap(desired-aimYaw)
     const gait=input.gait==='walk'?'walk':'run'
-    const step=side?sector>0?'StrafeLeft':'StrafeRight':sector?'Back':'Forward'
-    const direction=side?(sector-Math.sign(sector)*2)*Math.PI/4:0
-    const startTurn=!strength&&!turning&&Math.abs(error)>50*degree
-    const next=strength?required(gait+step):startTurn?required(error>0?'turnLeft90':'turnRight90'):
-      turning&&tick<96?take:ready
-    const nextWarp=strength?direction:0
-    if(next!==take||warp!==nextWarp||startTurn){
-      // Launch laterally from the gathered phase, so the leading leg opens first.
-      const start=startTurn?16:strength&&side&&sector>0?next.ticks/2:0
-      const time=next.family==='strafe'&&take.family==='strafe'?walkPhase(next).time:start*dt
+    const side=Math.abs(angle)
+    const backward=side>102*degree||side>=78*degree&&
+      (Math.abs(error)>15*degree?angle*error>0:take.family==='strafe')
+    const direction=backward?wrap(angle-Math.PI):angle
+    const limit=48*degree
+    const facing=clamp(direction,limit)
+    const surface=sampleRootGround(x,z,y)
+    const [nx,,nz]=surface.normal
+    const incline=-(nx*Math.sin(desired)+nz*Math.cos(desired))
+    const ramp=gait==='walk'&&side<78*degree&&Math.abs(incline)>(surface.kind==='stairs'?.04:.16)
+    if(moving||!aimingLastTick)stanceYaw=yaw
+    const startTurn=!strength&&!turning&&Math.abs(wrap(aimYaw-stanceYaw))>50*degree
+    const next=strength?required(backward?gait+'Back':ramp?incline>0?'walkUp':'walkDown':gait):
+      startTurn?required(error>0?'turnLeft90':'turnRight90'):turning&&tick<96?take:idle
+    if(next!==take||startTurn){
+      // Preserve the supporting leg on gait, slope and hemisphere changes.
+      let phase=0
+      if(next.strikes.length){
+        if(take.loop&&take.strikes.length)phase=Math.round(walkPhase(next).time/dt)
+        else{
+          // Start with the opposite foot under the body, so the leading
+          // leg opens into travel instead of dragging across the stance.
+          const foot=angle>0?1:0
+          const j=next.strikes.findIndex(hit=>hit.foot===foot)
+          const from=next.strikes[j].tick,to=next.strikes[(j+1)%next.strikes.length].tick
+          phase=Math.round(from+.4*((to-from+next.ticks)%next.ticks))%next.ticks
+        }
+      }
       take=next
       turning=take.family==='turn'
-      tick=Math.round(time/dt)
+      tick=startTurn?16:phase
       age=0
-      warp=nextWarp
       blend.transition(sample(),.15)
     }
-    // Play the two loaded steps of the SOMA turn and omit the idle tail.
-    // A faster camera pan can consume the remaining twist reserve first.
-    const turn=turning?heading(take.bound.rootMotion('root',tick*dt,(tick+2)*dt).rotation):0
-    yaw+=strength?error:error-clamp(error-turn,51*degree)
-    tick+=turning?2:1
-    if(take===ready||take.loop&&tick>=take.ticks)tick=0
-    speed=take.speed*strength
+    const frames=turning?2:1
+    const delta=take.bound.rootMotion('root',tick*dt,(tick+frames)*dt,take.loop)
+    // Keep a fixed idle reference so a slow pan can cross the 50° turn
+    // threshold even when the moving root has used its twist allowance.
+    const turn=turning?heading(delta.rotation):0
+    if(!aimingLastTick||!strength)turnRate=0
+    if(strength)turnRate+=(clamp((error+facing)*11,4.8)-turnRate)*.48
+    yaw+=error-clamp(error-(strength?turnRate*dt:turn),limit)
+    if(turning)stanceYaw=yaw
+    const residual=strength?direction-facing:0
+    warp+=(residual-warp)*.26
+    if(Math.abs(warp)<.0001)warp=0
+    tick+=frames
+    if(take.loop&&tick>=take.ticks)tick=0
+    const goal=strength*Math.hypot(delta.translation[0],delta.translation[2])/dt
+    speed=strength?speed+clamp(goal-speed,dt*MathUtils.lerp(12,36,responsiveness)):0
     lastHeading=desired
     lastGait=input.gait
     moving=!!strength
     return desired
+  }
+
+  function exitAim(input:MoveInput,strength:number){
+    const next=strength?required(input.gait):idle
+    if(take===next)return
+    return next.strikes.length&&take.loop&&take.strikes.length?walkPhase(next):{name:next.clip.name,time:0}
   }
 
   function combatStep(input:MoveInput,strength:number,desired:number){
@@ -669,7 +704,9 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
       tick++
     }else travel=tactical(input,strength,desired)
     const stairs=sampleRootGround(x,z,y).kind==='stairs'
-    stride+=((stairs&&speed>1.3?.64:1)-stride)*.22
+    const across=MathUtils.smoothstep(Math.abs(warp),0,42*degree)
+    const scale=Math.min(stairs&&speed>1.3?.64:1,1-.43*across)
+    stride+=(scale-stride)*.3
     vx=Math.sin(travel)*speed*stride
     vz=Math.cos(travel)*speed*stride
     const next=resolveCapsule(x+vx*dt,y,z+vz*dt,capsuleRadius,1.78)
@@ -682,7 +719,7 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     x=next.x;y=floor;z=next.z
     groundingWeight=Math.min(1,groundingWeight+12*dt)
     age++
-    slopeLean=bank=look=steer=turnRate=lateral=0
+    slopeLean=bank=look=steer=lateral=0
     update(dt,0,0)
   }
 
@@ -706,7 +743,7 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
       advance(input,strength,desired)
       return {}
     }
-    const exiting=take===slash||take.family==='strafe'||take===ready||turning
+    const exiting=take===slash||(aimingLastTick&&!leaving)
     if(aiming||weapon==='katana'&&input.fire&&!pickup&&!leaving){
       obstacle=undefined
       vy=impact=0
@@ -715,8 +752,9 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     }
     turning=false
     warp=0
+    if(exiting)turnRate=0
     turnRate+=.22*((Math.abs(change)<.12?change/dt:0)-turnRate)
-    const cut=shared?shared.cut:exiting?{name:strength?input.gait:'idle',time:0}:leaving?resume(input,strength,angle):decide(input,strength,angle,change)
+    const cut=shared?shared.cut:exiting?exitAim(input,strength):leaving?resume(input,strength,angle):decide(input,strength,angle,change)
     if(cut){
       obstacle=undefined
       vy=impact=0
@@ -842,7 +880,7 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
     const release={offset:new Vector3(),turn:new Quaternion(),bend:new Quaternion(),weight:0}
     const support={hip:new Vector3().toArray(),target:new Vector3().toArray(),weight:0,reach:length-softZone}
     return {hip,knee,ankle,tip,hinge,length,lock,forefoot,release,support,chain:[hip,knee,ankle] as const,
-      tilt:0,bank:0,grade:0,pivot:new Vector3(),onToe:false,
+      landing:false,tilt:0,bank:0,grade:0,pivot:new Vector3(),onToe:false,
       options:{pole:new Vector3().toArray(),orientation:new Quaternion().toArray(),limits:true}}
   })
   const supports=feet.map(f=>f.support)
@@ -886,12 +924,16 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
     return clearance(foot,end)
   }
 
-  function update(pose:Pose,x:number,y:number,z:number,yaw:number,seconds:number,weight:number,stride=1,grade=0,lockScale=1){
+  function update(pose:Pose,x:number,y:number,z:number,yaw:number,seconds:number,weight:number,
+    {stride,grade=0,lockScale,vx,vz,warp,aiming}:{
+      stride:number,grade?:number,lockScale:number,vx:number,vz:number,warp:number,aiming:boolean
+    }){
     if(!weight){reset();return}
     if(weight<1)copyPose(pose,ungrounded)
     forwardKinematics(pose,model)
     root.set(x,y,z)
     c=Math.cos(yaw);s=Math.sin(yaw)
+    const distance=Math.hypot(vx,vz)
     const flight=pose.curves.every(v=>v<.5)
     for(let i=0;i<feet.length;i++){
       const foot=feet[i]
@@ -901,6 +943,8 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
       mid.fromArray(model.translations,3*knee)
       end.fromArray(model.translations,3*ankle)
       orientation.fromArray(model.rotations,4*ankle)
+      // Steer the shoe partway with the stride, leaving room at the ankle stop.
+      if(warp)orientation.premultiply(q.setFromAxisAngle(up,warp*.28))
       const {x:angle,y:heading}=angles.setFromQuaternion(orientation,'YXZ')
       toeRotation.fromArray(pose.rotations,4*tip)
       const flex=-2*Math.atan(toeRotation.x/toeRotation.w)
@@ -916,13 +960,18 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
       const pivot=pitch<0?heelPoint:hinge
       roll.copy(pivot).applyAxisAngle(pitchAxis,pitch).sub(pivot).applyAxisAngle(up,heading)
       target.copy(end)
-      if(stride<.999)target.fromArray(warpStride(end.toArray(),start.toArray(),
-        {heading:0,yaw:0,maxYaw:0,scale:stride,scaleRange:[.5,1]}))
+      if(stride<.999||warp){
+        target.fromArray(warpStride(end.toArray(),start.toArray(),
+          {heading:0,yaw:warp,maxYaw:48*degree,scale:stride,scaleRange:[.5,1]}))
+        // Shift the two step lines apart as the stride turns across the hips.
+        target.x+=(i?-1:1)*.16*Math.abs(Math.sin(warp))
+      }
       point.copy(target).add(roll).applyAxisAngle(up,yaw).add(root).setY(y)
       origin.copy(start).applyAxisAngle(up,yaw).add(root).setY(y)
       const signal=!lockScale||!grade&&!lock.state.planted&&lift>.012?0:pose.curves[i]
+      foot.landing=!lock.state.planted&&signal>.5
       const {anchor,weight:lockWeight,swivelDelta,planted:active}=lock.update(point.toArray(),origin.toArray(),yaw+heading,
-        signal,seconds,[0,0,ball[2]])
+        aiming?signal>.5:signal,seconds,[0,0,ball[2]])
       const contact=active?lockWeight*lockScale:0
       support.weight=contact
       if(contact){
@@ -941,14 +990,17 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
         // On uphill slopes and stairs, peel the trailing heel onto the
         // toes much sooner so the back leg pushes off instead of dragging flat.
         const footGround=sampleFootSurface(x+c*planted.x+s*planted.z,z-s*planted.x+c*planted.z,y)
-        const uphill=Math.max(0,-(footGround.normal[0]*s+footGround.normal[2]*c))
+        const uphill=distance?Math.max(0,-(footGround.normal[0]*vx+footGround.normal[2]*vz)/distance):0
         const stairUp=footGround.kind==='stairs'&&uphill>.2
         const early=uphill*.12
-        const trail=stairUp
-          ?MathUtils.smoothstep(start.z-planted.z,.01,.16)
-          :grade?0:MathUtils.smoothstep(start.z-planted.z,toe[2]*stride-early,(toe[2]+ball[2])*stride-early)
+        localHip.copy(start).sub(planted).applyQuaternion(q.copy(rotation).invert())
+        const shoeYaw=yaw+heading+swivelDelta
+        const forward=vx*Math.sin(shoeYaw)+vz*Math.cos(shoeYaw)
+        // Behind the hip is a landing, not a push-off, during a backpedal.
+        const trail=forward<=.15||localHip.z<=0?0:stairUp
+          ?MathUtils.smoothstep(localHip.z,.01,.16)
+          :grade?0:MathUtils.smoothstep(localHip.z,toe[2]*stride-early,(toe[2]+ball[2])*stride-early)
         if(pitch>0||trail>0||swivel>0){
-          localHip.copy(start).sub(planted).applyQuaternion(q.copy(rotation).invert())
           const reach=start.distanceTo(end)
           arm.copy(hinge).negate()
           const push=stairUp?trail*.52:0
@@ -1028,6 +1080,26 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
       const pole=transportPole(support.hip,mid.toArray(),end.toArray(),support.target,[start.x,start.y,start.z+1])
       options.pole[0]=pole[0];options.pole[1]=pole[1];options.pole[2]=pole[2]
       orientation.toArray(options.orientation)
+    }
+    if(aiming){
+      // Keep the swing ankle on its own side of the support shoe. The
+      // pelvis sways over the stance foot, so it cannot be the midline.
+      const [left,right]=supports
+      const axis=v.set(1,0,0).applyQuaternion(q.fromArray(model.rotations,4*pelvis))
+      const delta=point.fromArray(left.target).sub(arm.fromArray(right.target))
+      const spread=Math.max(0,.09-delta.dot(axis),.07-delta.x)
+      if(spread){
+        const share=feet[0].landing?1:feet[1].landing?0:left.weight===right.weight?.5:left.weight>right.weight?0:1
+        for(const [i,foot] of feet.entries()){
+          const shift=spread*(share-i)
+          foot.support.target[0]+=shift
+          if(foot.landing){
+            const [ax,ay,az]=foot.lock.state.anchor
+            const heading=angles.setFromQuaternion(q.fromArray(foot.options.orientation),'YXZ').y
+            foot.lock.seed([ax+c*shift,ay,az-s*shift],yaw+heading)
+          }
+        }
+      }
     }
     const lower=pelvisOffset(supports,drop,seconds,{maxDrop:.38,response:65})
     drop=Math.min(lower,drop*Math.exp(-12*seconds))

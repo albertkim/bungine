@@ -24,6 +24,10 @@ const slopeBytes=readFileSync(new URL('slopes.json.gz',import.meta.url))
 const slopes:SomaSource=JSON.parse(gunzipSync(slopeBytes).toString())
 if(slopes.version!==3||slopes.names.length!==30||slopes.fps!==source.fps)throw Error('Expected 30-joint SOMA v3 slopes')
 const slopeSha256=createHash('sha256').update(slopeBytes).digest('hex')
+const strafeBytes=readFileSync(new URL('strafe.json.gz',import.meta.url))
+const strafe:SomaSource=JSON.parse(gunzipSync(strafeBytes).toString())
+if(strafe.version!==3||strafe.names.length!==30||strafe.fps!==source.fps)throw Error('Expected 30-joint SOMA v3 backpedals')
+const strafeSha256=createHash('sha256').update(strafeBytes).digest('hex')
 const positions=['pelvis','leftAnkle','rightAnkle','leftWrist','rightWrist']
 
 // Transitions use their destination gait, stops use the incoming gait.
@@ -120,13 +124,19 @@ const packs=(['male','female'] as const).map(kind=>{
       provenance:{sourceSha256:slopeSha256,model:slopes.model,profile:profileName}}
     return {clip,loop:true,metadata}
   })
+  const backpedals=Object.entries(strafe.takes).map(([name,take])=>{
+    const clip=clipFromPoses(skeleton,name,transfer(strafe,take),strafe.fps,{ground})
+    const metadata={...describe(name,take),family:'strafe' as const,
+      provenance:{sourceSha256:strafeSha256,model:strafe.model,profile:profileName}}
+    return {clip,loop:take.loop,metadata}
+  })
   // Keep constrained limbs in FP32. Snorm16 rounding can push a joint past its limit.
   const quantizeRotations=new Set(skeleton.names.filter(n=>!/(Ankle|Toe|Hip|Knee|Elbow|Shoulder|Wrist|Clavicle)$/.test(n)))
   const authored=[...traversal(rig),...authorCombat(rig,ground)]
-  const {pack,database,clips,size}=cookMotionPack(skeleton,[...entries,...ramps,...authored],{
+  const {pack,database,clips,size}=cookMotionPack(skeleton,[...entries,...ramps,...authored,...backpedals],{
     root:'root',positions,velocities:positions,curves:skeleton.curves,horizons:[.2,.4,.6],facing:true
   },{rate:source.fps,quantizeRotations,searchable:entry=>!['traversal','slope','combat','strafe'].includes(entry.metadata.family)})
-  const actions=authored.map(({metadata,loop},i)=>({clip:clips[entries.length+ramps.length+i],loop,family:metadata.family}))
+  const actions=clips.slice(entries.length+ramps.length,-backpedals.length)
   const decoded=clips.slice(0,entries.length).map(clip=>({clip,loop:source.takes[clip.name].loop}))
   const contacts=ground.feet
   const reports=auditClips({
@@ -152,18 +162,20 @@ const packs=(['male','female'] as const).map(kind=>{
       assertClipAudit(report,{violations:0,penetrationMm:0,driftMm:2,maxAirborneFrames:0,rejectDuplicates:true})
     }
   }
-  const strafes=actions.filter(({family})=>family==='strafe')
+  const strafes=clips.slice(-backpedals.length).map(clip=>({clip,loop:strafe.takes[clip.name].loop}))
   for(const fps of [30,60,120,240]){
-    const report=auditClips({skeleton,root:'root',contacts,fps},strafes)
-    assertClipAudit(report,{violations:0,penetrationMm:0,driftMm:2})
-    if(fps===60)console.log(kind,formatClipAudit(report))
+    const report=auditClips({skeleton,root:'root',contacts,fps,torso:{pelvis:'pelvis',neck:'neck'},
+      posture:{pelvis:'pelvis',knees:['leftKnee','rightKnee']}},strafes)
+    console.log(kind,fps,formatClipAudit(report))
+    assertClipAudit(report,{violations:0,penetrationMm:0,driftMm:2,rejectDuplicates:true})
+    assertClipAudit(report.filter(r=>!strafe.takes[r.name].allowAirborne),{maxAirborneFrames:0})
   }
   // A ledge and a ballistic arc have different support surfaces from
   // level locomotion. Audit decoded articulation on the full authoring grid.
   // Sample the actual clocks. Standing jump and drop end on an odd 60 Hz
   // tick, so fitting a rounded 30 Hz frame count would retime both takes.
   const animator=createAnimator(skeleton)
-  for(const {clip} of actions){
+  for(const clip of actions){
     const bound=animator.bind(clip)
     for(const fps of [30,60,120,240]){
       const count=Math.ceil(clip.duration*fps)

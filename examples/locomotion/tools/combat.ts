@@ -13,6 +13,7 @@ const sides=['left','right'] as const
 type Side=typeof sides[number]
 const rad=Math.PI/180
 const rotation=(x:number,y=0,z=0)=>new Quaternion().setFromEuler(new Euler(x*rad,y*rad,z*rad,'YXZ'))
+const stanceHeight=.975
 const fingers=['Index','Middle','Ring','Little']
 
 function frame({skeleton,heel,ball,toe,maxToeFlex}:Rig,f:number){
@@ -48,9 +49,9 @@ function frame({skeleton,heel,ball,toe,maxToeFlex}:Rig,f:number){
     pose.curves[side==='left'?0:1]=Number(plant)
   }
   function stance(){
-    body(0,.908,-.023)
-    foot('left',.238,0,.126,7,0,0,true)
-    foot('right',-.231,0,-.112,-13,0,0,true)
+    body(0,stanceHeight,-.023)
+    foot('left',.15,0,.075,7,0,0,true)
+    foot('right',-.15,0,-.075,-10,0,0,true)
   }
   return {pose,f,c,pumps,body,joint,hand,foot,stance}
 }
@@ -66,7 +67,7 @@ function carbine({c,pumps,stance,joint,hand,pose}:Frame,pitch:number){
   joint('head',c([0,-5,0],[4,-6,0],[10,-4.6,0],[14,-5,0]),0,2)
   joint('rightClavicle',0,6,c([0,-3,0],[2,-5,0],[8,-2.5,0],[12,-3,0]))
   joint('leftClavicle',0,-24,c([0,-4,0],[3,-2,0],[9,-4.3,0],[14,-4,0]))
-  const origin=new Vector3(0,pumps?1.01:.952,-.023)
+  const origin=new Vector3(0,stanceHeight+(pumps?.102:.044),-.023)
   const angle=rotation(c([0,0,-3],[2,-6,-2,.5],[7,1,0],[14,0,0]))
   const point=new Vector3(-.113,pumps?.31:.35,pumps?.302:.328).add(origin)
   point.z+=c([0,0,-.027],[2,-.047,-.019,.004],[8,.005,0],[14,0,0])
@@ -193,55 +194,9 @@ function slash({pose,f,c,body,joint,hand,foot}:Frame){
     c([0,0,0],[10,0,0],[15,24,0],[21,8,0],[25,18,0],[36,9,0],[40,0,0]),f<=13||f>=24&&f<=32||f>=39)
 }
 
-// One cycle has two independent contacts. A constant world-space stance
-// alternates with a fast recovery. Lateral steps open, then gather, never pass.
-// Keep the stance foot on its own side even at maximum running extension.
-function strafe({pose,f,pumps,body,foot,joint,hand}:Frame,length:number,run:boolean,sideways:number,back:boolean,speed:number){
-  const t=f*48/length
-  const c=(...keys:Key[])=>track(t,...keys)
-  const distance=speed*length/60
-  const dx=sideways*distance,dz=sideways?0:back?-distance:distance
-  pose.translations.set([dx*t/48,0,dz*t/48])
-  // Trainers reach their dorsiflexion stop on the long backward plant.
-  // Keep the pelvis higher at compression, then settle before full extension.
-  const height=!pumps&&run&&back
-    ?c([0,.915,-.005],[5,.894,0],[14,.909,.003],[21,.926,0],[24,.915,-.005],[29,.894,0],[38,.909,.003],[45,.926,0],[48,.915,-.005])
-    :run?c([0,.883,-.006],[5,.842,0],[14,.878,.007],[21,.909,0],[24,.883,-.006],[29,.845,0],[38,.882,.006],[45,.909,0],[48,.883,-.006])
-    :c([0,.888,-.003],[4,.877,0],[16,.914,0],[24,.888,-.003],[28,.875,0],[40,.912,0],[48,.888,-.003])
-  body(c([0,.004,.005],[10,.038,0],[22,.003,-.005],[34,-.036,0],[48,.004,.005]),height+(!pumps&&!run&&!sideways?.023:0),
-    c([0,-.023,.001],[9,-.013,0],[18,-.032,0],[31,-.015,0],[41,-.031,0],[48,-.023,.001]))
-  joint('pelvis',c([0,4,-.2],[6,3,0],[16,6,0],[29,3,0],[40,6,0],[48,4,-.2]),
-    c([0,-3,0],[12,0,.39],[24,3,0],[36,0,-.4],[48,-3,0]),
-    c([0,-1,.33],[8,2,0],[20,0,-.32],[32,-3,0],[43,-2,.21],[48,-1,.33]))
-  joint('spine',c([0,3,0],[11,6,0],[23,3,0],[35,5,0],[48,3,0]),c([0,2,.08],[3,2.4,0],[26,-2,0],[48,2,.08]))
-  joint('chest',c([0,3,-.12],[6,2,0],[17,4,0],[29,2,0],[41,4,0],[48,3,-.12]),c([0,4,.13],[5,4.3,0],[28,-4,0],[48,4,.13]))
-  joint('neck',c([0,-5,0],[12,-7,0],[24,-5,0],[36,-6,0],[48,-5,0]))
-  joint('head',c([0,-4,.1],[7,-3,0],[20,-5,0],[30,-3,0],[42,-5,0],[48,-4,.1]))
-  for(const [i,side] of sides.entries()){
-    const s=i?-1:1,u=(t+24*i)%48,k=(...keys:Key[])=>track(u,...keys)
-    const release=run?20:26
-    const travel=k([0,release/96,-1/48],[release,-release/96,-1/48,-.013],
-      [release+3,-release/96-.022,0],[run?34:37,.012,run?.029:.043],[45,release/96+.027,0],[48,release/96,-1/48])
-    const lift=run?k([0,0,-.015,0],[20,0,0,.008],[26,.068,.012],[32,.115,0],[40,.08,-.008],[48,0,-.015])
-      :k([0,0,-.008,0],[26,0,0,.005],[31,.036,.006],[36,.057,0],[43,.039,-.006],[48,0,-.008])
-    const width=sideways?(run?.293:.264):.157
-    const reach=t/48+travel
-    const pitch=k([0,0,0],[release,0,0],[release+6,back?-6:run?23:12,0],[43,back?10:-6,0],[48,0,0])
-    const curl=k([0,0,0],[release,0,0],[release+4,run?13:8,0],[41,-2,0],[48,0,0])
-    foot(side,s*width+dx*reach,lift,s*(sideways?.026:.012)+dz*reach,
-      s*k([0,9,0],[release,9,0],[release+8,14,0],[46,9,0]),pitch,curl,u<=release)
-    joint(side+'Clavicle',0,s*k([0,-7,-.2],[4,-8,0],[27,6,0],[48,-7,-.2]),-s*5)
-    joint(side+'Shoulder',k([0,8,.4],[5,10,0],[28,-30,0],[48,8,.4]),-s*10,s*14)
-    joint(side+'Elbow',k([0,-68,1],[7,-61,0],[30,-95,0],[48,-68,1]))
-    joint(side+'Wrist',k([0,4,0],[13,9,0],[33,-5,0],[48,4,0]),s*6,s*3)
-    hand(side,[0,33,0],[length*.36,45,0],[length*.85,33,0])
-  }
-}
-
 export function authorCombat(rig:Rig,ground:GroundConstraint){
   const {skeleton}=rig,{clearFloor}=bindGround(skeleton,ground)
-  function take(name:string,length:number,animate:(sample:Frame)=>void,gait:Take['gait']='idle',speed=0){
-    const loop=gait!=='idle'
+  function take(name:string,length:number,animate:(sample:Frame)=>void){
     const poses=Array.from({length:length*4+1},(_,i)=>{
       const sample=frame(rig,i/4)
       animate(sample)
@@ -251,21 +206,13 @@ export function authorCombat(rig:Rig,ground:GroundConstraint){
       return pose
     })
     const clip=clipFromPoses(skeleton,name,poses,240)
-    const metadata:Omit<Take,'clip'|'loop'>={family:loop?'strafe':'combat',gait,lead:1,angle:0,speed,offset:0}
-    return {clip,loop,metadata}
+    const metadata:Omit<Take,'clip'|'loop'>={family:'combat',gait:'idle',lead:1,angle:0,speed:0,offset:0}
+    return {clip,loop:false,metadata}
   }
-  const clips=[
+  return [
     take('combatReady',2,s=>guard(s,false)),take('katanaCarry',2,s=>guard(s,true)),
     take('katanaGuard',2,s=>guard(s,true,true)),take('tablePickup',33,pickup),take('katanaSlash',58,slash),
     take('carbineAimNeutral',2,s=>carbine(s,0)),take('carbineAimUp',2,s=>carbine(s,35)),
     take('carbineAimDown',2,s=>carbine(s,-35)),take('carbineRecoil',14,s=>carbine(s,0))
   ]
-  for(const gait of ['walk','run'] as const){
-    const run=gait==='run',length=run?32:48
-    for(const [suffix,side] of [['Forward',0],['Back',0],['StrafeLeft',1],['StrafeRight',-1]] as const){
-      const speed=side?(run?1.65:.9):run?2.4:1.2
-      clips.push(take(gait+suffix,length,s=>strafe(s,length,run,side,suffix==='Back',speed),gait,speed))
-    }
-  }
-  return clips
 }
