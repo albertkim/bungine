@@ -205,7 +205,7 @@ export function createMotor(initial?:Partial<MotorConfig>){
       const onArcLoop=root.loop&&root.committed&&!reversing&&goalSpeed>.15&&!stalled
       const onCut=!!root.cut&&!stalled
       const velAlpha=onAlignedLoop||onCut?0:onArcLoop?MathUtils.lerp(0,.45,r):stalled?Math.max(.25,r*r):r*r
-      const yawAlpha=onAlignedLoop?MathUtils.lerp(.15,.75,r):onCut?MathUtils.lerp(0,.12,r):r*r
+      const yawAlpha=onAlignedLoop?MathUtils.lerp(.15,.75,r):onCut?MathUtils.lerp(0,reversing?.14:.58,r):r*r
 
       nextVx=MathUtils.lerp(rootVx,m.vx,velAlpha)
       nextVz=MathUtils.lerp(rootVz,m.vz,velAlpha)

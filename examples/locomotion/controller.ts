@@ -190,7 +190,9 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
               const want180=Math.abs(angle)>2.25||reversal
               if(want180&&Math.abs(next.turnAngle)<2.4)return false
               if(!want180&&(Math.abs(next.turnAngle)>=2.4||next.turnAngle*turnSign<=0))return false
-              return t>=next.entryStart&&t<=next.entryEnd
+              // On higher Feel (Snappy), enter closer to the plant pivot to eliminate long straight run-in.
+              const minEntry=MathUtils.lerp(next.entryStart,Math.max(next.entryStart,next.entryEnd-.12),r)
+              return t>=minEntry&&t<=next.entryEnd+.08
             }
             case 'curve':{
               if(next.role==='arc'){

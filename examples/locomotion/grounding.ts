@@ -140,7 +140,7 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
       const side=i===0?1:-1
       // Seed the first footprint under the already pitched forefoot.
       // A descending toe landing may be far ahead of the flat heel.
-      const arriving=!lock.state.planted&&foot.lastPitch>0&&pose.curves[i]>.5
+      const arriving=!lock.state.planted&&distance>.15&&foot.lastPitch>0&&pose.curves[i]>.5
       if(arriving&&sampleFootSurface(x+c*target.x+s*target.z,z-s*target.x+c*target.z,y).height<y-.005){
         const bend=MathUtils.clamp(foot.lastFlex,0,foot.lastPitch)
         roll.copy(forefoot[1]).applyAxisAngle(pitchAxis,-bend).add(hinge)
@@ -161,7 +161,7 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
         // Let each foot find its new spot as the crouch settles. Allow real crossover
         // steps during lateral strafes instead of killing the lock at the centerline.
         const lowStance=pose.translations[3*pelvis+1]<skeleton.rest.translations[3*pelvis+1]-.16
-        const strideLimit=distance<.055?(lowStance?.025:.12):.34
+        const strideLimit=distance<.055?(lowStance?.06:.14):.34
         const localSideSpeed=Math.abs(vx*c-vz*s)
         const minLateral=localSideSpeed>.35?-.65:-.14
         if(lateral<minLateral||stretch>strideLimit||reach>.68)pose.curves[i]=0
@@ -213,7 +213,7 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
         // never dropping a fresh or mid-stance plant early into a sideways slide.
         const reach=start.distanceTo(planted)/length
         const trailing=planted.z<-.08
-        if(trailing)support.weight*=1-MathUtils.smoothstep(reach,.985,1.02)
+        if(distance>.2&&trailing)support.weight*=1-MathUtils.smoothstep(reach,.985,1.02)
         if(!support.weight){
           // Finish this roll before carrying the solved offset into swing.
           lock.reset()
@@ -264,9 +264,9 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
         angles.z=clamp(angles.z+foot.bank,.42)
         orientation.setFromEuler(angles)
       }
-      // Begin a toe-first landing only when stepping down onto a lower surface
-      // (stairs or downhill). Never force ballerina toe-pointing on flat ground.
-      if(!contact&&surface.height<y-.015&&surface.height>y-.45&&lift<.12){
+      // Begin a toe-first landing only when actively stepping down onto a lower surface
+      // (stairs or downhill). Never force toe-pointing while standing stationary.
+      if(!contact&&distance>.15&&surface.height<y-.015&&surface.height>y-.45&&lift<.12){
         rotation.setFromAxisAngle(up,angles.y)
         planted.copy(target)
         planted.y-=gap(planted,v.copy(toeTip).applyQuaternion(rotation))
