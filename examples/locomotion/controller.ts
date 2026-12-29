@@ -334,10 +334,10 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
   let obstacle:ReturnType<typeof crossing>|undefined
   let inFlight=false,impact=0
   function begin(ledge:Obstacle|null,fall:boolean,airCatch=false){
-    take=ledge?required(ledge.kind==='vault'?'speedVault':ledge.height-motor.y>1.25?'chestClamber':'waistClamber'):
+    take=ledge?required(ledge.kind==='vault'?'speedVault':airCatch||ledge.height-motor.y>1.25?'chestClamber':'waistClamber'):
       fall?heavy:motor.speed>=5?sprinting:motor.speed>=.8?running:light
     obstacle=ledge?crossing(ledge,take,motor.x,motor.y,motor.z,motor.yaw,motor.speed,airCatch):undefined
-    tick=airCatch&&ledge?14:fall?18:!ledge&&responsiveness?Math.round((take===light?10:5)*responsiveness):0
+    tick=airCatch&&ledge?(ledge.kind==='vault'?14:10):fall?18:!ledge&&responsiveness?Math.round((take===light?10:5)*responsiveness):0
     inFlight=fall
     motor.vy=0;impact=0
     const entry=sample()

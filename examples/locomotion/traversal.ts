@@ -34,9 +34,9 @@ export function probeLedge(
   const baseX=dirLen>.05?dirX/dirLen:Math.sin(yaw)
   const baseZ=dirLen>.05?dirZ/dirLen:Math.cos(yaw)
   const maxDist=airborne
-    ?MathUtils.clamp(1.25+speed*.14,1.25,1.9)
+    ?MathUtils.clamp(.68+speed*.04,.68,.92)
     :MathUtils.clamp(2.15+speed*.32,2.15,3.8)
-  const minH=airborne?.32:.72
+  const minH=airborne?.58:.72
   const maxH=airborne?1.75:1.95
   const floorHere=sampleRootGround(x,z,y).height
   const step=.06
@@ -141,9 +141,11 @@ export function createCrossing(pose:Pose){
     const origin={x,y,z,yaw},[nx,,nz]=ledge.normal,[ex,top,ez]=ledge.edge
     const facing=yaw+wrap(Math.atan2(-nx,-nz)-yaw)
     const distance=vault?.82:.79
-    // Mid-air clamber starts directly at the palm grip frame (14) instead of replaying
-    // the ground jump-load (0..13), cutting catch time and snapping hands straight to the lip.
-    const startFrame=airborne?14:0
+    // Mid-air clamber starts at frame 10 of chestClamber (lowest hang point, arms reaching up)
+    // and maps the climb monotonically from a true overhead hang below the lip to ledge.height.
+    const startFrame=airborne?(vault?14:10):0
+    const floorUnder=sampleRootGround(x,z,y).height
+    const hangStartY=airborne&&!vault?Math.min(origin.y,Math.max(floorUnder+.02,top-1.50)):origin.y
     function path(frame:number){
       const [,rise,travel]=take.bound.rootMotion('root',startFrame*dt,frame*dt).translation
       return {x:origin.x+travel*Math.sin(origin.yaw),y:origin.y+rise,z:origin.z+travel*Math.cos(origin.yaw),yaw:origin.yaw}
@@ -153,9 +155,9 @@ export function createCrossing(pose:Pose){
     // When already against the wall, make room for the knees on the
     // loading step, before the free shoe swings past the near corner.
     const gap=(x-ex)*nx+(z-ez)*nz
-    const approach=airborne?(vault?plant:startFrame+6):MathUtils.lerp(10,plant,MathUtils.smoothstep(gap,capsuleRadius,distance))
+    const approach=airborne?(vault?plant:startFrame+8):MathUtils.lerp(10,plant,MathUtils.smoothstep(gap,capsuleRadius,distance))
     const entry=path(approach)
-    const gripDist=airborne&&!vault?.42:distance
+    const gripDist=airborne&&!vault?.48:distance
     const offset=Math.hypot(entry.x-x,entry.z-z)-gripDist
     const align=createMotionWarp(startFrame,approach,entry,{x:ex-nx*offset,y:entry.y,z:ez-nz*offset,yaw:facing})
 
@@ -186,14 +188,56 @@ export function createCrossing(pose:Pose){
     const naturalApproach=extraGap>0?(extraGap/targetSpeed)/dt:0
     const approachRate=airborne?1:extraGap>.25?MathUtils.clamp(plant/(plant+naturalApproach*.65),.48,1):1
     const hopHeight=airborne?0:MathUtils.clamp(extraGap*.16,0,.32)
-    // Sweep the unloaded knee out around the lip before bringing the
-    // trailing foot up. Keep the supporting leg and hand sockets independent.
+    // Incoming-momentum wall-slam intensity: calm when standing/walking, punchy Uncharted-style
+    // wall impact + arm-catch dip + trailing-leg pendulum when running, sprinting, or catching mid-air.
+    const slam=vault?0:MathUtils.clamp((speed-.8)/4.2,0,1)
+    const catchSlam=airborne?Math.max(.65,slam):slam
+    const clamberRate=1+slam*.26
+    // Sweep the unloaded knee out around the lip before bringing the trailing foot up,
+    // and add momentum-scaled wall-impact crunch + trailing-leg pendulum swing on palm catch.
     function clearLip(tick:number,target:Pose){
       if(vault)return
-      const hip=4*skeleton.index('leftHip'),shoulder=4*skeleton.index('rightShoulder')
+      const lHip=4*skeleton.index('leftHip'),rHip=4*skeleton.index('rightHip')
+      const lKnee=4*skeleton.index('leftKnee'),rKnee=4*skeleton.index('rightKnee')
+      const shoulder=4*skeleton.index('rightShoulder')
+      const spine=4*skeleton.index('spine'),chest=4*skeleton.index('chest'),head=4*skeleton.index('head')
+      const hit=MathUtils.smoothstep(tick,airborne?10:11,airborne?16:16)*(1-MathUtils.smoothstep(tick,21,34))
+      if(airborne){
+        // Mid-air hanging catch: lower pelvis into a true overhead hang with knees tucked off
+        // the floor, then pull cleanly up into the mantle.
+        const hang=1-MathUtils.smoothstep(tick,16,34)
+        if(hang>.01){
+          const pelvis=3*skeleton.index('pelvis')+1
+          target.translations[pelvis]-=.30*hang
+          adjustment.setFromAxisAngle(pitchAxis,-.48*hang)
+          joint.fromArray(target.rotations,lHip).premultiply(adjustment).toArray(target.rotations,lHip)
+          joint.fromArray(target.rotations,rHip).premultiply(adjustment).toArray(target.rotations,rHip)
+          adjustment.setFromAxisAngle(pitchAxis,.98*hang)
+          joint.fromArray(target.rotations,lKnee).multiply(adjustment).toArray(target.rotations,lKnee)
+          joint.fromArray(target.rotations,rKnee).multiply(adjustment).toArray(target.rotations,rKnee)
+        }
+      }
+      if(hit>.001&&catchSlam>.05){
+        // Brief torso crunch & head nod as hands arrest forward momentum against the wall.
+        const crunch=(.07+.13*catchSlam)*hit
+        adjustment.setFromAxisAngle(pitchAxis,crunch*.55)
+        joint.fromArray(target.rotations,spine).multiply(adjustment).toArray(target.rotations,spine)
+        adjustment.setFromAxisAngle(pitchAxis,crunch*.45)
+        joint.fromArray(target.rotations,chest).multiply(adjustment).toArray(target.rotations,chest)
+        adjustment.setFromAxisAngle(pitchAxis,.10*catchSlam*hit)
+        joint.fromArray(target.rotations,head).multiply(adjustment).toArray(target.rotations,head)
+      }
+      // Trailing leg pendulums forward into the wall on impact, then kicks back to counterbalance the pull-up.
+      const swingFwd=-(.20+.32*catchSlam)*hit
+      const swingBack=(.14+.18*catchSlam)*MathUtils.smoothstep(tick,25,35)*(1-MathUtils.smoothstep(tick,39,50))
+      const legPitch=swingFwd+swingBack
+      if(Math.abs(legPitch)>.001){
+        adjustment.setFromAxisAngle(pitchAxis,legPitch)
+        joint.fromArray(target.rotations,lHip).premultiply(adjustment).toArray(target.rotations,lHip)
+      }
       const sweep=MathUtils.smoothstep(tick,48,60)*(1-MathUtils.smoothstep(tick,64,74))
       adjustment.setFromAxisAngle(up,.68*sweep)
-      joint.fromArray(target.rotations,hip).premultiply(adjustment).toArray(target.rotations,hip)
+      joint.fromArray(target.rotations,lHip).premultiply(adjustment).toArray(target.rotations,lHip)
       euler.setFromQuaternion(joint.fromArray(target.rotations,shoulder),'YXZ')
       if(euler.x>0){
         euler.x*=.48
@@ -253,7 +297,7 @@ export function createCrossing(pose:Pose){
       }
     }
     return {vault,support,clearLip,
-      rate(frame:number){return vault?Math.max(vaultRate,frame<plant?approachRate*vaultRate:vaultRate):frame<plant?approachRate:1},
+      rate(frame:number){return vault?Math.max(vaultRate,frame<plant?approachRate*vaultRate:vaultRate):frame<plant?approachRate*clamberRate:clamberRate},
       advance(frame:number){
       const aligned=align(frame,path(frame))
       if(hopHeight>0&&frame<plant){
@@ -265,11 +309,21 @@ export function createCrossing(pose:Pose){
         root.y+=(.075+vaultLift)*MathUtils.smoothstep(frame,10,18)*(1-MathUtils.smoothstep(frame,24,35))
         return root
       }
-      aligned.y+=deltaY*MathUtils.smoothstep(frame,airborne?startFrame:10,62)
-      // Leave room for the drive knee and shoe until both clear the wall.
-      const space=.10*MathUtils.smoothstep(frame,airborne?startFrame:10,19)*(1-MathUtils.smoothstep(frame,44,53))
-      aligned.x+=nx*space
-      aligned.z+=nz*space
+      const hit=MathUtils.smoothstep(frame,airborne?10:11,airborne?16:16)*(1-MathUtils.smoothstep(frame,20,33))
+      const dip=(.03+.055*catchSlam)*hit
+      if(airborne){
+        // Monotonic hang-to-top climb: starts cleanly at hangStartY below the lip and never overshoots ledge.height.
+        const u=MathUtils.clamp((aligned.y-origin.y)/Math.max(.1,clipRise),0,1)
+        aligned.y=MathUtils.lerp(hangStartY,ledge.height,u)-dip
+      }else{
+        aligned.y+=deltaY*MathUtils.smoothstep(frame,10,62)-dip
+      }
+      // Surge forward into the wall on grip from running/jump momentum without ever bouncing
+      // backward afterward (mid-air catches already align right at the wall face).
+      const surge=(airborne?.02+.04*catchSlam:.04+.10*catchSlam)*hit
+      const space=(airborne?.02:.06)*MathUtils.smoothstep(frame,28,38)*(1-MathUtils.smoothstep(frame,46,54))
+      aligned.x+=nx*(space-surge)
+      aligned.z+=nz*(space-surge)
       return aligned
     }}
   }
