@@ -28,7 +28,7 @@ def rotation(axis, angle):
     return Rotation.from_euler(axis, angle, degrees=True).as_matrix()
 
 
-def stance(rest, height, width, lean):
+def stance(rest, height, width, lean, guides):
     """A bent-knee target pose for the predictor. Feet remain on the floor."""
     _, pose = stand(rest, 0)
     q = pose[0]
@@ -50,16 +50,28 @@ def stance(rest, height, width, lean):
         for k, a, b in [(j, u, knee-hip), (j+1, v, ankle-knee)]:
             a, b = a/np.linalg.norm(a), b/np.linalg.norm(b)
             q[k] = Rotation.from_quat(np.r_[np.cross(a, b), 1+a@b]).as_matrix()
-        q[arm+1] = rotation('x', 3+side*8) @ rotation('z', -side*84)
-        q[arm+2:arm+6] = rotation('x', -55+side*8) @ rotation('z', -side*88)
+        q[arm] = q[3] @ q[arm]
+        q[arm+1] = rotation('x', 51+side*5) @ rotation('z', -side*73)
+        q[arm+2:arm+6] = rotation('x', -8+side*5) @ rotation('z', -side*83)
 
-    def cue(target, frame):
-        root, matrices = target
-        root[:, 1] += height-.975
-        matrices[:] = matrices @ q
-        return dict(height=height, width=width, lean=lean, ready=True)
-
-    return cue
+    def low(gait='idle', start=0, first=40):
+        def cue(target, frame):
+            root, matrices = target
+            root[:, 1] += height-.975
+            trace = dict(height=height, width=width, lean=lean, guide=gait)
+            body = np.broadcast_to(q, matrices.shape).copy()
+            if gait != 'idle':
+                index = first + frame-start
+                flex = 42 if gait == 'run' else 38
+                trace.update(first=index, elbowFlex=flex)
+                arms = guides[gait][1][index:index+4, 10:22]
+                body[:, 10:22] = rotation('x', lean) @ arms
+                for elbow in (12, 18):
+                    body[:, elbow:elbow+4] = rotation('x', -flex) @ body[:, elbow:elbow+4]
+            matrices[:] = matrices @ body
+            return trace
+        return cue
+    return low
 
 
 def settle(session):
@@ -70,20 +82,24 @@ def settle(session):
 
 
 def fit_stance(take, rest, *, crouch=False, transition=False, first=0):
-    """Re-solve the generated legs after correcting slow posture drift and crossed strides."""
+    """Fit arm carriage and re-solve the legs for posture drift and crossed strides."""
     root, q, contacts, _ = take['motion']
     joints = fk(root, q, rest)
     yaw = heading(joints)
     take['cleanup'] = dict(first=first)
     lift = np.zeros(len(root))
+    downhill = np.zeros(len(root))
     # A deep compression on a tactical climb also pulls the trailing leg
     # down. Keep the stride's local height trend, then refit to its footprints.
     for cmd in take['recipe']['commands']:
+        if cmd['grade'] < 0 and cmd['speed'] > TACTICAL_PACE:
+            downhill[cmd['first']:cmd['end']] = 1
         if cmd['speed'] == TACTICAL_PACE and cmd['grade'] > 0:
             a, b = cmd['first'], cmd['end']
             level = root[:, 1] - take['contact_options']['floor_y']
             lift[a:b] = np.maximum(0., gaussian_filter1d(level, 4)[a:b] - level[a:b])
     root[:, 1] += lift
+    lateral = np.c_[np.cos(yaw), np.zeros_like(yaw), -np.sin(yaw)]
     if crouch:
         # Keep vertical step detail while bringing the slow drift back to the cue.
         level = gaussian_filter1d(root[:, 1], 4)
@@ -97,7 +113,20 @@ def fit_stance(take, rest, *, crouch=False, transition=False, first=0):
             target = np.maximum(rad(2), pitch + weight*.74*(rad(LEAN)-pitch))
             q[:, j] = facing @ Rotation.from_euler('x', (target-pitch)[:, None]).as_matrix() @ local
 
-    lateral = np.c_[np.cos(yaw), np.zeros_like(yaw), -np.sin(yaw)]
+        # Recover the soft elbow bend lost when SOMA relaxes into the stance.
+        fold = Rotation.from_rotvec(rad(-8)*weight[:, None]*lateral).as_matrix()
+        for elbow in (12, 18):
+            q[:, elbow:elbow+4] = fold[:, None] @ q[:, elbow:elbow+4]
+    if downhill.any():
+        # Keep the downhill counterbalance forward, fading across the entry
+        # and exit strides without changing the predicted footfalls.
+        swing = gaussian_filter1d(downhill, 5)[:, None]*lateral
+        shoulder = Rotation.from_rotvec(rad(-6)*swing).as_matrix()
+        forearm = Rotation.from_rotvec(rad(-21)*swing).as_matrix()
+        for arm in (11, 17):
+            q[:, arm] = shoulder @ q[:, arm]
+            q[:, arm+1:arm+5] = forearm[:, None] @ q[:, arm+1:arm+5]
+
     feet = joints[:, 24]-joints[:, 28]
     gap = np.sum(feet*lateral, axis=1)
     # Shift a swing before it intersects its support leg, tapering through the neighbouring steps.
@@ -244,7 +273,7 @@ def standing(session, idle, trace):
 
 
 def crouching(session, idle, trace, guides):
-    low = stance(session.rest, CROUCH_HEIGHT, .15, LEAN)
+    low = stance(session.rest, CROUCH_HEIGHT, .15, LEAN, guides)
     takes = {}
     for suffix, pace, low_pace in [('', 0., 0.), ('Walk', 1.5, CROUCH_PACES[0]), ('Jog', 2.6, CROUCH_PACES[1])]:
         gait = 'run' if pace > 2 else 'walk' if pace else 'idle'
@@ -257,7 +286,7 @@ def crouching(session, idle, trace, guides):
             return dict(guide=gait, first=index)
 
         entry = DanceCard(session, idle, trace, 'crouch')
-        entry.drive(1.2, pace, cue=upright if pace else None).drive(1.6, low_pace, cue=low)
+        entry.drive(1.2, pace, cue=upright if pace else None).drive(1.6, low_pace, cue=low(gait))
         name = 'standToCrouch'+suffix
         takes[name] = entry.take()
         start = entry.frame-3
@@ -267,18 +296,21 @@ def crouching(session, idle, trace, guides):
             card = DanceCard(session, low_context, context, 'crouch')
 
         rise = DanceCard(session, low_context, context, 'standing')
-        rise.drive(.8, low_pace, cue=low).drive(1.8, pace, cue=upright, max_tokens=8)
+        rise.drive(.8, low_pace, cue=low(gait)).drive(1.8, pace, cue=upright, max_tokens=8)
         takes['crouchToStand'+suffix] = rise.take()
 
-    card.drive(2., 0., cue=low)
-    for speed in CROUCH_PACES:
+    card.drive(2., 0., cue=low())
+    for speed, gait in zip(CROUCH_PACES, ('walk', 'run')):
+        # Match the upright guide through level changes. On the compass use
+        # the settled run, past the wide launch swing.
+        first = 160 if gait == 'run' else 40
         for angle in range(0, 360, 45):
-            card.drive(1.9, speed, travel_yaw=rad(angle), cue=low, max_tokens=13 if speed == CROUCH_PACES[0] else 8)
-        card.drive(1., 0., cue=low)
+            card.drive(1.9, speed, travel_yaw=rad(angle), cue=low(gait, card.frame, first), max_tokens=8)
+        card.drive(1., 0., cue=low())
     for sign in (1, -1):
-        card.drive(2., 1.4, turn=sign*rad(120), cue=low)
-        card.drive(.8, 1.15, turn=-sign*rad(120), cue=low)
-        card.drive(1., 0., cue=low)
+        card.drive(2., 1.4, turn=sign*rad(120), cue=low('walk', card.frame))
+        card.drive(.8, 1.15, turn=-sign*rad(120), cue=low('walk', card.frame))
+        card.drive(1., 0., cue=low())
     takes['crouch'] = card.take()
     for name, take in takes.items():
         fit_stance(take, session.rest, crouch=True, transition=name != 'crouch')

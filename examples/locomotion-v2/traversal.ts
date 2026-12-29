@@ -112,7 +112,7 @@ export function createCrossing(pose:Pose){
       if(settle){
         const root=settle(frame,aligned)
         // Keep the far heel off the cap until the free foot has crossed.
-        root.y+=.045*MathUtils.smoothstep(frame,10,18)*(1-MathUtils.smoothstep(frame,24,35))
+        root.y+=.075*MathUtils.smoothstep(frame,10,18)*(1-MathUtils.smoothstep(frame,24,35))
         return root
       }
       // Leave room for the drive knee and shoe until both clear the wall.
