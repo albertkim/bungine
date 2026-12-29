@@ -95,12 +95,13 @@ function aim(pose:Pose, model:Pose, i:number, forward:Vec3, direction:Vec3, weig
 }
 
 /** Aim local +Z (or forward) at a model-space point. maxAngle is in radians. */
-export function lookAt(pose:Pose, bone:Bone, target:Vec3, {forward=[0,0,1],weight=1,maxAngle=Math.PI}:{
-  forward?:Vec3, weight?:number, maxAngle?:number
+export function lookAt(pose:Pose, bone:Bone, target:Vec3, {forward=[0,0,1],weight=1,maxAngle=Math.PI,scratch}:{
+  forward?:Vec3, weight?:number, maxAngle?:number, scratch?:Pose
 }={}):Pose {
   const i = index(pose.skeleton,bone)
   checkOutput(pose.skeleton,pose)
-  const model = forwardKinematics(pose)
+  if(scratch===pose)throw Error('Aim scratch must be distinct from the local pose')
+  const model = forwardKinematics(pose,scratch)
   const direction = addScaled(target,position(model,i),-1)
   if(dot(direction,direction)!==0) aim(pose,model,i,forward,direction,weight,maxAngle)
   return pose

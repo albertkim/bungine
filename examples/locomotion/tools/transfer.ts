@@ -11,11 +11,11 @@ const bones={
   root:'root',pelvis:'pelvis',spine:'spine',chest:'chest',neck:'neck',head:'head',left:limb('left'),right:limb('right')
 }
 
-export function profile({skeleton,heel,ball,toe,maxToeFlex}:ReturnType<typeof createRig>,kind:Kind){
+export function profile({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:ReturnType<typeof createRig>,kind:Kind){
   const pumps=kind==='female'
   const spec:SomaRigSpec={
     skeleton,bones,contactCurves:['leftPlant','rightPlant'],handAxis:[0,-1,0],clavicleDrop:.105,
-    footwear:{heel,ball,toe,maxToeFlex,...(pumps?{rollScale:.60,maxDorsiflexion:.085}:{rollScale:1,maxDorsiflexion:.43})}
+    footwear:{heel,ball,toe,maxToeFlex,maxDorsiflexion,rollScale:pumps?.60:1}
   }
   const shoe=pumps?'pumps':'trainers'
   const ground=somaGround(spec)

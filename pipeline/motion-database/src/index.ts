@@ -82,15 +82,20 @@ export function buildMotionDatabase(skeleton:Skeleton,schema:MotionSchema,source
 }
 
 /** Build signatures and search rows from the same decoded keys the player uses. */
-export function cookMotionPack(skeleton:Skeleton,entries:readonly (ClipEntry & MotionSource)[],schema:MotionSchema,
-  {rate=30,quantizeRotations,provenance}:ClipPackOptions & {rate?:number,provenance?:Readonly<Record<string,unknown>>}={}){
+export function cookMotionPack<T extends ClipEntry & MotionSource>(skeleton:Skeleton,entries:readonly T[],schema:MotionSchema,
+  {rate=30,quantizeRotations,provenance,searchable}:ClipPackOptions & {
+    rate?:number,provenance?:Readonly<Record<string,unknown>>,searchable?:(entry:T)=>boolean
+  }={}){
   const quantized=new Set(quantizeRotations??skeleton.names)
   if(schema.root!==undefined)quantized.delete(schema.root)
   const pack=buildClipPack(skeleton,entries.map(({clip,loop,metadata})=>({
     clip,metadata:{...metadata,loop,...(provenance&&{provenance})}
   })),{quantizeRotations:quantized})
   const clips=loadClipPack(pack,skeleton).map(entry=>entry.clip)
-  const sources=clips.map((clip,i)=>({clip,loop:entries[i].loop,travel:entries[i].travel}))
+  const sources:MotionSource[]=[]
+  entries.forEach((entry,i)=>{
+    if(!searchable||searchable(entry))sources.push({clip:clips[i],loop:entry.loop,travel:entry.travel})
+  })
   const database=buildMotionDatabase(skeleton,schema,sources,rate)
   const {size}=loadMotionDatabase(database,skeleton,clips)
   return {pack,database,clips,size}

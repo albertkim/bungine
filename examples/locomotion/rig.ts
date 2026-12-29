@@ -51,5 +51,6 @@ export function createRig(kind:Kind){
       add(side+finger+'Tip',base,{kind:'hinge',axis:[0,0,-sign],min:0,max:1.92},0,-.04)
     }
   }
-  return {skeleton:createSkeleton(bones,['leftPlant','rightPlant']),heel,ball,toe,maxToeFlex}
+  return {skeleton:createSkeleton(bones,['leftPlant','rightPlant']),heel,ball,toe,maxToeFlex,
+    maxDorsiflexion:pumps?.085:.43}
 }

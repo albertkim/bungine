@@ -29,6 +29,7 @@ section { gap:8px }
 time { margin-left:auto; white-space:nowrap }
 input { flex:1; min-width:0; margin:0 14px; cursor:pointer; accent-color:var(--accent) }
 #guide, #touch { margin-top:14px; gap:clamp(10px,2vw,32px); color:#43556a; flex-wrap:wrap; font-size:13px }
+#guide span { white-space:nowrap }
 kbd { border:1px solid var(--line); border-radius:4px; padding:2px 5px; background:white; color:#172c42 }
 p { position:fixed; inset:0; margin:auto; display:grid; place-items:center; padding:24px; background:#e2e9f1 }
 .capture { grid-template-rows:1fr }

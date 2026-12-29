@@ -12,7 +12,7 @@ export type ClipAuditOptions={
   skeleton:Skeleton,root:string,fps?:number,contacts:readonly ClipAuditContact[]
   torso?:{pelvis:string,neck:string}
   posture?:{pelvis:string,knees:readonly string[]}
-  floor?:number,plantBand?:number
+  floor?:number|((x:number,z:number)=>number),plantBand?:number
 }
 export type ClipAuditTake={clip:Clip,loop:boolean}
 export type ClipPeak={value:number,bone:string,frame:number}
@@ -40,6 +40,7 @@ function measure(p:ClipPeak,value:number,bone:string,frame:number){
 /** Measure decoded playback. Loop endpoints close the curve and are not counted twice. */
 export function auditClips(options:ClipAuditOptions,takes:readonly ClipAuditTake[]):ClipAuditReport[]{
   const {skeleton,root,contacts,fps=30,torso,posture,floor=0,plantBand=.005}=options
+  const heightAt=typeof floor==='function'?floor:()=>floor
   if(!(fps>0&&Number.isFinite(fps))||!contacts.length||!(plantBand>=0))throw Error('Invalid clip audit settings')
   const animator=createAnimator(skeleton)
   const channels=contacts.map(({curve})=>{
@@ -84,7 +85,8 @@ export function auditClips(options:ClipAuditOptions,takes:readonly ClipAuditTake
           lean+=Math.atan2(up.z,up.y)*degrees
         }
         if(posture){
-          pelvisHeight+=joints[posture.pelvis].position[1]-floor
+          const [x,y,z]=joints[posture.pelvis].position
+          pelvisHeight+=y-heightAt(x,z)
           for(const knee of posture.knees){
             const q=new Quaternion(...joints[knee].rotation).normalize()
             knees.push(2*Math.acos(Math.min(1,Math.abs(q.w)))*degrees)
@@ -116,7 +118,7 @@ export function auditClips(options:ClipAuditOptions,takes:readonly ClipAuditTake
           const key=name+'.'+(probes[j].label??j)
           const p=vec(position)
           if(i>count)nextLap(p)
-          const height=p.y-floor
+          const height=p.y-heightAt(p.x,p.z)
           measure(penetrationMm,-height*1000,key,f)
           clearance=Math.min(clearance,height)
           if(!planted||Math.abs(height)>plantBand){anchors.delete(j);return}

@@ -39,12 +39,12 @@ The output pose is reused on the next update. Copy it with `copyPose` to keep a 
 
 - Supply parent-first local transforms in metres, right-handed, Y up, +Z forward. Quaternions use XYZW. Angles are radians. Roots have parent −1.
 - A clip has a name, positive duration, tracks and optional events. Each track names a joint or scalar curve and supplies increasing key times, flat values and optional `step` or `linear` interpolation. Translation and scale use three components per key, rotation four and curves one. Rotation uses shortest-arc spherical interpolation. Missing tracks use rest values.
-- `blend(a, b, weight, out)` crossfades full poses. A mask inherits down each selected branch. Masked layers preserve scalar curves unless `curves: true`. For additive layers pass `additiveFrom` with the reference pose. Translation uses differences, rotation uses relative quaternions and scale uses ratios.
+- `blend(a, b, weight, out)` crossfades full poses. A mask inherits down each selected branch. Masked layers preserve scalar curves unless `curves: true`. Set `space: 'model'` on a non-additive layer to hold an aimed chest steady as the pelvis turns. Only rotations change space. For local additive layers pass `additiveFrom` with the reference pose. Translation uses differences, rotation uses relative quaternions and scale uses ratios.
 - Pass continuous times across loops. Events exclude the starting instant and include the ending instant in either direction. Use one marker at a seam unless two are intended. Root motion returns translation and rotation relative to the starting root, including turns across loops. The game applies movement and resolves collisions. In-place sampling restores the selected root's rest translation and rotation.
 
 ## Rig operations and motion matching
 
-`forwardKinematics(pose)` returns model-space transforms. `solveTwoBoneIK(pose, ['hip', 'knee', 'foot'], target, { pole })` and `lookAt(pose, 'head', target, { maxAngle: 0.6 })` edit the local pose in place. Targets and poles use model space. Rig operations require positive uniform scale per joint.
+`forwardKinematics(pose)` returns model-space transforms. `solveTwoBoneIK(pose, ['hip', 'knee', 'foot'], target, { pole })` and `lookAt(pose, 'head', target, { maxAngle: 0.6 })` edit the local pose in place. Both accept a separate `scratch` pose for reuse. Targets and poles use model space. Rig operations require positive uniform scale per joint.
 
 Build `createRetargeter(source, target, { mapping: { pelvis: 'hips' }, rootScale: 1.1 })` once and call the result with a pose and optional output buffer. Names match by default. The mapping runs from source to target. Target bone lengths and scales stay fixed. Root displacement transfers between mapped roots. Choose a scale from character proportions. Matching curves transfer by name.
 

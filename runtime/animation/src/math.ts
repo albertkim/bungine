@@ -1,4 +1,8 @@
-import {normalizeRotation} from './core.ts'
+export function normalizeRotation(q:Float32Array,i:number){
+  const length=Math.hypot(q[i],q[i+1],q[i+2],q[i+3])
+  if(!Number.isFinite(length)||length<1e-10)throw Error('Expected a nonzero finite quaternion')
+  for(let k=0;k<4;k++)q[i+k]/=length
+}
 
 // Read all components before writing so either input can alias the output.
 export function multiply(out:Float32Array, i:number, a:Float32Array, j:number, b:Float32Array, k:number, inverseA=false){

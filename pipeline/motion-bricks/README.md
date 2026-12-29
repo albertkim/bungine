@@ -91,4 +91,6 @@ assertClipAudit(reports, {penetrationMm:1, driftMm:5})
 
 `retargetSoma` tracks heading across the shoe, anticipates ankle limits, holds small yaw changes still and pivots larger turns on the ball. It checks the sole again after joint projection. Passing `ground` to `clipFromPoses` preserves every native pose and contact value and adds keys on corrected intervals at eight times the source rate. Verify the decoded pack at the playback rates you use. These checks cover sampled instants.
 
-`cookMotionPack` preserves root rotation precision, writes optional `provenance` to every clip's metadata and builds the database from decoded clips. Save `pack` and `database` together. The locomotion example hashes the compressed source and audits both rigs at 30, 60, 120 and 240 Hz with `npm run cook:motion`.
+For elevated takes, set `retargetSoma`'s `ground` to `'preserve'` or a height function `(x, z, frame) => y`. Omit the flat subkey constraint in `clipFromPoses` and pass `floor: (x, z) => y` to `auditClips`.
+
+`cookMotionPack` preserves root rotation precision, writes optional `provenance` to every clip's metadata and indexes only entries selected by `searchable` (default all). Non-looping searchable clips need at least `max(horizons)` seconds of tail motion for [runtime playback](../../examples/locomotion/controller.ts). Save `pack` and `database` together. The locomotion example hashes the compressed source and audits both rigs at 30, 60, 120 and 240 Hz with `npm run cook:motion`.

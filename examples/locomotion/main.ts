@@ -11,22 +11,28 @@ async function start(){
   const canvas=document.querySelector('canvas')!
   const scene=await studio(canvas)
   let tick=0
+  // Centre the recorded 11 × 16 m path, leaving both lanes clear.
+  const demoStart={x:-5.5,z:3.85,yaw:0}
+  let startPoint=demoStart,driver:Mode='demo'
   function rewind(){
     tick=0
-    scene.reset()
+    scene.reset(startPoint.x,startPoint.z,startPoint.yaw)
   }
   function seek(target:number,inputs?:readonly MoveInput[]){
     if(target<tick)rewind()
     while(tick<target){
-      scene.step('demo',inputs?inputs[tick]:demo(tick))
+      scene.step(driver,inputs?inputs[tick]:demo(tick))
       tick++
     }
   }
   status.hidden=true
   if(capture){
+    rewind()
     let inputs:readonly MoveInput[]|undefined
-    function trajectory(samples?:readonly MoveInput[]){
+    function trajectory(samples?:readonly MoveInput[],start=demoStart,actor:Mode='demo'){
       inputs=samples
+      startPoint=start
+      driver=actor
       rewind()
     }
     function frame(target:number,view:keyof typeof views,visible:Mode='demo'){
@@ -54,10 +60,10 @@ async function start(){
     preset=name
     view.value=name
     Object.assign(camera,views[name])
-    if(mode!=='demo'&&name!=='audience')camera.yaw-=scene.heading
+    if(mode!=='demo'&&name!=='audience'&&name!=='overview')camera.yaw-=scene.heading
   }
   view.onchange=()=>{
-    if(view.value==='audience'||view.value==='rear'||view.value==='side'||view.value==='front')setView(view.value)
+    if(view.value==='audience'||view.value==='rear'||view.value==='side'||view.value==='front'||view.value==='overview')setView(view.value)
   }
   slider.max=String(duration)
   function toggle(){
@@ -65,6 +71,7 @@ async function start(){
     pause.textContent=paused?'Resume':'Pause'
   }
   function reset(){
+    startPoint=mode==='demo'?demoStart:{x:0,z:0,yaw:0}
     rewind()
     controlsState.clear()
     setView(mode==='demo'?'audience':'rear')
@@ -80,7 +87,7 @@ async function start(){
     document.getElementById('touch')!.hidden=mode==='demo'
     if(!takeOver)reset()
     else{
-      if(preset!=='audience')camera.yaw-=scene.heading
+      if(preset!=='audience'&&preset!=='overview')camera.yaw-=scene.heading
       if(paused)toggle()
     }
   }

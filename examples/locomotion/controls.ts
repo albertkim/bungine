@@ -10,7 +10,7 @@ export function controls(stage:HTMLElement,camera:{yaw:number,pitch:number},togg
   const held=new Set<string>()
   const touch=document.getElementById('touch')!
   const buttons=paces.map(gait=>document.getElementById(gait)!)
-  let pace:Gait='run',pending:string|undefined,orbit:PointerEvent|undefined
+  let pace:Gait='run',pending:string|undefined,orbit:PointerEvent|undefined,jump=false
   function gait(){
     if(held.has('ShiftLeft')||held.has('ShiftRight'))return 'sprint'
     if(held.has('AltLeft')||held.has('AltRight'))return 'walk'
@@ -24,6 +24,7 @@ export function controls(stage:HTMLElement,camera:{yaw:number,pitch:number},togg
   select(pace)
   function clear(){
     held.clear()
+    jump=false
     pending=orbit=undefined
     select(pace)
   }
@@ -51,9 +52,11 @@ export function controls(stage:HTMLElement,camera:{yaw:number,pitch:number},togg
       const index=['Digit1','Digit2','Digit3'].indexOf(key)
       if(index>=0)select(paces[index])
       else if(key==='KeyR')reset()
+      else if(key==='KeyP')toggle()
       else if(key==='Space'&&!(event.target instanceof HTMLButtonElement||event.target instanceof HTMLSelectElement)){
         event.preventDefault()
-        toggle()
+        play()
+        jump=true
       }
     }
   })
@@ -103,7 +106,9 @@ export function controls(stage:HTMLElement,camera:{yaw:number,pitch:number},togg
       }
     }
     const c=Math.cos(camera.yaw),s=Math.sin(camera.yaw)
-    return {x:side*c+forward*s,z:side*s-forward*c,gait:gait()}
+    const input={x:side*c+forward*s,z:side*s-forward*c,gait:gait(),jump}
+    jump=false
+    return input
   }
   return {input,clear}
 }

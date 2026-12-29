@@ -40,6 +40,8 @@ type Context={source:SomaSource,take:SomaTake,spec:SomaRigSpec}
 export type SomaFootprint={raw:Vector3,foot:Quaternion,plant:boolean,ground:number}
 export type SomaStyleProfile={
   travelScale?:number,stanceWidthOffset?:number,carriagePitch?:number,hipSway?:number
+  /** Keep scaled source elevation, optionally fitting soles to a target height field. */
+  ground?:'flat'|'preserve'|((x:number,z:number,frame:number)=>number)
   footwear?:Partial<SomaRigSpec['footwear']>
   /** Free-foot clearance edits in metres, centred on a take-relative frame. */
   swingOffsets?:readonly SwingOffset[]
@@ -74,6 +76,7 @@ export function retargetSoma(source:SomaSource,take:SomaTake,spec:SomaRigSpec,st
   const {skeleton,bones}=spec
   const {first,last,path,contacts}=take
   const {travelScale=1,hipSway=1,stanceWidthOffset=0,carriagePitch=0}=style
+  const surface=style.ground??'flat'
   const footwear={...spec.footwear,...style.footwear}
   const ctx={source,take,spec}
   if(source.version!==3||!(source.fps>0)||first<0||last<=first||last>=path.length||
@@ -121,6 +124,12 @@ export function retargetSoma(source:SomaSource,take:SomaTake,spec:SomaRigSpec,st
     const offset=hips.clone().sub(origin).multiplyScalar(legScale).applyQuaternion(rot(0,-yaw))
     offset.x*=hipSway
     offset.y=datum+(hips.y-source.somaRestHipsY)*legScale
+    if(surface!=='flat'){
+      // Transfer vertical travel out of the pelvis exactly once. A source
+      // jump still has a trajectory even when neither foot is in contact.
+      travel.y=offset.y-datum
+      offset.y=datum
+    }
     const legs=limbs.map(({suffix,sign,scale,upper,lower},i)=>{
       const thigh=q('thigh'+suffix),foot=q('foot'+suffix)
       const hip=base.clone().add(rest('thigh'+suffix).applyQuaternion(q('pelvis')))
@@ -155,10 +164,10 @@ export function retargetSoma(source:SomaSource,take:SomaTake,spec:SomaRigSpec,st
     }
     style.modifyFootprints?.(samples,{...ctx,side})
     const shin=index('shin'+suffix)
-    const angles=shoeAngles(samples,footwear,take,f=>new Quaternion().fromArray(take.rotations[f][shin]))
+    const angles=shoeAngles(samples,footwear,take,f=>new Quaternion().fromArray(take.rotations[f][shin]),surface)
     const [x,z,yaw]=source.stance[i]
     const stance=new Vector3(x*scale+sign*stanceWidthOffset,0,z*scale)
-    return shoePath(samples,angles,footwear,pos(skeleton.rest,toe),take,source.fps,boundary=>{
+    return shoePath(samples,angles,footwear,pos(skeleton.rest,toe),take,source.fps,surface,boundary=>{
       const frame=frames[boundary]
       return {anchor:stance.clone().applyQuaternion(rot(0,frame.yaw)).add(frame.travel),yaw:yaw+frame.yaw}
     })
@@ -231,7 +240,8 @@ export function retargetSoma(source:SomaSource,take:SomaTake,spec:SomaRigSpec,st
       pose.rotations.set(orientation(skeleton.rest,toe).multiply(rot(toePitch)).toArray(),4*toe)
     }
     applyJointLimits(pose,{soft:false})
-    ground.clearFloor(pose,forwardKinematics(pose,model))
+    if(surface!=='preserve')ground.clearFloor(pose,forwardKinematics(pose,model),
+      typeof surface==='function'?(x,z)=>surface(x,z,f):undefined)
     poses.push(pose)
   }
   return poses
@@ -239,7 +249,8 @@ export function retargetSoma(source:SomaSource,take:SomaTake,spec:SomaRigSpec,st
 
 // The transverse axis stays horizontal through a vertical kick. Euler yaw can
 // flip by half a turn there when the transfer drops the source foot's roll.
-function shoeAngles(samples:SomaFootprint[],shoe:SomaRigSpec['footwear'],take:SomaTake,shin:(frame:number)=>Quaternion){
+function shoeAngles(samples:SomaFootprint[],shoe:SomaRigSpec['footwear'],take:SomaTake,shin:(frame:number)=>Quaternion,
+  surface:SomaStyleProfile['ground']){
   const restricted=shoe.rollScale<1
   let previous=0
   const angles=samples.map(({foot,plant},f)=>{
@@ -284,7 +295,7 @@ function shoeAngles(samples:SomaFootprint[],shoe:SomaRigSpec['footwear'],take:So
         s.pitch=max(s.pitch,0)
         if(restricted){
           s.pitch=min(s.pitch,(shoe.maxToeFlex??1.22)+.025)
-          samples[f].ground=0
+          if(surface==='flat')samples[f].ground=0
         }
       }
     }
@@ -294,19 +305,24 @@ function shoeAngles(samples:SomaFootprint[],shoe:SomaRigSpec['footwear'],take:So
 }
 
 function shoePath(samples:SomaFootprint[],angles:ReturnType<typeof shoeAngles>,shoe:SomaRigSpec['footwear'],hinge:Vector3,take:SomaTake,fps:number,
+  surface:NonNullable<SomaStyleProfile['ground']>,
   snap:(frame:number)=>{anchor:Vector3,yaw:number}){
   const {rollScale,maxDorsiflexion,maxToeFlex=1.22,pivotHeelLift=.14}=shoe
   const heel=vec(shoe.heel),ball=vec(shoe.ball),tip=vec(shoe.toe)
   const margin=(pitch:number)=>.00055+.0009*smooth(min(1,abs(pitch)/.13))
   const shoes=samples.map(({raw,plant,ground},i)=>{
     const {pitch:angle,yaw}=angles[i]
-    const lift=plant?min(.15,max(0,ground)/max(.01,hinge.z))*smooth(min(1,max(0,angle/.25))):0
+    const lift=plant&&surface==='flat'?min(.15,max(0,ground)/max(.01,hinge.z))*smooth(min(1,max(0,angle/.25))):0
     const pitch=max(-maxDorsiflexion,(max(0,angle-.018)+min(0,angle+.025)+lift)*rollScale)
     return {point:raw.clone(),pitch,yaw,foot:rot(pitch,yaw),toePitch:-min(maxToeFlex,max(0,pitch))}
   })
   type Shoe=typeof shoes[number]
   const probe=(s:Shoe,p:Vector3)=>p.clone().sub(hinge).applyQuaternion(rot(s.toePitch)).add(hinge).applyQuaternion(s.foot)
-  const bottom=(s:Shoe)=>min(heel.clone().applyQuaternion(s.foot).y,probe(s,ball).y,probe(s,tip).y)
+  function support(s:Shoe,f:number){
+    const points=[heel.clone().applyQuaternion(s.foot),probe(s,ball),probe(s,tip)]
+    if(typeof surface==='function')return max(...points.map(p=>surface(s.point.x+p.x,s.point.z+p.z,f)-p.y))
+    return (surface==='preserve'?samples[f].ground:0)-min(...points.map(p=>p.y))
+  }
 
   for(let a=0;a<samples.length;){
     if(!samples[a].plant){a++;continue}
@@ -352,7 +368,7 @@ function shoePath(samples:SomaFootprint[],angles:ReturnType<typeof shoeAngles>,s
       if(s.pitch<0&&!turn){
         s.point.copy(anchor).add(heel.clone().applyQuaternion(rot(0,yaw))).sub(heel.clone().applyQuaternion(s.foot))
       }else s.point.copy(pivot).sub(probe(s,ball))
-      s.point.y=margin(s.pitch)-bottom(s)
+      s.point.y=margin(s.pitch)+support(s,f)
     }
     a=b
   }
@@ -369,8 +385,8 @@ function shoePath(samples:SomaFootprint[],angles:ReturnType<typeof shoeAngles>,s
       if(start&&end)s.point.add(start.clone().lerp(end,smooth(t)))
       else if(start||end)s.point.add((start??end)!)
       if(start)s.toePitch*=1-smooth(min(1,2*t))
-      const clearance=max(0,samples[f].ground,.022*Math.sin(Math.PI*t)**2)
-      s.point.y=max(s.point.y,margin(s.pitch)+clearance-bottom(s))
+      const clearance=surface==='flat'?max(0,samples[f].ground,.022*Math.sin(Math.PI*t)**2):0
+      s.point.y=max(s.point.y,margin(s.pitch)+clearance+support(s,f))
     }
     a=b
   }

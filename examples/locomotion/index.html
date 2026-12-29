@@ -28,13 +28,14 @@
   </main>
   <footer>
     <section>
-      <button id="pause" title="Pause or resume (Space)">Pause</button>
+      <button id="pause" title="Pause or resume (P)">Pause</button>
       <button id="reset" title="Reset (R)">Reset</button>
       <select id="view" aria-label="Camera view">
         <option value="audience">Audience</option>
         <option value="rear">Rear</option>
         <option value="side">Side</option>
         <option value="front">Front</option>
+        <option value="overview">Course</option>
       </select>
       <select id="speed" aria-label="Demo playback speed" title="Demo playback speed">
         <option value="1">1×</option>
@@ -44,7 +45,7 @@
       <input type="range" min="0" value="0" aria-label="Demo frame">
       <time></time>
     </section>
-    <div id="guide"><span><kbd>WASD</kbd> / arrows / left stick</span><span><kbd>Alt</kbd> Walk</span><span><kbd>Shift</kbd> Sprint</span><span>Drag to orbit</span><span><kbd>Space</kbd> Pause</span><span><kbd>R</kbd> Reset</span></div>
+    <div id="guide"><span><kbd>WASD</kbd> / arrows / left stick</span><span><kbd>Alt</kbd> Walk</span><span><kbd>Shift</kbd> Sprint</span><span>Drag to orbit</span><span><kbd>Space</kbd> Jump</span><span><kbd>P</kbd> Pause</span><span><kbd>R</kbd> Reset</span></div>
     <button id="touch" hidden>Hold to move forward</button>
   </footer>
   <p role="status">Loading motion library…</p>

@@ -1,4 +1,6 @@
 import {jointLimit,type JointLimit,type JointProfile} from './joint.ts'
+import {multiply,normalizeRotation} from './math.ts'
+export {normalizeRotation}
 export type {JointLimit,JointProfile} from './joint.ts'
 /** Local transforms, metres, right-handed Y up, +Z forward, XYZW quaternions. */
 export type BoneSpec={
@@ -80,12 +82,6 @@ export function copyPose(source:Pose,out:Pose):Pose{
   out.curves.set(source.curves)
   return out
 }
-export function normalizeRotation(q:Float32Array,i:number){
-  const length=Math.hypot(q[i],q[i+1],q[i+2],q[i+3])
-  if(!Number.isFinite(length)||length<1e-10)throw Error('Expected a nonzero finite quaternion')
-  for(let k=0;k<4;k++)q[i+k]/=length
-}
-
 // Shortest-arc spherical interpolation. The destination can alias either input.
 export function interpolateRotation(out:Float32Array,i:number,a:Float32Array,j:number,b:Float32Array,k:number,t:number){
   const dot=a[j]*b[k]+a[j+1]*b[k+1]+a[j+2]*b[k+2]+a[j+3]*b[k+3]
@@ -115,6 +111,8 @@ export function boneMask(skeleton:Skeleton,roots:Readonly<Record<string,number>>
 export type LayerOptions={
   weight?:number
   mask?:BoneMask
+  /** Rotation space for non-additive layers. Translation and scale stay local. */
+  space?:'local'|'model'
   /** Supply a reference for additive translation, relative rotation and scale ratio. */
   additiveFrom?:Pose
   /** Masked layers leave scalar channels alone unless explicitly enabled. */
@@ -123,12 +121,27 @@ export type LayerOptions={
 export function blend(a:Pose,b:Pose,weight:number,out=createPose(a.skeleton)){
   return layer(a,b,{weight},out)
 }
+
+// Rotation-only forward kinematics. Cache all three parent chains so the
+// output can alias either local input, even across a gap in the mask.
+const layerBuffers=new WeakMap<Skeleton,{a:Float32Array,b:Float32Array,result:Float32Array}>()
+function modelBuffers(rig:Skeleton){
+  let buffers=layerBuffers.get(rig)
+  if(!buffers){
+    const n=4*rig.names.length
+    buffers={a:new Float32Array(n),b:new Float32Array(n),result:new Float32Array(n)}
+    layerBuffers.set(rig,buffers)
+  }
+  return buffers
+}
 export function layer(base:Pose,over:Pose,options:LayerOptions={},out=createPose(base.skeleton)):Pose{
   const {weight=1,mask,additiveFrom:ref,curves=!mask}=options
   const rig=base.skeleton
   checkOutput(rig,out)
   if(over.skeleton!==rig||mask&&mask.skeleton!==rig||ref&&ref.skeleton!==rig)throw Error('Mismatched skeleton')
   if(!Number.isFinite(weight)||weight<0||weight>1)throw Error('Layer weight must be in [0,1]')
+  const model=options.space==='model'?modelBuffers(rig):undefined
+  if(model&&ref)throw Error('Additive layers require local space')
   for(let i=0;i<rig.names.length;i++){
     const t=weight*(mask?mask.weights[i]:1)
     for(let k=3*i;k<3*i+3;k++){
@@ -138,8 +151,25 @@ export function layer(base:Pose,over:Pose,options:LayerOptions={},out=createPose
       out.scales[k]=ref?(t?s*(1+t*(over.scales[k]/ref.scales[k]-1)):s):s+t*(over.scales[k]-s)
     }
     const j=4*i
-    if(!ref)interpolateRotation(out.rotations,j,base.rotations,j,over.rotations,j,t)
-    else addRotation(out.rotations,j,base.rotations,over.rotations,ref.rotations,t)
+    if(model){
+      const {a,b,result}=model,p=4*rig.parents[i]
+      if(p<0){
+        for(let k=j;k<j+4;k++){a[k]=base.rotations[k];b[k]=over.rotations[k]}
+      }else{
+        multiply(a,j,a,p,base.rotations,j)
+        multiply(b,j,b,p,over.rotations,j)
+      }
+      if(!t&&p>=0){
+        // Unmasked joints inherit the newly composed parent.
+        multiply(result,j,result,p,base.rotations,j)
+        for(let k=j;k<j+4;k++)out.rotations[k]=base.rotations[k]
+      }else{
+        interpolateRotation(result,j,a,j,b,j,t)
+        if(p>=0)multiply(out.rotations,j,result,p,result,j,true)
+        else for(let k=j;k<j+4;k++)out.rotations[k]=result[k]
+      }
+    }else if(ref)addRotation(out.rotations,j,base.rotations,over.rotations,ref.rotations,t)
+    else interpolateRotation(out.rotations,j,base.rotations,j,over.rotations,j,t)
   }
   for(let i=0;i<out.curves.length;i++){
     const x=base.curves[i]

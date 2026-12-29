@@ -199,8 +199,8 @@ export function bindGround(skeleton:Skeleton,{pelvis,feet}:GroundConstraint){
   if(legs[0].channel===legs[1].channel)throw Error('Expected distinct contact curves')
   const y=3*skeleton.index(pelvis)+1
   // Recheck the articulated sole after limit projection. Local IK can exhaust its reach.
-  function clearFloor(pose:Pose,model:Pose){
-    const lowest=Math.min(...legs.flatMap(l=>l.sole(model).map(v=>v.y)))
+  function clearFloor(pose:Pose,model:Pose,floor?:(x:number,z:number)=>number){
+    const lowest=Math.min(...legs.flatMap(l=>l.sole(model).map(v=>v.y-(floor?floor(v.x,v.z):0))))
     if(lowest<0)pose.translations[y]+=.00035-lowest
     return lowest<0
   }
