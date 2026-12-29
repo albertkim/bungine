@@ -91,7 +91,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     const steering=Math.abs(wrap(travel-lastTravel))
     const reversal=motor.reversing||(goal>0&&lastGoal>0&&steering>2.1)
     const needTurnInPlace=!goal&&take.role==='idle'&&take.loop&&Math.abs(angle)>=.25
-    const inputChanged=lastAim!==combat.aiming||Math.abs(lastGoal-goal)>.35||reversal||needTurnInPlace
+    const inputChanged=lastAim!==combat.aiming||Math.abs(lastGoal-goal)>.35||reversal||steering>.8||needTurnInPlace
     lastGoal=goal;lastTravel=travel;lastAim=combat.aiming
 
     // 1. Honor active crouch/stand transitions, braking stops, and stationary turns until settled.
@@ -126,7 +126,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     else if(braking&&freeStanding&&!changed&&take.role!=='transition')state='stop'
     else if(!goal&&stance!=='backpedal')state='idle'
     else if(onSlope)state='slope'
-    else if(freeStanding&&goal>.3&&(reversal||(motor.speed>.8&&Math.abs(angle)>1.85)))state='cut'
+    else if(freeStanding&&goal>.3&&(reversal||(motor.speed>.6&&Math.abs(angle)>=(take.role==='arc'?1.65:1.30))))state='cut'
     else if(freeStanding&&goal>.3&&(Math.abs(angle)>.30||(Math.abs(motor.turnRate)>.42&&(take.role!=='cut'||Math.abs(angle)>.25))))state='curve'
     else if(launch&&freeStanding)state='start'
     else if(freeStanding&&!take.loop&&Math.abs(goal-motor.speed)>.65&&tierOf(motor.speed)!==goalTier)state='shift'
@@ -186,10 +186,10 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
               const tierOk=goalTier==='walk'?next.speedTier==='walk':
                 goalTier==='fast'?next.speedTier==='fast':next.speedTier===goalTier
               if(!tierOk)return false
-              // Sharp reversals (>105 deg) use 180 cuts; corner cuts use 90 cuts.
-              const want180=Math.abs(angle)>1.85||reversal
+              // Sharp reversals (>130 deg) use 180 cuts; corner cuts (65..130 deg) use 90 cuts in the turn direction.
+              const want180=Math.abs(angle)>2.25||reversal
               if(want180&&Math.abs(next.turnAngle)<2.4)return false
-              if(!want180&&Math.abs(next.turnAngle)>=2.4)return false
+              if(!want180&&(Math.abs(next.turnAngle)>=2.4||next.turnAngle*turnSign<=0))return false
               return t>=next.entryStart&&t<=next.entryEnd
             }
             case 'curve':{

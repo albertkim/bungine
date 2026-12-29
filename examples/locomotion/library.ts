@@ -80,9 +80,9 @@ export function loadLibrary(skeleton:Skeleton,bytes:Uint8Array,table:Uint8Array)
       if(totalTurn>.6){
         let tTurn=entryEnd
         for(let t=.2;t<clip.duration-.4;t+=.05){
-          if(Math.abs(remainingYaw(t))<totalTurn*.85){tTurn=t;break}
+          if(Math.abs(remainingYaw(t))<totalTurn*.75){tTurn=t;break}
         }
-        effEntryStart=Math.max(.25,tTurn-.55)
+        effEntryStart=Math.max(.25,tTurn-.60)
         effEntryEnd=Math.max(effEntryStart+.35,tTurn-.05)
       }
     }
