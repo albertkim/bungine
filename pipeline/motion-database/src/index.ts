@@ -43,7 +43,8 @@ export function buildMotionDatabase(skeleton:Skeleton,schema:MotionSchema,source
     clips.push({name,signature:clipSignature(clip),loop,steps})
     return {bound,steps,...range}
   })
-  const header:MotionHeader={schema,rig:rigSignature(skeleton),clips}
+  // Omit the default so explicit false and pre-elevation BMM1 headers agree byte for byte.
+  const header:MotionHeader={schema:schema.elevation===false?{...schema,elevation:undefined}:schema,rig:rigSignature(skeleton),clips}
   const encoder=new TextEncoder(),json=encoder.encode(JSON.stringify(header))
   let offset=8+Math.ceil(json.length/4)*4
   const rows=ranges.reduce((sum,range)=>sum+range.count,0)

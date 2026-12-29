@@ -41,6 +41,14 @@ Set `min_tokens` and `max_tokens` within 6 to 16. Each token gives four frames. 
 
 Pass an explicit idle take for stance calibration. The exporter stores all 30 joints by default. For a loop, pass the two results of `cycle_se2` as `motion` and `cycle_delta` with `loop=True`. Export tiles neighbouring laps for filters and foot placement. Non-loop `first` and `last` are inclusive. For sharp turns try `path_options=dict(xz_sigma=2, heading_window=9)`. For sprints use `allow_airborne=True` and `contact_options=dict(min_stance_frames=2, min_air_gap_frames=1)`.
 
+## Generate a continuous dance card
+
+Run `python examples/locomotion-v2/tools/generate_dancecard.py <SOMA_ASSETS>` with DirectML, then `node examples/locomotion-v2/tools/cook.ts`. The first command saves the traced 30-joint source and reports coverage. The second cooks and checks both shoe profiles.
+
+Start a `DanceCard(session, motion, context, stance)` from four or more generated poses. Chain `drive(seconds, speed, turn=..., travel_yaw=..., grade=...)` calls, then pass each `take()` to `save_card`. Angles are radians. Turn is relative, travel yaw is absolute and defaults to facing. Supply `aim_yaw` to keep the search frame fixed while the hips turn. A `cue(target, frame)` edits four target poses in place and returns their provenance. Use short cues on grades and for low postures.
+
+`predict(floor_y=...)` rebases context and target heights together and returns world positions. `extract_contacts(floor_y=...)` accepts one height per frame. The card stores these heights in `floorY`. Keep terrain on the motion root and bounce on the pelvis. With `elevation: true`, queries still supply XYZ. The trajectory weight applies to XZ and the elevation weight applies to the squared error in vertical displacement.
+
 ## Trace a take
 
 Version 3 records the model, asset SHA-256 hashes, precision, active ONNX provider, frame rate, joint names, rest pose, standing height and stance.

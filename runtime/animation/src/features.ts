@@ -11,6 +11,8 @@ export type MotionSchema={
   curves?:readonly string[]
   horizons?:readonly number[]
   facing?:boolean
+  /** Weight vertical displacement in metres separately from the XZ trajectory. */
+  elevation?:boolean
 }
 export type TrajectoryPoint={horizon:number,position:ArrayLike<number>,facing?:ArrayLike<number>}
 export type MotionInput={pose:Pose,previous?:Pose,dt?:number,trajectory?:readonly TrajectoryPoint[]}
@@ -82,11 +84,12 @@ function names(list:readonly string[]){
 
 /** The cooker and live query use the same ordering, reference frame and backward difference. */
 export function compileFeatures(skeleton:Skeleton,schema:MotionSchema){
-  const {positions=[],velocities=[],curves=[],horizons=[],facing=false}=schema
+  const {positions=[],velocities=[],curves=[],horizons=[],facing=false,elevation=false}=schema
   const root=schema.root===undefined?-1:skeleton.index(schema.root)
   if(root>=0&&skeleton.parents[root]!==-1)throw Error('Motion root must be parentless')
   if(!Array.isArray(horizons)||horizons.some((h,i)=>!Number.isFinite(h)||h<=(horizons[i-1]??0))||
-     typeof facing!=='boolean'||(facing&&!horizons.length))throw Error('Expected increasing positive trajectory horizons')
+     typeof facing!=='boolean'||typeof elevation!=='boolean'||((facing||elevation)&&!horizons.length))
+    throw Error('Expected increasing positive trajectory horizons')
   const pos=names(positions).map(n=>3*skeleton.index(n))
   const vel=names(velocities).map(n=>3*skeleton.index(n))
   const channels=names(curves).map(name=>{
@@ -102,7 +105,8 @@ export function compileFeatures(skeleton:Skeleton,schema:MotionSchema){
     if(size)groups.push({name,start,end:stride,raw})
     return start
   }
-  const path=group('trajectory',3*horizons.length)
+  const path=group('trajectory',(elevation?2:3)*horizons.length)
+  const rise=group('elevation',elevation?horizons.length:0,true)
   const heading=group('facing',facing?2*horizons.length:0)
   const scalar=group('curves',channels.length,true)
   const position=group('positions',3*pos.length)
@@ -122,7 +126,11 @@ export function compileFeatures(skeleton:Skeleton,schema:MotionSchema){
     for(let i=0;i<horizons.length;i++){
       const point=trajectory![i]
       if(point.horizon!==horizons[i]||point.position.length!==3)throw Error('Expected XYZ at horizon '+horizons[i])
-      out.set(point.position,offset+path+3*i)
+      if(elevation){
+        out[offset+path+2*i]=point.position[0]
+        out[offset+path+2*i+1]=point.position[2]
+        out[offset+rise+i]=point.position[1]
+      }else out.set(point.position,offset+path+3*i)
       if(facing){
         const f=point.facing
         if(!f||f.length!==2)throw Error('Expected XZ facing')

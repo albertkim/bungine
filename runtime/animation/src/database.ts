@@ -6,7 +6,7 @@ import {createScorer} from './scoring.ts'
 import type {MotionMatch} from './matching.ts'
 
 export type SearchSettings={
-  weights?:Partial<Record<'positions'|'velocities'|'curves'|'trajectory'|'facing',number>>
+  weights?:Partial<Record<'positions'|'velocities'|'curves'|'trajectory'|'elevation'|'facing',number>>
   eligible?:(clip:Clip,time:number)=>boolean
   /** Supply the current playback time advanced to the query instant. */
   continuation?:{clipId:string,time:number}

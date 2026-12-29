@@ -38,14 +38,16 @@ def heading(p):
     return np.unwrap(np.arctan2(-left[:, 2], left[:, 0]))
 
 
-def goal(x=0.0, z=0.0, yaw=0.0, speed=1.42, yaw_rate=0.0, y=0.975, frames=4):
-    """Constant speed and turn rate, starting at (x, y, z) at time zero."""
+def goal(x=0.0, z=0.0, yaw=0.0, speed=1.42, yaw_rate=0.0, y=0.975, frames=4, travel_yaw=None):
+    """Constant speed and turn rate. Travel defaults to the body's facing."""
+    if travel_yaw is None:
+        travel_yaw = yaw
     t = np.arange(frames) / FPS
     # Integrate the circular arc, including its straight-line limit.
     half = yaw_rate * t / 2
     distance = speed * t * np.sinc(half / np.pi)
-    root = np.column_stack((x + distance * np.sin(yaw + half), np.full_like(t, y),
-                            z + distance * np.cos(yaw + half)))
+    root = np.column_stack((x + distance * np.sin(travel_yaw + half), np.full_like(t, y),
+                            z + distance * np.cos(travel_yaw + half)))
     facing = Rotation.from_euler('y', (yaw + yaw_rate * t)[:, None]).as_matrix()
     return root, np.repeat(facing[:, None], len(SOMA_NAMES), axis=1)
 
@@ -114,7 +116,7 @@ class SomaSession:
             raise RuntimeError(f'ONNX Runtime did not activate {provider}')
         self.provider = provider
 
-    def predict(self, before, target, count=4, body=True, min_tokens=6, max_tokens=16):
+    def predict(self, before, target, count=4, body=True, min_tokens=6, max_tokens=16, floor_y=0.0):
         """Return root XYZ, world matrices, heel/toe confidences and world velocities."""
         if not isinstance(count, (int, np.integer)) or not 1 <= count <= 4:
             raise ValueError('Expected 1 to 4 target poses')
@@ -127,6 +129,8 @@ class SomaSession:
         slots = np.arange(8)
         indices = np.minimum(slots[:4], count - 1)
         root, q = (np.concatenate((a[-4:], b[indices])) for a, b in zip(before[:2], target[:2]))
+        # One local datum per prediction preserves the grade across the eight input slots.
+        root[:, 1] -= floor_y
         p = fk(root, q, self.rest)
         align = Rotation.from_euler('y', np.pi / 2 - heading(p)[3]).as_matrix()
         origin = root[3] * [1, 0, 1]
@@ -155,6 +159,7 @@ class SomaSession:
         if not min_tokens <= tokens.item() <= max_tokens or not np.isfinite(y).all():
             raise ValueError('Invalid SOMA prediction')
         positions = y[:, :3] @ align + origin
+        positions[:, 1] += floor_y
         axes = y[:, 92:272].reshape(-1, 30, 2, 3) @ align
         x = _unit(axes[:, :, 0])
         z = _unit(np.cross(x, axes[:, :, 1]))

@@ -164,7 +164,7 @@ def _runs(mask):
 
 def extract_contacts(t, rest, *, min_stance_frames=3, min_air_gap_frames=3, allow_airborne=False,
                      enter_height=.036, hold_height=.046, enter_speed=.32, hold_speed=.47,
-                     enter_confidence=.18, hold_confidence=.06, ramp_width=1, first=0, last=None):
+                     enter_confidence=.18, hold_confidence=.06, ramp_width=1, first=0, last=None, floor_y=None):
     """Return left and right curves. A value above 0.5 indicates a planted foot."""
     root, q, c, v = t
     if min(min_stance_frames, min_air_gap_frames) < 1 or ramp_width < 0:
@@ -183,6 +183,11 @@ def extract_contacts(t, rest, *, min_stance_frames=3, min_air_gap_frames=3, allo
     predicted = np.linalg.norm(v[:, [24, 25, 28, 29]], axis=-1).reshape(-1, 2, 2)
     speed = .8 * speed + .2 * predicted
     height = probes[..., 1]
+    if floor_y is not None:
+        floor = np.asarray(floor_y)
+        if floor.shape != (len(root),) or not np.isfinite(floor).all():
+            raise ValueError('Expected one finite floor height per frame')
+        height = height - floor[:, None, None]
 
     def support_test(h, s, threshold, slow):
         return (height < h) & (speed < s + .34 * confidence) & ((confidence > threshold) | (speed < slow))
@@ -280,7 +285,8 @@ def save_source(filename, takes, rest, idle, *, provider, keep=None, adjust_path
         airborne = spec.get('allow_airborne', False)
         contact_options = _settings(extract_contacts, first=first, last=last, allow_airborne=airborne, **contact_options)
         path_options = _settings(extract_root_path, first=first, last=last, **path_options)
-        contacts = extract_contacts(t, rest, **contact_options)
+        floor = contact_options.pop('floor_y')
+        contacts = extract_contacts(t, rest, floor_y=floor, **contact_options)
         path = extract_root_path(t, rest, **path_options)
         origin = np.array([path[first, 0], 0, path[first, 1]])
         path[:, :2] -= origin[[0, 2]]
@@ -294,6 +300,8 @@ def save_source(filename, takes, rest, idle, *, provider, keep=None, adjust_path
             rawContacts=_raw_contacts(t), cycleDelta=delta if loop else None, root=t[0] - origin, path=path.round(6),
             rotations=quats.reshape(len(t[0]), -1, 4), contacts=contacts,
         )
+        if floor is not None:
+            source['takes'][name]['floorY'] = floor
     if adjust_path:
         for name, take in source['takes'].items():
             take['cleanup']['post'] = adjust_path(name, take, source['takes'])
