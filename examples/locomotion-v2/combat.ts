@@ -12,7 +12,7 @@ const wrap=(a:number)=>Math.atan2(Math.sin(a),Math.cos(a))
 const clamp=(a:number,max:number)=>MathUtils.clamp(a,-max,max)
 export const slashRecovery=.38
 
-export function createCombat(pose:Pose,{required}:Library){
+export function createCombat(pose:Pose,{required,idleTake}:Library){
   const {skeleton}=pose
   const adjustment=new Quaternion()
   const limits={soft:false,scratch:new Float32Array(12)}
@@ -60,7 +60,7 @@ export function createCombat(pose:Pose,{required}:Library){
   const spineIndex=4*skeleton.index('spine'),chestIndex=4*skeleton.index('chest')
   const spine=new Quaternion(),chest=new Quaternion(),mid=new Quaternion()
   const pelvis=skeleton.index('pelvis'),head=skeleton.index('head')
-  const idle=required('standing').bound.sample(.7,createPose(skeleton),{inPlace:'root'})
+  const idle=idleTake.bound.sample(.7,createPose(skeleton),{inPlace:'root'})
   const idleSpine=new Quaternion().fromArray(idle.rotations,4*pelvis)
     .multiply(mid.fromArray(idle.rotations,spineIndex)).invert()
   const ribs=boneMask(skeleton,{chest:1,neck:0,leftShoulder:0,rightShoulder:0})
@@ -69,10 +69,10 @@ export function createCombat(pose:Pose,{required}:Library){
     clavicle:4*skeleton.index(side+'Clavicle'),arm:4*skeleton.index(side+'Shoulder'),
     aimed:new Quaternion(),level:new Quaternion()
   }))
-  const carry=new Euler(),delta=new Quaternion(),parent=new Quaternion()
+  const carry=new Euler(),cross=new Euler(),delta=new Quaternion(),parent=new Quaternion()
   let weapon:Weapon|'unarmed'='unarmed',lastWeapon:Weapon='katana'
   let pickup:{id:Weapon,tick:number}|undefined
-  let aiming=false,aimingLastTick=false,aimYaw=0,aimPitch=0
+  let aiming=false,aimingLastTick=false,aimYaw=0,aimPitch=0,sprint=false
   let recoil=Infinity,upperWeight=0,shoulder=0,offset=0
   let upperSource:Take|Pose|undefined,draw=0,pendingShot=false
 
@@ -92,9 +92,11 @@ export function createCombat(pose:Pose,{required}:Library){
     if(!active){
       pendingShot=false
       aiming=false
+      sprint=false
       recoil=Infinity
       return
     }
+    sprint=input.gait==='sprint'&&!input.crouch
     aimingLastTick=aiming
     aiming=!!input.aim
     aimYaw=input.facingYaw??(aiming&&aimingLastTick?aimYaw:yaw)
@@ -185,8 +187,10 @@ export function createCombat(pose:Pose,{required}:Library){
     // above ground (including hip twist), then take local rib and shoulder
     // deltas so none of the parents' motion is added twice.
     const armed=weapon==='carbine'&&!reaching
-    shoulder+=clamp(Number(armed&&aiming)-shoulder,seconds*7)
-    const motion=MathUtils.lerp(.85,.55,shoulder)
+    const lower=sprint?MathUtils.smoothstep(speed,3.2,4.5):0
+    shoulder+=clamp(Number(armed&&aiming)*(1-lower)-shoulder,seconds*7)
+    const sprintCarry=armed?MathUtils.smoothstep(speed,3.0,4.8)*(1-shoulder):0
+    const motion=MathUtils.lerp(MathUtils.lerp(.85,1,sprintCarry),.55,shoulder)
     let lean=0
     if(armed||next===guard){
       spine.fromArray(pose.rotations,4*pelvis).multiply(mid.fromArray(pose.rotations,spineIndex))
@@ -195,7 +199,7 @@ export function createCombat(pose:Pose,{required}:Library){
       if(armed){
         copyPose(pose,stride)
         carry.setFromQuaternion(spine.multiply(idleSpine),'YXZ')
-        lean=low*30*degree
+        lean=(low*30+sprintCarry*11)*degree
         carry.x=lean+motion*(carry.x-lean)
         carry.y*=motion
         carry.z*=motion
@@ -228,9 +232,15 @@ export function createCombat(pose:Pose,{required}:Library){
         pendingShot=false
         recoil=0
       }
-      const pitch=MathUtils.lerp(-23*degree,aimPitch,shoulder)
+      const pitch=MathUtils.lerp((-23-7*sprintCarry)*degree,aimPitch,shoulder)
       const weight=Math.abs(pitch)/(35*degree)*upperWeight
       layer(pose,pitch>0?upAim:downAim,{additiveFrom:neutral,weight,mask:upperBodyMask},pose)
+      if(sprintCarry>.01){
+        // Angle the carbine across the chest during sprint so it rides with the stride.
+        const rArm=4*skeleton.index('rightShoulder')
+        adjustment.setFromEuler(cross.set(6*degree*sprintCarry,24*degree*sprintCarry,-8*degree*sprintCarry,'YXZ'))
+        mid.fromArray(pose.rotations,rArm).multiply(adjustment).toArray(pose.rotations,rArm)
+      }
       if(recoil<=14){
         required('carbineRecoil').bound.sample(recoil*dt,over)
         layer(pose,over,{additiveFrom:neutral,mask:upperBodyMask},pose)

@@ -1,12 +1,12 @@
-import {controls} from '../locomotion/controls.ts'
+import {controls,type OrbitCamera} from './controls.ts'
 import type {Kind} from '../locomotion/rig.ts'
 import {studio} from './studio.ts'
 
 const status=document.querySelector('p')!
 const button=(id:string)=>document.querySelector<HTMLButtonElement>('#'+id)!
 const views={
-  rear:{yaw:Math.PI,pitch:-.235},front:{yaw:0,pitch:-.235},
-  side:{yaw:-Math.PI/2,pitch:-.235},overview:{yaw:Math.PI-.46,pitch:-.91}
+  rear:{yaw:Math.PI,pitch:-.18,distance:1},front:{yaw:0,pitch:-.18,distance:1},
+  side:{yaw:-Math.PI/2,pitch:-.18,distance:1},overview:{yaw:Math.PI-.46,pitch:-.91,distance:1}
 }
 
 async function start(){
@@ -18,7 +18,7 @@ async function start(){
     Object.assign(window,{studio:scene})
     return
   }
-  const camera={...views.rear}
+  const camera:OrbitCamera={...views.rear}
   const view=document.querySelector<HTMLSelectElement>('#view')!
   const feel=document.querySelector<HTMLInputElement>('#feel')!
   const value=document.querySelector<HTMLOutputElement>('#feel-value')!
@@ -88,7 +88,6 @@ async function start(){
         Object.assign(camera,views.rear)
       }
       const input=inputs.input()
-      if(input.aim&&input.gait==='sprint')input.gait='walk'
       if(button(input.gait).ariaPressed!=='true'){
         for(const pace of paces)pace.ariaPressed=String(pace.id===input.gait)
       }

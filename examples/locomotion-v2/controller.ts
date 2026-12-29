@@ -13,11 +13,11 @@ export type MoveInput=Controls & {crouch?:boolean}
 const dt=1/60,degree=Math.PI/180,tail=horizons[horizons.length-1]+dt
 const wrap=(a:number)=>Math.atan2(Math.sin(a),Math.cos(a))
 const clamp=(a:number,max:number)=>MathUtils.clamp(a,-max,max)
-const pace={walk:1.45,run:3.9,sprint:6.8}
-const crouchDepth=.26,standingDepth=.11
+const pace={walk:1.5,run:3.2,sprint:4.5},sprintRate=1.22
+const crouchDepth=.24,standingDepth=.11
 
 export function createController(rig:ReturnType<typeof createRig>,library:Library){
-  const {skeleton}=rig,{required,db}=library
+  const {skeleton}=rig,{required,db,idleTake}=library
   const pose=createPose(skeleton),lower=createPose(skeleton),previous=createPose(skeleton),target=createPose(skeleton)
   const ground=createGrounding(rig),blend=createInertializer(skeleton)
   const combat=createCombat(pose,library),crossing=createCrossing(pose)
@@ -27,7 +27,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
   let gather=slashRecovery
   const hipHeight=3*skeleton.index('pelvis')+1
   const limits={soft:false,scratch:new Float32Array(12)}
-  let take=required('standing'),tick=0,x=0,y=0,z=0,yaw=0,speed=0,vx=0,vy=0,vz=0
+  let take=idleTake,tick=0,x=0,y=0,z=0,yaw=0,speed=0,vx=0,vy=0,vz=0,playRate=1
   let responsiveness=.5,groundingWeight=1,backward=false,untilSearch=0,turnRate=0
   let lastGoal=0,lastTravel=0,lastAim=false,brakeEnd=0
 
@@ -66,10 +66,11 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
   }
 
   function reset(startX=0,startZ=0,heading=0){
-    take=required('standing')
+    take=idleTake
     x=startX;z=startZ;yaw=heading
     y=sampleRootGround(x,z,Infinity).height
     tick=speed=vx=vy=vz=impact=untilSearch=turnRate=lastGoal=brakeEnd=0
+    playRate=1
     lastTravel=yaw
     groundingWeight=1
     gather=slashRecovery
@@ -115,7 +116,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     lastGoal=goal;lastTravel=travel;lastAim=combat.aiming
     // Let a change of level play through until the *blended* pelvis reaches
     // the new stride range. Reversing the command may interrupt either way.
-    const transition=take.stance&&take.clip.name!==take.stance
+    const transition=take.role==='transition'
     const depth=skeleton.rest.translations[hipHeight]-lower.translations[hipHeight]
     if(transition&&!changed&&!end&&(stance==='crouch'?depth<crouchDepth:depth>standingDepth))return
     if(goal||changed||!take.stance)brakeEnd=0
@@ -123,61 +124,62 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     brakeEnd=0
     if(!changed&&!inputChanged&&!transition&&!end&&--untilSearch>0)return
     untilSearch=Math.round(7-4*r)
-    const braking=!goal&&speed>.18,launch=goal>.15&&speed<.18
-    const urgent=changed||end||braking||launch||reversal||Math.abs(goal-speed)>.8
+    const braking=!goal&&speed>.22,launch=goal>.25&&speed<.25
+    const cuttingNow=take.role==='cut'&&!changed&&!end&&goal>.2&&steering<.55&&Math.abs(angle)>.32
+    if(cuttingNow)return
+    const urgent=changed||end||braking||launch||reversal||Math.abs(goal*playRate-speed)>.9
     const steadyAim=combat.aiming&&goal>0&&!inputChanged&&steering<.08&&Math.abs(angle)<.15
     const changingHeight=changed&&!!take.stance&&(take.stance==='crouch'||stance==='crouch')
     const trajectory=predict(goal,travel,angle)
-    const descendingWalk=goal>0&&goal<=1.5&&trajectory[trajectory.length-1].position[1]<-.05
-    const path=combat.aiming||stance==='crouch'?4.8:1.6+.8*r
+    const endRise=trajectory[trajectory.length-1].position[1]
+    const onSlope=stance==='standing'&&!combat.aiming&&goal>.3&&Math.abs(endRise)>.045
+    const cutting=stance==='standing'&&!combat.aiming&&goal>.3&&(reversal||Math.abs(angle)>.85)
+    const stopping=braking&&stance==='standing'&&!combat.aiming&&!changed&&!transition
+    const idleState=!goal&&Math.abs(angle)<.2&&!braking&&stance==='standing'&&!combat.aiming
+    const turnInPlace=!goal&&Math.abs(angle)>=.2&&!braking&&stance==='standing'&&!combat.aiming
+    const path=combat.aiming||stance==='crouch'?4.8:1.8+.8*r
     const level=stance==='crouch'?'standToCrouch':'crouchToStand'
-    const variant=level+(!goal?'':goal<=1.5?'Walk':'Jog')
-    const start=stance==='crouch'?1.2:.8
-    const stop=braking&&stance==='standing'&&!combat.aiming&&!changed&&!transition&&inputChanged
-    const approach=stop?library.stops.reduce((best,s)=>
-      Math.abs(s.speed-speed)<Math.abs(best-speed)?s.speed:best,Infinity):0
-    const stops=stop?library.stops.filter(s=>s.speed===approach):[]
-    // Ride out the free SOMA stride at a sustained flat-ground pace.
-    // Re-enter by phase, leaving at least one complete stride to play.
-    const straight=goal>=pace.run&&Math.abs(angle)<.1&&steering<.05&&speed>goal*.8&&
-      Math.abs(trajectory[trajectory.length-1].position[1])<.01&&!changed&&!transition
-      ?library.strides.find(s=>Math.abs(s.speed-goal)<.1):undefined
-    if(straight&&time>=straight.start&&time<straight.end-.1)return
-    const poseWeight=changingHeight||transition?1:urgent?.12:.55
-    const result=db.search({pose:lower,previous,dt,trajectory},{
+    const variant=level+(!goal?'':goal<=1.7?'Walk':'Jog')
+    const start=stance==='crouch'?1.0:.7
+    const poseWeight=changingHeight||transition?1:urgent?.14:.55
+    const runSearch=(strict:boolean)=>db.search({pose:lower,previous,dt,trajectory},{
       eligible:(clip,t)=>{
         const next=required(clip.name)
         if(next.stance!==stance||t>=clip.duration-tail)return false
-        if(changingHeight)return clip.name===variant&&t>=start-.12&&t<=start+.13
-        if(clip.name!==stance)return false
-        const localSpeed=next.speeds![Math.round(t*30)]
-        if(!combat.aiming&&goal&&Math.abs(angle)>1.4&&localSpeed>2)return false
-        if(straight&&(t<straight.start+.23||t>straight.end-.52))return false
-        if(descendingWalk&&localSpeed>1.85)return false
-        // A crouch launch can otherwise bounce between two idle approaches
-        // without reaching either first step, especially at low responsiveness.
-        if(goal>.5&&(speed>.5||stance==='crouch')&&Math.abs(angle)<.6&&localSpeed<goal*.55)return false
-        if(stop){
-          // Enter on the braking step after the leading foot has swung out.
-          const entry=.16+.08*r
-          return stops.some(s=>t>=s.time+entry&&t<=s.time+entry+.10)
+        if(changingHeight)return clip.name===variant&&t>=start-.15&&t<=start+.25
+        if(next.role==='transition')return false
+        if(strict){
+          if(idleState)return next.role==='idle'&&t<1.6
+          if(turnInPlace)return next.role==='idle'
+          if(stopping)return next.role==='stop'
+          if(onSlope)return next.role==='slope'
+          // Flat-ground hybrid states never pull slope or stop clips.
+          if(next.role==='slope'||next.role==='stop'||next.role==='idle')return false
+          if(cutting){
+            if(next.role!=='cut'&&next.role!=='combo')return false
+            if(speed>3.6&&next.speedTier!=='fast'&&next.speedTier!=='run')return false
+            if(speed<2.0&&next.speedTier==='fast')return false
+            // Enter right into the plant-and-push launch window so the full sharp reversal plays out.
+            return t>=.30&&t<=.85
+          }
+          if(launch&&stance==='standing'&&!combat.aiming)return next.role==='start'||next.role==='move'
+          const localSpeed=next.speeds![Math.round(t*30)]
+          if(goal>.5&&(speed>.5||stance==='crouch')&&Math.abs(angle)<.6&&localSpeed<goal*.55)return false
+          if(!goal&&stance!=='standing')return localSpeed<.25
         }
-        if(!goal&&Math.abs(angle)<.2&&!braking)return t<1.45&&(clip!==take.clip||time<1.45||t<time-.65)
         if(clip!==take.clip)return true
         if(!end&&Math.abs(t-time)<1e-6)return true
-        // A short rewind can replay one planted step forever. A backward
-        // cut must reach past the current support phase.
-        return t>time+.15||t<time-(straight?.48:.65)
+        return t>time+.15||t<time-.65
       },
-      continuation:!changed&&!end?{clipId:take.clip.name,time}:undefined,
-      // With a steady crouch input, alternating between similar takes
-      // faster than the blend can finish cancels the arm and leg swing.
-      transitionCost:urgent?0:stance==='crouch'?.85:steadyAim?.52-.12*r:.23-.17*r,
-      weights:{trajectory:path,facing:combat.aiming?1.05:path,elevation:12,positions:poseWeight,
+      continuation:!changed&&!end&&(strict?!(stopping&&take.role!=='stop')&&!(onSlope&&take.role!=='slope')&&!(!onSlope&&take.role==='slope'):true)
+        ?{clipId:take.clip.name,time}:undefined,
+      transitionCost:urgent?0:stance==='crouch'?.85:steadyAim?.52-.12*r:.24-.17*r,
+      weights:{trajectory:path,facing:combat.aiming?1.05:path,elevation:onSlope?14:4,positions:poseWeight,
         velocities:poseWeight*.55,curves:poseWeight*.56}
     })
+    const result=runSearch(true)??runSearch(false)
     if(!result)throw Error('No eligible motion for '+stance)
-    if(stop)brakeEnd=stops.find(s=>Math.abs(s.time-result.time)<.45)!.time+.71
+    if(stopping&&required(result.clip.name).role==='stop')brakeEnd=Math.min(result.clip.duration-tail,result.time+.75)
     if(result.continued)return
     const fromSlash=take===slash
     const hemisphere=changed&&(take.stance==='backpedal'||stance==='backpedal')
@@ -188,7 +190,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
       copyPose(entry,settle)
       gather=0
     }
-    blend.transition(entry,fromSlash?slashRecovery:hemisphere||changingHeight||transition?.22:stop?.16-.06*r:.24-.11*r)
+    blend.transition(entry,fromSlash?slashRecovery:hemisphere||changingHeight||transition?.22:stopping?.16-.06*r:.24-.11*r)
   }
 
   function move(input:MoveInput,strength:number,travel:number){
@@ -196,18 +198,18 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     const rel=wrap(travel-aimYaw),side=Math.abs(rel)
     const walk=input.gait==='walk'
     const limit=(input.crouch?28:43)*degree
-    const tactical=walk?1.1:1.3+.55*Math.max(0,Math.cos(rel))**2
-    const requested=strength*(input.crouch?walk?1.05:1.85:aiming?tactical:pace[input.gait])
+    const forward=Math.max(0,Math.cos(rel))
+    const aimSprint=aiming&&input.gait==='sprint'&&!input.crouch&&strength>.1&&forward>.55
+    const aimRun=1.7+1.1*forward**2
+    const tactical=walk?1.2:aimSprint?pace.sprint:aimRun
+    const requested=strength*(input.crouch?walk?1.15:1.75:aiming?tactical:pace[input.gait])
     // Match the fastest incline take before a sprint hits a grade.
     // Continue through the last contact before accelerating on the flat.
     const incline=requested>pace.run&&[-.65,0,1,2].some(d=>{
       const [nx,,nz]=sampleRootGround(x+d*input.x,z+d*input.z,Infinity).normal
       return Math.abs(nx*input.x+nz*input.z)>.08
     })
-    const desired=incline?pace.run:requested
-    // Brake into sharp cuts before the next full stride.
-    const corner=MathUtils.smoothstep(Math.abs(wrap(travel-yaw)),.7,1.8)
-    const goal=aiming||input.crouch?desired:MathUtils.lerp(desired,Math.min(desired,pace.walk),corner)
+    const goal=incline?pace.run:requested
     backward=aiming&&!input.crouch&&goal>=.15&&side>(backward?92:108)*degree
     // Both upright hemispheres share the exit from crouch. Keep matching
     // its standing destination until the pelvis has risen into stride range.
@@ -215,19 +217,32 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
       lower.translations[hipHeight]<skeleton.rest.translations[hipHeight]-standingDepth
     const stance=input.crouch?'crouch':backward&&!rising?'backpedal':'standing'
     const opening=goal<.15?(input.crouch?-22:-28)*degree:clamp(backward?wrap(rel-Math.PI):rel,limit)
-    const facing=aiming?aimYaw+opening:input.crouch?input.facingYaw??yaw:travel
+    const facing=aiming&&!aimSprint?aimYaw+opening:input.crouch?input.facingYaw??yaw:travel
     const angle=wrap(facing-yaw)
     match(stance,goal,travel,angle)
-    const {translation,rotation}=take.bound.rootMotion('root',tick*dt,(tick+1)*dt)
+    // Play SOMA's clean 4.5 m/s fast run at 1.35x during flat sprint (~6.0 m/s)
+    // so both animation and root displacement scale together with zero foot sliding.
+    const fastSprint=input.gait==='sprint'&&!input.crouch&&!incline&&strength>.5&&(!aiming||aimSprint)&&
+      Math.abs(angle)<.45&&take.stance==='standing'&&take.role!=='slope'&&take.role!=='stop'
+    const targetRate=fastSprint?sprintRate:1
+    playRate+=(targetRate-playRate)*(1-Math.exp(-8*dt))
+    const {translation,rotation}=take.bound.rootMotion('root',tick*dt,(tick+playRate)*dt)
     const [dx,dy,dz]=translation
     const spin=wrap(2*Math.atan2(rotation[1],rotation[3]))
     const r=responsiveness
     const distance=Math.hypot(dx,dz)
-    const turning=aiming?clamp(angle*14,5.7+.5*r):clamp(angle*(7+9*r),4+7*r)
-    turnRate+=((aiming?turning:spin/dt*.45+turning*.8)-turnRate)*(aiming?.35:.26+.3*r)
-    if(aiming)turnRate=clamp(turnRate,5.7+.5*r)
+    const turning=aiming&&!aimSprint?clamp(angle*14,5.7+.5*r):clamp(angle*(7+9*r),4+7*r)
+    const inCut=take.role==='cut'&&!aiming&&!input.crouch&&Math.abs(angle)>.2
+    // During a real SOMA cut clip, let the animation's actual root spin drive the turn
+    // with only a gentle Feel-scaled assist so the feet visibly step through the pivot.
+    const spinBlend=MathUtils.smoothstep(Math.abs(angle),.22,.8)
+    const desiredTurn=aiming&&!aimSprint?turning:
+      inCut?spin/dt+clamp(angle*(.25+.9*r),.25+.8*r):
+      spin/dt*.35*spinBlend+turning*.85
+    turnRate+=(desiredTurn-turnRate)*(aiming&&!aimSprint?.35:inCut?.45:.26+.3*r)
+    if(aiming&&!aimSprint)turnRate=clamp(turnRate,5.7+.5*r)
     yaw+=turnRate*dt
-    if(aiming&&Math.abs(angle)<=Math.abs(turnRate*dt)&&angle*turnRate>=0){
+    if(aiming&&!aimSprint&&Math.abs(angle)<=Math.abs(turnRate*dt)&&angle*turnRate>=0){
       yaw+=wrap(facing-yaw)
       turnRate=0
     }
@@ -236,22 +251,25 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     const measured=distance/dt
     // Keep the incoming direction on release. The measured braking step
     // carries the hips over the plant until only idle sway remains.
-    const turn=aiming||input.crouch?0:MathUtils.smoothstep(Math.abs(angle),.5,2.3)
-    const paceGoal=Math.abs(dy)>.05*distance?Math.min(3.5,goal):goal
-    const stride=MathUtils.lerp(measured,paceGoal,aiming?.84:goal>=pace.run?.88:.25+.5*r)
-    const pivot=aiming||input.crouch?0:MathUtils.smoothstep(Math.abs(turnRate),2,5)
-    const drive=Math.min(stride,measured*(1.12+.16*r))*(1-Math.max(turn,pivot)*(.9-.28*r))
+    const turn=aiming||input.crouch||inCut?0:MathUtils.smoothstep(Math.abs(angle),.5,2.3)
+    const paceGoal=(Math.abs(dy)>.05*distance?Math.min(pace.run,goal):goal)*playRate
+    // Trust MotionBricks' real foot speed 1:1 during steady run/sprint/cuts so feet never skate on ice.
+    const rootDriven=inCut||(!aiming&&!input.crouch&&goal>=pace.walk&&Math.abs(angle)<.45)||aimSprint
+    const stride=rootDriven?measured:MathUtils.lerp(measured,paceGoal,aiming?.84:.25+.5*r)
+    const pivot=aiming||input.crouch||inCut?0:MathUtils.smoothstep(Math.abs(turnRate),2,5)
+    const drive=inCut?measured:Math.min(stride,measured*(1.03+.05*r))*(1-Math.max(turn,pivot)*(.9-.28*r))
     const braking=!goal&&speed>.015&&measured>.09
     const velocity=goal?drive:braking?Math.min(speed,measured):0
-    const direction=braking?Math.atan2(vx,vz):travel+wrap(yaw+Math.atan2(dx,dz)-travel)*turn*(1-.72*r)
-    const changing=take.clip.name!==stance
-    const k=1-Math.exp(-dt*(changing?6+3*r:braking?24+15*r:10+16*r))
+    const clipDir=yaw+Math.atan2(dx,dz)
+    const direction=braking?Math.atan2(vx,vz):inCut?clipDir:travel+wrap(clipDir-travel)*turn*(1-.72*r)
+    const changing=take.role==='transition'
+    const k=1-Math.exp(-dt*(changing?6+3*r:inCut?24+12*r:braking?24+15*r:16+18*r))
     const ax=(velocity*Math.sin(direction)-vx)*k,az=(velocity*Math.cos(direction)-vz)*k
-    const gain=Math.min(1,(.29+.22*r)/Math.max(.001,Math.hypot(ax,az)))
+    const gain=inCut?1:Math.min(1,(.45+.3*r)/Math.max(.001,Math.hypot(ax,az)))
     vx+=ax*gain
     vz+=az*gain
     if(!goal&&Math.hypot(vx,vz)<.01)vx=vz=0
-    tick++
+    tick+=playRate
     integrate(input,strength,distance>.001?dy/distance:0)
   }
 

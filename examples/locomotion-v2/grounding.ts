@@ -87,9 +87,12 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
 
   // Both the approaching and supporting shoe reach from the same
   // flat footprint. Continue beyond the hinge around the end of the toe.
-  function reachPitch(foot:Foot,base:Vector3,heading:Quaternion){
+  function reachPitch(foot:Foot,base:Vector3,heading:Quaternion,allowFront=false){
     const {hinge,length,forefoot}=foot
     localHip.copy(start).sub(base).applyQuaternion(q.copy(heading).invert())
+    // On flat/uphill ground, only roll onto the toe for a trailing (push-off) foot.
+    // Front-foot reach-down is only for stepping onto a lower surface (stairs/downhill).
+    if(!allowFront&&localHip.z<0)return 0
     const comfortable=length-extensionMargin-softZone
     const hipToBall=localHip.distanceTo(hinge)
     if(hipToBall<=comfortable||localHip.length()<=comfortable)return 0
@@ -186,8 +189,9 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
         const descending=gap(planted,v.copy(toeTip).applyQuaternion(rotation))-margin
         const base=point.copy(planted)
         base.y-=Math.max(0,descending)
-        const peel=Math.max(.14*swivel,pitch,reachPitch(foot,base,rotation))
-        if(!held)foot.peel=Math.max(0,foot.lastPitch)
+        const lowerStep=descending>.015
+        const peel=Math.max(.14*swivel,pitch,reachPitch(foot,base,rotation,lowerStep))
+        if(!held)foot.peel=lowerStep?Math.max(0,foot.lastPitch):Math.max(0,pitch)
         foot.peel+=clamp(Math.min(peel,1.42)-foot.peel,seconds*7)
         if(foot.peel>0){
           const bend=Math.min(maxToeFlex,Math.max(0,foot.peel-Math.atan2(descending,toeTip.z-heelPoint.z)))
@@ -259,14 +263,13 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
         angles.z=clamp(angles.z+foot.bank,.42)
         orientation.setFromEuler(angles)
       }
-      // Begin a toe-first landing while the foot is still swinging. Let
-      // the approaching forefoot hang down to reach a low surface. It
-      // starts bending at the hinge as the sole accepts weight.
-      if(!contact&&surface.height>y-.45&&lift<.12){
+      // Begin a toe-first landing only when stepping down onto a lower surface
+      // (stairs or downhill). Never force ballerina toe-pointing on flat ground.
+      if(!contact&&surface.height<y-.015&&surface.height>y-.45&&lift<.12){
         rotation.setFromAxisAngle(up,angles.y)
         planted.copy(target)
         planted.y-=gap(planted,v.copy(toeTip).applyQuaternion(rotation))
-        const demand=reachPitch(foot,planted,rotation)
+        const demand=reachPitch(foot,planted,rotation,true)
         const approach=1-MathUtils.smoothstep(lift,.04,.12)
         angles.x=MathUtils.lerp(angles.x,Math.max(angles.x,Math.min(1.42,demand)),approach)
         orientation.setFromEuler(angles)

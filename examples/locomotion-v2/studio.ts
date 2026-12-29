@@ -54,13 +54,13 @@ export async function studio(canvas:HTMLCanvasElement){
   const moving=[floor],scene={geometry},objects=[...geometry]
   const presentation={...defaultPresentation,adaptation:false,temporal:false,bloom:0,clouds:0,fog:0}
   const lighting={direction:312,elevation:62,intensity:.92,fill:1.07}
-  const camera:Camera={p:[0,0,0],yaw:0,pitch:0,fov:.39}
-  let active=male,cx=0,cy=0,cz=0,shoulder=0,eye=1.6
+  const camera:Camera={p:[0,0,0],yaw:0,pitch:0,fov:.52}
+  let active=male,cx=0,cy=0,cz=0,shoulder=0,eye=1.6,boomSmooth=4.8,distSmooth=1
 
   function reset(kind:Kind,x=0,z=0,yaw=0){
     active=actors[kind]
     active.controller.reset(x,z,yaw)
-    cx=x;cy=active.controller.y;cz=z;shoulder=0;eye=1.6
+    cx=x;cy=active.controller.y;cz=z;shoulder=0;eye=1.6;boomSmooth=4.8;distSmooth=1
   }
   function step(input:MoveInput){
     const c=active.controller
@@ -71,7 +71,7 @@ export async function studio(canvas:HTMLCanvasElement){
     cy+=(c.y-cy)*.24
     cz+=(c.z-cz)*.34
   }
-  function render(orbit:{yaw:number,pitch:number},zoom=shoulder,overview=false,profile=false){
+  function render(orbit:{yaw:number,pitch:number,distance?:number},zoom=shoulder,overview=false,profile=false){
     const {controller:c,model,draw,update}=active
     update(c.pose)
     draw.p=[c.x,c.y,c.z]
@@ -95,22 +95,20 @@ export async function studio(canvas:HTMLCanvasElement){
       const d=Math.max(42,45/aspect)
       camera.p=[-front[0]*d,-front[1]*d,2-front[2]*d]
     }else{
-      const height=Math.max(2.72,2.12/aspect)
-      const distance=height/(2*Math.tan(.39/2))
-      const target=cy+.92+(eye-.92)*zoom
-      const range=distance+(Math.max(1.34,1.24/aspect)-distance)*zoom
-      const shift=raycastCamera([cx,target,cz],right,Math.min(.435,.39*aspect)*zoom)
+      distSmooth+=((orbit.distance??1)-distSmooth)*.18
+      const baseFov=.52
+      const baseDist=Math.max(4.4,3.4/aspect)*distSmooth
+      const target=cy+1.06+(eye-1.06)*zoom
+      const aimDist=Math.max(1.55,1.35/aspect)*Math.min(1.25,Math.max(.65,distSmooth))
+      const range=baseDist+(aimDist-baseDist)*zoom
+      const shift=raycastCamera([cx,target,cz],right,Math.min(.42,.36*aspect)*(.28+.72*zoom))
       const px=cx+right[0]*shift,pz=cz+right[2]*shift
-      let direction=front
-      let boom=raycastCamera([px,target,pz],[-front[0],-front[1],-front[2]],range)
-      if(boom<1.8-zoom*.95){
-        camera.pitch=Math.min(camera.pitch,-Math.atan2(1.1,Math.max(.01,boom*Math.cos(camera.pitch))))
-        direction=basis(camera).front
-        boom=raycastCamera([px,target,pz],[-direction[0],-direction[1],-direction[2]],range)
-      }
-      camera.fov=Math.min(1.5,2*Math.atan(height/(2*Math.max(.01,boom))))
-      camera.fov+=(.78-camera.fov)*zoom
-      camera.p=[px-direction[0]*boom,target-direction[1]*boom,pz-direction[2]*boom]
+      const hit=raycastCamera([px,target,pz],[-front[0],-front[1],-front[2]],range)
+      // Gentle damped collision pull-in: never hijack pitch or warp FOV into fisheye.
+      const desired=Math.max(.85,hit<range?hit-.15:range)
+      boomSmooth+=(desired-boomSmooth)*(desired<boomSmooth?.28:.10)
+      camera.fov=baseFov+(.68-baseFov)*zoom
+      camera.p=[px-front[0]*boomSmooth,target-front[1]*boomSmooth,pz-front[2]*boomSmooth]
     }
     objects.length=geometry.length
     objects.push(...moving)
