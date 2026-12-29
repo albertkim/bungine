@@ -53,7 +53,7 @@ function ramp(id:string,x:number,degrees:number,h:number,color:string){
 }
 ramp('gentle',-6,12,1.2,'#73c6c0')
 ramp('steep',6,22,1.8,'#edab65')
-const stair=block(0,4,entry,entry+count*tread,count*rise,'stairs')
+const stair=block(0,4,entry-tread/2,entry+(count-.5)*tread,count*rise,'stairs')
 for(let i=0;i<count;i++){
   const start=entry+i*tread,h=(i+1)*rise,z=start+tread/2
   solids.push({...stair,start,end:start+tread,top:h,grade:0,normal:up})
@@ -61,48 +61,24 @@ for(let i=0;i<count;i++){
   box('nose-'+i,[0,h-.0225,start+.02],[4,.045,.04],trim)
   box('tread-'+i,[0,h-.0225,z+.02],[4,.045,tread-.04],'#bedcf4',true)
 }
-deck('stair-deck',0,stair.end,4,4,stair.top,'#9ec9ed')
+block(0,4,stair.end,entry+count*tread,stair.top,'deck')
+deck('stair-deck',0,entry+count*tread,4,4,stair.top,'#9ec9ed')
 deck('vault',0,-11,3,.45,.9,'#ffae50','vault')
 deck('waist',-12,-5,4,3,1.1,'#73c6c0','clamber')
 deck('chest',-12,2,4,3,1.5,'#edab65','clamber')
 deck('pedestal',11.5,-.45,1.65,.9,.85,'#c2d8ed')
 
-function sample(x:number,z:number,refY:number,foot:boolean):Surface{
+function sample(x:number,z:number,refY:number):Surface{
   for(const b of blocks){
     if(x<b.left||x>b.right||z<b.start||z>=b.end)continue
-    const treadTop=foot&&b.kind==='stairs'
-    const height=treadTop?rise*Math.min(count,1+Math.floor((z-b.start)/tread+1e-9)):
-      b.grade?(z-b.start)*b.grade:b.top
-    if(height<=refY+.45)return {height,normal:treadTop?up:b.normal,kind:b.kind}
+    const height=b.grade?(z-b.start)*b.grade:b.top
+    if(height<=refY+.45)return {height,normal:b.normal,kind:b.kind}
   }
   return yard
 }
 
-export function sampleRootGround(x:number,z:number,refY:number){return sample(x,z,refY,false)}
-export function sampleFootSurface(x:number,z:number,refY:number){return sample(x,z,refY,true)}
-
-// Centre the shoe on a tread, leaving room for the toe roll before
-// the next riser. The trailing end may overhang the open edge.
-export function treadCentre(x:number,z:number){
-  if(x<stair.left||x>stair.right||z<stair.start-tread||z>=stair.end)return z
-  if(z<stair.start)return Math.min(z,stair.start-.155)
-  return stair.start+(Math.floor((z-stair.start)/tread)+.5)*tread-.04
-}
-
-// Lead a swinging shoe over a nosing before the toe crosses its edge.
-export function swingHeight(x:number,z:number,refY:number,height:number){
-  const ahead=sampleFootSurface(x,z+rise,refY)
-  if(ahead.kind!=='stairs'||ahead.height<=height)return height
-  const t=Math.min(1,((z+rise-stair.start)%tread)/rise)
-  return height+(ahead.height-height)*t*t*(3-2*t)
-}
-
-// Horizontal travel still blocked by a riser at this point in the swing.
-export function riserOverlap(x:number,y:number,z:number){
-  if(x<stair.left||x>stair.right||z<stair.start||z>=stair.end||y>=stair.top)return 0
-  const edge=stair.start+Math.max(0,Math.floor(y/rise))*tread
-  return Math.max(0,z-edge+.008)
-}
+export function sampleRootGround(x:number,z:number,refY:number){return sample(x,z,refY)}
+export function sampleFootSurface(x:number,z:number,refY:number){return sample(x,z,refY)}
 
 // Horizontal circle vs rectangle. Resolve only the component into the wall.
 // Sloping entrances use the height at the nearest point, including at corners.
@@ -111,7 +87,7 @@ export function resolveCapsule(x:number,y:number,z:number,radius:number,height:n
   for(const b of blocks){
     if(y+height<=0||x<b.left-radius||x>b.right+radius||z<b.start-radius||z>b.end+radius)continue
     const px=bound(x,b.left,b.right),pz=bound(z,b.start,b.end)
-    if((b.grade?(pz-b.start)*b.grade:b.top)<=y+.22)continue
+    if((b.grade?Math.min(b.top,(pz-b.start)*b.grade):b.top)<=y+.22)continue
     const dx=x-px,dz=z-pz,d2=dx*dx+dz*dz
     if(d2>=radius*radius)continue
     if(d2){

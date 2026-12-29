@@ -3,9 +3,9 @@ import {blend as blendPose,copyPose,createAnimator,createInertializer,createPose
 import {applyJointLimits} from '@bungine/renderer/animation/limits'
 import {createContactLock} from '@bungine/renderer/animation/contacts'
 import {createLimbSolver,pelvisOffset,pivotContact,softenReach,transportPole} from '@bungine/renderer/animation/ik'
-import {createMotionWarp,warpStride} from '@bungine/renderer/animation/warping'
+import {createMotionWarp} from '@bungine/renderer/animation/warping'
 import {createInteraction} from '@bungine/renderer/animation/interactions'
-import {capsuleRadius,probeLedge,sampleRootGround,sampleFootSurface,swingHeight,treadCentre,riserOverlap,resolveCapsule} from './course.ts'
+import {capsuleRadius,probeLedge,sampleRootGround,sampleFootSurface,resolveCapsule} from './course.ts'
 import type {createRig} from './rig.ts'
 import type {loadLibrary,Take} from './library.ts'
 
@@ -66,7 +66,7 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
   const limits={soft:false,scratch:new Float32Array(12)}
   let take=idle,tick=0,age=0,speed=0,vx=0,vz=0
   let x=0,y=0,z=0,yaw=0,look=0,bank=0,turnRate=0,steer=0
-  let vy=0,slopeLean=0,groundingWeight=1,stride=1
+  let vy=0,slopeLean=0,groundingWeight=1
   let lateral=0,lastHeading=0,lastGait:Gait='run',moving=false
   function sample(){
     return take.bound.sample(tick*dt,target,{loop:take.loop,inPlace:'root'})
@@ -92,14 +92,14 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
         .toArray(pose.rotations,j)
     }
     applyJointLimits(pose,limits)
-    ground.update(pose,x,y,z,yaw,seconds,groundingWeight,stride)
+    ground.update(pose,x,y,z,yaw,seconds,groundingWeight)
   }
   function reset(startX=0,startZ=0,heading=0){
     take=idle
     tick=age=speed=vx=vy=vz=look=bank=slopeLean=turnRate=steer=lateral=lastHeading=0
     x=startX;z=startZ;yaw=heading
     y=sampleRootGround(x,z,Infinity).height
-    groundingWeight=stride=1
+    groundingWeight=1
     inFlight=false;obstacle=undefined;impact=0
     moving=false
     ground.reset()
@@ -285,7 +285,6 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     inFlight=fall
     vy=impact=0
     age=0
-    stride=1
     turnRate=steer=lateral=0
     blend.transition(sample(),fall?.16:.14)
   }
@@ -347,8 +346,11 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
   }
   function done(input:MoveInput){
     if(inFlight)return false
-    if(obstacle)return tick>=(obstacle.vault?51:take.ticks)
-    return tick>=(input.x||input.z?58+Math.round(impact*10):take.ticks)
+    if(obstacle){
+      if(obstacle.vault)return tick>=(input.x||input.z?58:take.ticks)
+      return tick>=(input.x||input.z?88:take.ticks)
+    }
+    return tick>=(input.x||input.z?Math.min(take.ticks,66+Math.round(impact*10)):take.ticks)
   }
   function resume(input:MoveInput,strength:number,angle:number){
     const cruise=speed>1.7?'run':'walk'
@@ -382,7 +384,7 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
       take=required(cut.name)
       tick=Math.round(cut.time/dt)
       age=0
-      blend.transition(sample())
+      blend.transition(sample(),leaving?.24:undefined)
     }
     // Directional launches take a real step around the stance foot. Once
     // clear, converge on the requested line over the next few strides.
@@ -425,17 +427,11 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
     if(moving&&(family==='start'||Math.abs(lateral)>.0001)&&Math.abs(change)<.001)
       lateral+=velocity*dt*Math.sin(travel-desired)
     const dx=Math.sin(travel),dz=Math.cos(travel)
-    const here=sampleRootGround(x,z,y)
-    // Shorten the approach as well as the step. Keep cadence and the
-    // matcher's gait speed independent of the available tread depth.
-    const stairs=here.kind==='stairs'||sampleRootGround(x+.58*dx,z+.58*dz,y).kind==='stairs'
-    stride+=((stairs?(input.gait==='walk'?.65:.52):1)-stride)*.24
     vx=velocity*dx
     vz=velocity*dz
-    const next=resolveCapsule(x+vx*dt*stride,y,z+vz*dt*stride,capsuleRadius,1.78)
+    const next=resolveCapsule(x+vx*dt,y,z+vz*dt,capsuleRadius,1.78)
     const surface=sampleRootGround(next.x,next.z,y)
     if(y-surface.height>.09){
-      vx*=stride;vz*=stride
       begin(null,true)
       advance(input,strength,desired)
       return {}
@@ -457,7 +453,7 @@ export function createController(rig:Rig,{takes,db}:ReturnType<typeof loadLibrar
   }
   return {
     step,reset,pose,
-    get x(){return x},get y(){return y},get z(){return z},get yaw(){return yaw},get speed(){return speed*stride},
+    get x(){return x},get y(){return y},get z(){return z},get yaw(){return yaw},get speed(){return speed},
     get groundingWeight(){return groundingWeight},
     get take(){return take},get time(){return tick*dt},
   }
@@ -492,7 +488,7 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
     const release={offset:new Vector3(),turn:new Quaternion(),bend:new Quaternion(),weight:0}
     const support={hip:new Vector3().toArray(),target:new Vector3().toArray(),weight:0,reach:length-softZone}
     return {hip,knee,ankle,tip,hinge,length,lock,forefoot,release,support,chain:[hip,knee,ankle] as const,
-      tilt:0,bank:0,level:-Infinity,progress:0,
+      tilt:0,bank:0,
       options:{pole:new Vector3().toArray(),orientation:new Quaternion().toArray(),limits:true}}
   })
   const supports=feet.map(f=>f.support)
@@ -507,7 +503,6 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
     for(const foot of feet){
       foot.lock.reset()
       foot.release.weight=foot.tilt=foot.bank=0
-      foot.level=-Infinity
     }
     drop=0
   }
@@ -515,20 +510,18 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
   // Sample under each articulated probe, including the free shoe. At the
   // probe's XZ the signed plane distance is dy * normal.y. Divide by
   // normal.y for the vertical ankle correction, never by the root normal.
-  function gap(p:Vector3,offset:Vector3,anticipate:number){
+  function gap(p:Vector3,offset:Vector3){
     const px=root.x+c*(p.x+offset.x)+s*(p.z+offset.z)
     const pz=root.z-s*(p.x+offset.x)+c*(p.z+offset.z)
     const surface=sampleFootSurface(px,pz,root.y)
-    let h=surface.height
-    if(anticipate)h+=anticipate*(swingHeight(px,pz,root.y,h)-h)
-    return p.y+offset.y-(h-root.y)
+    return p.y+offset.y-(surface.height-root.y)
   }
-  function clearance(foot:Foot,p:Vector3,anticipate=0){
+  function clearance(foot:Foot,p:Vector3){
     const {hinge,forefoot}=foot
-    let low=gap(p,v.copy(heelPoint).applyQuaternion(orientation),anticipate)
+    let low=gap(p,v.copy(heelPoint).applyQuaternion(orientation))
     for(const offset of forefoot){
       v.copy(offset).applyQuaternion(toeRotation).add(hinge).applyQuaternion(orientation)
-      low=Math.min(low,gap(p,v,anticipate))
+      low=Math.min(low,gap(p,v))
     }
     return low
   }
@@ -538,22 +531,8 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
     toeRotation.fromArray(pose.rotations,4*foot.tip)
     return clearance(foot,end)
   }
-  function behindRiser(foot:Foot,p:Vector3,level:number){
-    function overlap(offset:Vector3){
-      const px=root.x+c*(p.x+offset.x)+s*(p.z+offset.z)
-      const pz=root.z-s*(p.x+offset.x)+c*(p.z+offset.z)
-      return riserOverlap(px,level+offset.y,pz)
-    }
-    let shift=overlap(v.copy(heelPoint).applyQuaternion(orientation))
-    for(const offset of foot.forefoot){
-      v.copy(offset).applyQuaternion(toeRotation).add(foot.hinge).applyQuaternion(orientation)
-      shift=Math.max(shift,overlap(v))
-    }
-    p.x+=s*shift
-    p.z-=c*shift
-  }
 
-  function update(pose:Pose,x:number,y:number,z:number,yaw:number,seconds:number,weight:number,stride:number){
+  function update(pose:Pose,x:number,y:number,z:number,yaw:number,seconds:number,weight:number){
     if(!weight){reset();return}
     if(weight<1)copyPose(pose,ungrounded)
     forwardKinematics(pose,model)
@@ -582,15 +561,8 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
       const pivot=pitch<0?heelPoint:hinge
       roll.copy(pivot).applyAxisAngle(pitchAxis,pitch).sub(pivot).applyAxisAngle(up,heading)
       target.copy(end)
-      if(stride!==1)target.fromArray(warpStride(end.toArray(),start.toArray(),
-        {heading:0,yaw:0,maxYaw:0,scale:stride,scaleRange:[.5,1]}))
       point.copy(target).add(roll).applyAxisAngle(up,yaw).add(root).setY(y)
       origin.copy(start).applyAxisAngle(up,yaw).add(root).setY(y)
-      const middle=(heel[2]+toe[2])*.5*Math.cos(yaw+heading)
-      const centre=point.z+middle
-      let shift=treadCentre(point.x,centre)-centre
-      if(shift&&c<0)shift+=.046*c
-      if(!lock.state.planted)point.z+=shift
       const signal=!lock.state.planted&&lift>.012?0:pose.curves[i]
       const {anchor,weight:lockWeight,swivelDelta,planted:active}=lock.update(point.toArray(),origin.toArray(),yaw+heading,
         signal,seconds,[0,0,ball[2]])
@@ -648,16 +620,6 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
         applyJointLimits(pose,{bones:[tip],soft:false})
         toeRotation.fromArray(pose.rotations,4*tip)
       }
-      // Ease the free shoe towards the next footprint. Limit its travel
-      // across the riser while rolling off the previous tread.
-      if(stride<.99&&Number.isFinite(foot.level)){
-        const approach=(contact?0:shift)*MathUtils.smoothstep(target.z-start.z,-.04,.1)
-        const pz=z-s*target.x+c*target.z
-        const pace=stride>.56?MathUtils.lerp(2.75,6,MathUtils.smoothstep(stride,.7,.95)):5
-        const dz=foot.progress+clamp(pz+approach-foot.progress,pace*seconds)-pz
-        target.x-=s*dz
-        target.z+=c*dz
-      }
       // Transform the slope into the shoe's heading frame. A pump at its
       // pitch stop bears on the forefoot instead of driving the heel down.
       const surface=sampleFootSurface(x+c*target.x+s*target.z,z-s*target.x+c*target.z,y)
@@ -671,22 +633,10 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
         angles.z=clamp(angles.z+foot.bank,.42)
         orientation.setFromEuler(angles)
       }
-      const anticipate=contact?0:MathUtils.smoothstep(lift,.002,.054)
-      const surfaceGap=clearance(foot,target,anticipate)
+      const surfaceGap=clearance(foot,target)
       const floor=target.y+margin-surfaceGap
       const swing=Math.max(0,lift-margin,target.y-end.y+lift-margin)
-      const extra=surface.kind==='stairs'&&stride>.56&&stride<.99?.11*anticipate:0
-      target.y=floor+(1-contact)*(swing+extra)
-      if(stride<.99&&Number.isFinite(foot.level)){
-        const limit=foot.level+(stride>.56?2.4:3.4)*seconds
-        if(target.y+y>limit){
-          // Keep the toe behind the vertical face until the swing has
-          // cleared it. Raising to the whole tread in one tick would pop.
-          behindRiser(foot,target,limit)
-          target.y=Math.max(limit-y,target.y+margin-clearance(foot,target))
-        }
-      }
-      target.y=Math.max(target.y,foot.level-y-(stride>.56&&stride<.99?2.35:contact?4.5:3.4)*seconds)
+      target.y=floor+(1-contact)*swing
       // A free shoe must not chase the bottom of a drop.
       if(surface.height<y-.45)target.y=Math.max(target.y,end.y)
       else if(surface.height<y){
@@ -701,7 +651,7 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
       options.pole[0]=pole[0];options.pole[1]=pole[1];options.pole[2]=pole[2]
       orientation.toArray(options.orientation)
     }
-    const lower=pelvisOffset(supports,drop,seconds,{maxDrop:.38,response:stride<.99?26:65})
+    const lower=pelvisOffset(supports,drop,seconds,{maxDrop:.38,response:65})
     drop=Math.min(lower,drop*Math.exp(-12*seconds))
     pose.translations[3*pelvis+1]+=drop
     for(const {support,length,chain,options} of feet){
@@ -716,19 +666,12 @@ function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexion}:Rig
     for(const foot of feet){
       let d=solvedGap(pose,foot)
       if(d<-.001){
-        if(stride<.99&&d<-.04){
-          end.y=Math.max(end.y,foot.level-y+3.4*seconds)
-          behindRiser(foot,end,y+end.y)
-          d=clearance(foot,end)
-        }
         end.y+=Math.max(0,.0006-d)
         if(weight<1)orientation.toArray(foot.options.orientation)
         solve(pose,foot.chain,end.toArray(),foot.options)
         forwardKinematics(pose,model)
         d=solvedGap(pose,foot)
       }
-      foot.level=y+end.y
-      foot.progress=z-s*end.x+c*end.z
       low=Math.min(low,d)
     }
     if(low<0)pose.translations[3*pelvis+1]+=.00035-low
