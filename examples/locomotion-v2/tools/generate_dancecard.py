@@ -19,9 +19,10 @@ from sequence import Recipe, cut
 from soma import SomaSession, fk, heading
 
 rad = np.radians
-CROUCH_HEIGHT, HIP_CEILING, LEAN = .745, .77, 26
+CROUCH_HEIGHT, HIP_CEILING, LEAN = .65, .68, 38
 CROUCH_PACES = (1.05, 1.85)
 TACTICAL_PACE = 1.85
+RUN, SPRINT = 3.9, 6.8
 
 
 def rotation(axis, angle):
@@ -38,7 +39,7 @@ def stance(rest, height, width, lean, guides):
     for side, j, arm in [(1, 22, 10), (-1, 26, 16)]:
         hip = [0., height, 0.] + q[0] @ rest[j]
         # SOMA shortens the fore-aft reach by about a third at rest.
-        ankle = np.array([side*width, .083, .035 + side*.17])
+        ankle = np.array([side*width, .083, .035 + side*.19])
         axis = ankle-hip
         d = np.linalg.norm(axis)
         axis /= d
@@ -65,7 +66,9 @@ def stance(rest, height, width, lean, guides):
                 flex = 42 if gait == 'run' else 38
                 trace.update(first=index, elbowFlex=flex)
                 arms = guides[gait][1][index:index+4, 10:22]
-                body[:, 10:22] = rotation('x', lean) @ arms
+                # Aim the ribs into the crouch but leave the counter-swing
+                # clear of the knees when the torso folds over the thighs.
+                body[:, 10:22] = rotation('x', lean-12) @ arms
                 for elbow in (12, 18):
                     body[:, elbow:elbow+4] = rotation('x', -flex) @ body[:, elbow:elbow+4]
             matrices[:] = matrices @ body
@@ -103,7 +106,7 @@ def fit_stance(take, rest, *, crouch=False, transition=False, first=0):
     if crouch:
         # Keep vertical step detail while bringing the slow drift back to the cue.
         level = gaussian_filter1d(root[:, 1], 4)
-        weight = np.clip((.98-level)/.16, 0., 1.) if transition else np.ones_like(level)
+        weight = np.clip((.98-level)/.26, 0., 1.) if transition else np.ones_like(level)
         root[:, 1] += weight*(np.clip(level, CROUCH_HEIGHT, HIP_CEILING)-level)
         take['cleanup'].update(hipCeiling=HIP_CEILING, transition=transition)
         facing = Rotation.from_euler('y', yaw[:, None]).as_matrix()
@@ -117,6 +120,14 @@ def fit_stance(take, rest, *, crouch=False, transition=False, first=0):
         fold = Rotation.from_rotvec(rad(-8)*weight[:, None]*lateral).as_matrix()
         for elbow in (12, 18):
             q[:, elbow:elbow+4] = fold[:, None] @ q[:, elbow:elbow+4]
+        # The predictor pulls the idle footprints together in a deep squat.
+        # Refit the settled stance along its own heading, leaving strides alone.
+        forward = facing[:, :, 2]
+        speed = np.linalg.norm(np.gradient(root[:, [0, 2]], axis=0), axis=1)*30
+        quiet = weight*gaussian_filter1d(np.clip(1-speed/.45, 0., 1.), 3)
+        stagger = np.sum((joints[:, 24]-joints[:, 28])*forward, axis=1)
+        offset = .5*quiet*np.maximum(0., .36-stagger)
+        take['cleanup'].update(idleStagger=.36)
     if downhill.any():
         # Keep the downhill counterbalance forward, fading across the entry
         # and exit strides without changing the predicted footfalls.
@@ -139,6 +150,8 @@ def fit_stance(take, rest, *, crouch=False, transition=False, first=0):
         free = .5+.45*(load[:, 1-side]-load[:, side])
         margin = gaussian_filter1d(maximum_filter1d(free*deficit, window), 2)
         ankle = joints[:, j+2] + (1-2*side)*margin[:, None]*lateral
+        if crouch:
+            ankle += (1-2*side)*offset[:, None]*forward
         hip = root + q[:, 0] @ rest[j]
         axis = ankle-hip
         length = np.linalg.norm(axis, axis=1, keepdims=True)
@@ -164,22 +177,29 @@ def fit_stance(take, rest, *, crouch=False, transition=False, first=0):
             q[affected, k] = delta.as_matrix()[affected] @ q[affected, k]
 
     if crouch:
-        # Only lift a low wrist, keeping its heading and the hand's local twist.
+        # Keep the counter-swing while damping the common fore-aft drift
+        # that can bring both hands over the lead knee in sideways steps.
         fitted = fk(root, q, rest)
+        wrists = np.sum((fitted[:, [13, 19]]-root[:, None])*forward[:, None], axis=2)
+        drift = wrists.mean(axis=1)
         knee = fitted[:, [23, 27], 1].max(axis=1)
-        for elbow in (12, 18):
-            wrist = elbow + 1
-            low = fitted[:, wrist, 1] < knee
-            if not low.any():
-                continue
-            forearm = fitted[low, wrist] - fitted[low, elbow]
+        for side, elbow in enumerate((12, 18)):
+            # Retain the forearm's heading and wrist twist. Leave room for
+            # the longer retargeted arms and a rising swing knee.
+            origin = fitted[:, elbow]
+            forearm = fitted[:, elbow+1]-origin
             length = np.linalg.norm(forearm, axis=1)
-            height = knee[low] - fitted[low, elbow, 1]
-            lift = np.arcsin(np.clip(height/length, -1, 1)) - np.arcsin(forearm[:, 1]/length)
+            height = np.maximum(knee+.18, root[:, 1]+.055)-origin[:, 1]
+            lift = np.maximum(0., np.arcsin(np.clip(height/length, -1, 1))-
+                              np.arcsin(np.clip(forearm[:, 1]/length, -1, 1)))
             axis = np.cross(forearm, [0., 1., 0.])
             axis /= np.maximum(1e-6, np.linalg.norm(axis, axis=1, keepdims=True))
-            delta = Rotation.from_rotvec(axis*lift[:, None]).as_matrix()
-            q[low, elbow:elbow+4] = delta[:, None] @ q[low, elbow:elbow+4]
+            delta = Rotation.from_rotvec(axis*(weight*lift)[:, None]).as_matrix()
+            q[:, elbow:elbow+4] = delta[:, None] @ q[:, elbow:elbow+4]
+            swing = wrists[:, side]-drift
+            correction = 1.65*(drift-.22)-.58*swing
+            adjust = Rotation.from_rotvec(lateral*(weight*correction)[:, None]).as_matrix()
+            q[:, elbow-1:elbow+4] = adjust[:, None] @ q[:, elbow-1:elbow+4]
 
 
 def standing(session, idle, trace):
@@ -192,7 +212,7 @@ def standing(session, idle, trace):
         guides[gait] = forecast(recipe, idle, 12, speed)
         card.context[gait] = recipe.segments
 
-    def drive(seconds, speed, degrees=0, grade=0., gait=None, braking=False):
+    def drive(seconds, speed, degrees=0, grade=0., gait=None, braking=False, free=False):
         if not gait:
             gait = 'run' if speed >= 2.1 else 'walk' if speed or degrees else 'idle'
         start = card.frame
@@ -213,59 +233,94 @@ def standing(session, idle, trace):
             q[:] = q @ body
             return dict(guide=gait, first=index, lean=lean, gaze=gaze)
         tokens = 8 if braking else 7 if grade or (degrees and not speed) else 9 if abs(degrees/seconds)>90 else 12
-        card.drive(seconds, speed, turn=rad(degrees), grade=grade, cue=cue, max_tokens=tokens)
+        if not braking and (speed >= 5 or speed >= RUN and not degrees):
+            tokens = 10
+        card.drive(seconds, speed, turn=rad(degrees), grade=grade, cue=None if free else cue, max_tokens=tokens)
 
     drive(2., 0.)
     for angle in (90, -90, 180, -180):
         drive(1.2, 0., angle)
         drive(.8, 0.)
-    for speed in (.7, 1.45, 2.3, 3., 4.3, 5.2):
+    for speed in (.7, 1.45, 2.6, RUN, 5.4, SPRINT):
         drive(2.6, speed)
-    for speed in (4.3, 3., 2.3, 1.45, .7, 0.):
+    for speed in (5.4, RUN, 2.6, 1.45, .7, 0.):
         drive(1., speed)
-    for speed in (1.45, 3., 4.6):
-        if speed > 4:
-            drive(.8, 2.5)
+    for speed in (1.45, RUN, SPRINT):
+        if speed == SPRINT:
+            drive(.8, RUN)
             drive(.7, speed)
         else:
+            if speed == RUN:
+                drive(.8, 2.6)
             drive(1.5, speed)
         for angle in (58, -58, -112, 112):
             drive(1.5, speed, angle)
+        if speed == SPRINT:
+            drive(.6, RUN)
+        if speed >= RUN:
+            drive(.6, 2.6)
         card.drive(1., 0., max_tokens=8)
-    for sign in (1, -1):
-        for angle in (90, 180):
-            # Vary approach duration to load the other foot before reversing direction.
-            drive(1.5 if sign == 1 else 1.2, 3.)
-            drive(.8, 2.3, sign*angle)
-            drive(1., 3.)
-        card.drive(1., 0., max_tokens=8)
+    for speed in (RUN, SPRINT):
+        for sign in (1, -1):
+            drive(.8, RUN if speed == SPRINT else 2.6)
+            for angle in (90, 180):
+                # Brake into the cut and accelerate away on the new heading.
+                drive(1.5 if sign == 1 else 1.2, speed)
+                if speed == SPRINT:
+                    drive(.5, RUN)
+                drive(.8, 3.5 if speed == SPRINT and angle == 90 else 2.6, sign*angle)
+                drive(1., RUN)
+            if speed == SPRINT:
+                drive(1., SPRINT)
+                drive(.6, RUN)
+            drive(.6, 2.6)
+            card.drive(1., 0., max_tokens=8)
     drive(1., 1.15)
     for sign in (1, -1):
         drive(3.5, 1.2, grade=sign*.24)
         drive(3.5, TACTICAL_PACE, grade=.18 if sign > 0 else -.16, gait='tactical')
-        drive(3.5, 2.65, grade=.16 if sign > 0 else -.13)
+        drive(3.5, 3.5, grade=.16 if sign > 0 else -.13)
     drive(1., 1.45)
     drive(1.6, 0.)
     # Straight braking approaches on both support phases, through to a quiet idle.
     stops = []
-    for speed in (1.45, 3., 5.2):
+    for speed in (1.45, RUN, SPRINT):
         for approach in (1.6, 1.87):
+            if speed >= RUN:
+                drive(.8, RUN if speed == SPRINT else 2.6)
             drive(approach, speed)
             stops.append(dict(first=card.frame, speed=speed))
             # Shorten the last stride towards a walking plant. Give SOMA the
             # remaining stopping distance without dictating a final body pose.
-            drive(.4, speed*.58, gait='walk', braking=True)
+            drive(.4, speed*.58, gait='run' if speed == SPRINT else 'walk', braking=True)
             card.drive(.85, 0., max_tokens=8)
             drive(.8, 0.)
     # Keep the heading independent of travel. Leave the body unmasked so
     # SOMA chooses foot placement, shoulder motion and the weight transfer.
+    drive(1.2, 0.)
     diagonal = card.frame
     for speed in (1.15, 1.60):
         for angle in (42, -42):
             card.drive(2.8, speed, travel_yaw=card.yaw+rad(angle), max_tokens=10)
             card.drive(1.2, 0., hard_stop=True)
+    # Accelerate before dropping the pose masks. Keep the full-speed
+    # stretch short enough to retain alternating strikes in the forecast.
+    drive(1., 2.6)
+    strides = [dict(first=card.frame, speed=RUN)]
+    drive(2.4, RUN, free=True)
+    strides[-1].update(end=card.frame)
+    drive(1., 5.4)
+    strides.append(dict(first=card.frame, speed=SPRINT))
+    drive(1.6, SPRINT, free=True)
+    # The final right strike loses contact confidence on deceleration.
+    # Keep the last complete alternating pair for continuous sprinting.
+    strides[-1].update(end=card.frame-11)
+    # Leave a full prediction horizon beyond the last searchable stride.
+    drive(1., RUN)
     take = card.take()
-    take['recipe']['stops'] = stops
+    # Follow the hips more closely through high-speed changes of direction.
+    take['path_options'].update(heading_window=7)
+    take['recipe'].update(stops=stops, strides=strides)
     fit_stance(take, session.rest, first=diagonal)
     take['contact_options'].update(enter_height=.085, hold_height=.105, enter_speed=.72, hold_speed=.81,
                                    hold_confidence=.16)
@@ -347,7 +402,7 @@ if __name__ == '__main__':
                  backpedal=backpedal(session, idle, trace))
     transition = dict(speed_edges=[], turn_edges=[], grade_edges=[])
     coverage = dict(
-        standing=dict(speed_edges=[.2, 1., 1.9, 2.7, 3.7, 4.8], turn_edges=[-150, -60, -15, 15, 60, 150],
+        standing=dict(speed_edges=[.2, 1., 1.9, 2.7, 3.7, 4.8, 6.5], turn_edges=[-150, -60, -15, 15, 60, 150],
                       grade_edges=[-.2, -.05, .05, .2]),
         crouch=dict(speed_edges=[.2, 1., 1.5], turn_edges=[-60, -15, 15, 60], grade_edges=[], compass=True),
         backpedal=dict(speed_edges=[.2, 1., 1.5], turn_edges=[], grade_edges=[], compass=(135, 180, 225)),

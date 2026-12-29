@@ -17,7 +17,7 @@ import {traversal} from '../../locomotion/tools/traversal.ts'
 import {profile} from '../../locomotion/tools/transfer.ts'
 
 type Stop={first:number,speed:number}
-type CardTake=SomaTake & {floorY:number[],recipe:{stance:Stance,stops?:Stop[]}}
+type CardTake=SomaTake & {floorY:number[],recipe:{stance:Stance,stops?:Stop[],strides?:(Stop & {end:number})[]}}
 const directory=new URL('../../../public/locomotion-v2/',import.meta.url)
 const bytes=readFileSync(new URL('dancecard.json.gz',import.meta.url))
 const source:Omit<SomaSource,'takes'> & {takes:Record<string,CardTake>}=JSON.parse(gunzipSync(bytes).toString())
@@ -222,7 +222,8 @@ const packs=(['male','female'] as const).map(kind=>{
     const clip=danceClip(name,take,style,floorY)
     const {stance}=take.recipe
     const stops=take.recipe.stops?.map(({first,speed})=>({time:first/source.fps,speed}))
-    const metadata={family:'dancecard',stance,stops,searchable:true,provenance}
+    const strides=take.recipe.strides?.map(({first,end,speed})=>({start:first/source.fps,end:end/source.fps,speed}))
+    const metadata={family:'dancecard',stance,stops,strides,searchable:true,provenance}
     return {clip,metadata,loop:false,floorY}
   })
   const actions=[...traversal(rig),...authorCombat(rig,ground)].map(entry=>({

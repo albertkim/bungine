@@ -9,14 +9,13 @@ import type {createRig} from '../locomotion/rig.ts'
 type Rig=ReturnType<typeof createRig>
 const clamp=(a:number,max:number)=>MathUtils.clamp(a,-max,max)
 
-// Keep the reach buffer below the extension reserve in the sampled gait.
-const softZone=.0005
+const softZone=.006,extensionMargin=.0015
 const up=new Vector3(0,1,0)
 const pitchAxis=new Vector3(1,0,0)
 const position=(pose:Pose,bone:number)=>new Vector3().fromArray(pose.translations,3*bone)
 
 // In the shoe's sagittal plane, solve the hip-pivot-ankle triangle for
-// the roll that preserves the sampled hip-to-ankle distance (knee bend).
+// the roll needed to keep the knee bent at the requested reach.
 function contactPitch(hip:Vector3,pivot:Vector3,arm:Vector3,reach:number){
   const x=hip.x-pivot.x,y=hip.y-pivot.y,z=hip.z-pivot.z
   const cosine=(x*x+y*y+z*z+arm.lengthSq()-reach*reach)/(2*Math.hypot(y,z)*arm.length())
@@ -33,12 +32,13 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
     const hinge=position(skeleton.rest,tip)
     const length=position(skeleton.rest,knee).length()+position(skeleton.rest,ankle).length()
     const lock=createContactLock({confidence:[.5,.6],engageRate:60,releaseRate:10,
-      reach:[.72,.87],turn:[.4,.7],compliance:{maxCorrection:.35,maxTwist:.32}})
+      reach:[.72,.87],turn:[.5,.7],compliance:{maxCorrection:.35,maxTwist:.39}})
     const forefoot=[ball,toe].map(offset=>new Vector3(...offset).sub(hinge))
     const release={offset:new Vector3(),turn:new Quaternion(),bend:new Quaternion(),weight:0}
     const support={hip:new Vector3().toArray(),target:new Vector3().toArray(),weight:0,reach:length-softZone}
     return {hip,knee,ankle,tip,hinge,length,lock,forefoot,release,support,chain:[hip,knee,ankle] as const,
-      tilt:0,bank:0,step:0,stairPitch:0,stairs:false,pivots:[new Vector3(),new Vector3(),new Vector3()],probe:-1,
+      tilt:0,bank:0,unloaded:0,awaitSwing:false,peel:0,lastPitch:0,lastFlex:0,
+      ankleY:0,floor:0,kneeAngle:0,maxReach:length,pivots:[new Vector3(),new Vector3(),new Vector3()],probe:-1,
       options:{pole:new Vector3().toArray(),orientation:new Quaternion().toArray(),limits:true}}
   })
   const supports=feet.map(f=>f.support)
@@ -48,15 +48,16 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
   const roll=new Vector3(),localHip=new Vector3(),arm=new Vector3(),v=new Vector3()
   const orientation=new Quaternion(),toeRotation=new Quaternion(),rotation=new Quaternion()
   const q=new Quaternion(),angles=new Euler()
-  let drop=0,c=1,s=0
+  let drop=0,grade=0,c=1,s=0
   function reset(){
     for(const foot of feet){
       foot.lock.reset()
-      foot.release.weight=foot.tilt=foot.bank=foot.step=0
+      foot.awaitSwing=false
+      foot.release.weight=foot.tilt=foot.bank=foot.unloaded=foot.peel=0
       foot.probe=-1
-      foot.stairs=false
+      foot.lastPitch=foot.lastFlex=0
     }
-    drop=0
+    drop=grade=0
   }
 
   // Sample under each articulated probe, including the free shoe. At the
@@ -84,19 +85,36 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
     return clearance(foot,end)
   }
 
+  // Both the approaching and supporting shoe reach from the same
+  // flat footprint. Continue beyond the hinge around the end of the toe.
+  function reachPitch(foot:Foot,base:Vector3,heading:Quaternion){
+    const {hinge,length,forefoot}=foot
+    localHip.copy(start).sub(base).applyQuaternion(q.copy(heading).invert())
+    const comfortable=length-extensionMargin-softZone
+    const hipToBall=localHip.distanceTo(hinge)
+    if(hipToBall<=comfortable||localHip.length()<=comfortable)return 0
+    arm.copy(hinge).negate()
+    const pitch=contactPitch(localHip,hinge,arm,comfortable)
+    if(pitch<=maxToeFlex)return Math.max(0,pitch)
+    arm.applyAxisAngle(pitchAxis,maxToeFlex).sub(forefoot[1])
+    return maxToeFlex+Math.max(0,contactPitch(localHip,toeTip,arm,comfortable))
+  }
+
   function update(pose:Pose,x:number,y:number,z:number,yaw:number,seconds:number,weight:number,
-    vx:number,vz:number,grade:number){
+    vx:number,vz:number,sampledGrade:number,matched:boolean){
     if(!weight)reset()
+    // The legs blend across a motion cut. Their reference ground must
+    // follow the same transition when the next sample is on another grade.
+    grade+=(sampledGrade-grade)*(1-Math.exp(-seconds*18))
+    if(Math.abs(grade)<.0001)grade=0
     if(weight&&weight<1)copyPose(pose,ungrounded)
     forwardKinematics(pose,model)
     root.set(x,y,z)
     c=Math.cos(yaw);s=Math.sin(yaw)
     const distance=Math.hypot(vx,vz)
-    const flight=pose.curves.every(v=>v<.5)
     if(weight)for(let i=0;i<feet.length;i++){
       const foot=feet[i]
-      const {hip,knee,ankle,tip,hinge,lock,forefoot,release,support,options}=foot
-      if(flight)lock.reset()
+      const {hip,knee,ankle,tip,hinge,length,lock,forefoot,release,support,options}=foot
       start.fromArray(model.translations,3*hip)
       mid.fromArray(model.translations,3*knee)
       end.fromArray(model.translations,3*ankle)
@@ -117,14 +135,25 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
       roll.copy(pivot).applyAxisAngle(pitchAxis,pitch).sub(pivot).applyAxisAngle(up,heading)
       target.copy(end)
       const side=i===0?1:-1
-      const marginX=.065*(1-MathUtils.smoothstep(Math.abs(end.z),.22,.48))
-      target.x=side*Math.max(side*target.x,marginX)
+      const marginX=.072*(1-MathUtils.smoothstep(Math.abs(end.z),.22,.48))
+      const lateralOffset=side*end.x-marginX
+      target.x=side*(marginX+.5*(lateralOffset+Math.hypot(lateralOffset,.025)))
+      // Seed the first footprint under the already pitched forefoot.
+      // A descending toe landing may be far ahead of the flat heel.
+      const arriving=!lock.state.planted&&foot.lastPitch>0&&pose.curves[i]>.5
+      if(arriving&&sampleFootSurface(x+c*target.x+s*target.z,z-s*target.x+c*target.z,y).height<y-.005){
+        const bend=MathUtils.clamp(foot.lastFlex,0,foot.lastPitch)
+        roll.copy(forefoot[1]).applyAxisAngle(pitchAxis,-bend).add(hinge)
+          .applyAxisAngle(pitchAxis,foot.lastPitch).sub(toeTip).applyAxisAngle(up,heading)
+      }
       point.copy(target).add(roll).applyAxisAngle(up,yaw).add(root).setY(y)
       origin.copy(start).applyAxisAngle(up,yaw).add(root).setY(y)
       // A cut can replace a swing with a plant on the opposite side of the
       // hips. Let the shoe unload and travel through the new step rather
       // than dragging its old anchor through the other leg.
-      if(lock.state.planted){
+      const held=lock.state.planted,loaded=pose.curves[i]>.5
+      if(!loaded||distance<.4)foot.awaitSwing=false
+      if(held){
         const [px,,pz]=lock.state.anchor
         const lateral=side*((px-x)*c-(pz-z)*s)
         const stretch=Math.hypot(point.x-px,point.z-pz)
@@ -132,12 +161,15 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
         // Let each foot find its new spot as the crouch settles. Release
         // turning feet before the lock runs out of twist compliance.
         const lowStance=pose.translations[3*pelvis+1]<skeleton.rest.translations[3*pelvis+1]-.16
-        const strideLimit=distance<.055?(lowStance?.04:.12):.21
-        if(lateral<.015||stretch>strideLimit||reach>.54||Math.abs(lock.state.headingDelta)>.30)foot.step=.12
+        const strideLimit=distance<.055?(lowStance?.025:.12):.31
+        if(lateral<.006||stretch>strideLimit||reach>.64||Math.abs(lock.state.headingDelta)>.37)pose.curves[i]=0
       }
-      foot.step=Math.max(0,foot.step-seconds)
-      if(foot.step||!lock.state.planted&&lift>.06&&weight===1)pose.curves[i]=0
+      if(!held&&(foot.unloaded>0||foot.awaitSwing||weight===1&&(lift>.012||angle-pitch>.14)))pose.curves[i]=0
       const signal=pose.curves[i]>.5
+      // Wait for a real swing after a forced release. A late catch on
+      // the same support curve can produce a one-frame second plant.
+      if(held&&loaded&&!signal)foot.awaitSwing=true
+      foot.unloaded=held&&!signal?.14:Math.max(0,foot.unloaded-seconds)
       const {anchor,weight:lockWeight,swivelDelta,planted:active}=lock.update(point.toArray(),origin.toArray(),yaw+heading,
         signal,seconds,[0,0,ball[2]])
       const contact=active?lockWeight:0
@@ -147,33 +179,20 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
         planted.fromArray(anchor).sub(root).applyAxisAngle(up,-yaw)
         const swivel=MathUtils.smoothstep(Math.abs(swivelDelta),.13,.29)
         const curl=Math.max(.13*swivel,pitch>0?MathUtils.clamp(flex-pitch,0,.08):0)
-        planted.y=margin-heel[1]
-        // Roll about the planted ball as the hip passes the footprint.
-        // On uphill slopes and stairs, peel the trailing heel onto the
-        // toes much sooner so the back leg pushes off instead of dragging flat.
-        const footGround=sampleFootSurface(x+c*planted.x+s*planted.z,z-s*planted.x+c*planted.z,y)
-        const uphill=distance?Math.max(0,-(footGround.normal[0]*vx+footGround.normal[2]*vz)/distance):0
-        const stairUp=footGround.kind==='stairs'&&uphill>.2
-        const early=uphill*(.42+Math.max(0,.3-maxDorsiflexion))
-        localHip.copy(start).sub(planted).applyQuaternion(q.copy(rotation).invert())
-        const shoeYaw=yaw+heading+swivelDelta
-        const forward=vx*Math.sin(shoeYaw)+vz*Math.cos(shoeYaw)
-        // Behind the hip is a landing, not a push-off, during a backpedal.
-        const trail=forward<=.15||localHip.z<=0?0:stairUp
-          ?MathUtils.smoothstep(localHip.z,.01,.16)
-          :MathUtils.smoothstep(localHip.z,Math.max(.01,toe[2]-early),toe[2]+ball[2]-early)
-        // A trailing uphill toe can peel off as the hip passes it. Let
-        // leg reach lift the shoe instead of sinking into the front knee.
-        support.weight*=1-trail*Math.min(1,uphill/.18)
-        if(pitch>0||trail>0||swivel>0){
-          const reach=start.distanceTo(end)
-          arm.copy(hinge).negate()
-          const push=trail*(stairUp?.52:uphill*1.35)
-          const bend=Math.min(maxToeFlex,Math.max(.14*swivel,push,pitch+(contactPitch(localHip,hinge,arm,reach)-pitch)*trail))
-          if(bend===maxToeFlex){
-            support.weight=0
-            arm.applyAxisAngle(pitchAxis,bend).sub(forefoot[1])
-            const tipPitch=trail*Math.max(0,contactPitch(localHip,toeTip,arm,reach))
+        // Measure from the actual support plane. The animation's ankle
+        // can be well above a trailing footprint when the pelvis climbs.
+        planted.y+=margin-Math.min(gap(planted,v.copy(heelPoint).applyQuaternion(rotation)),
+          gap(planted,v.copy(toeTip).applyQuaternion(rotation)))
+        const descending=gap(planted,v.copy(toeTip).applyQuaternion(rotation))-margin
+        const base=point.copy(planted)
+        base.y-=Math.max(0,descending)
+        const peel=Math.max(.14*swivel,pitch,reachPitch(foot,base,rotation))
+        if(!held)foot.peel=Math.max(0,foot.lastPitch)
+        foot.peel+=clamp(Math.min(peel,1.42)-foot.peel,seconds*7)
+        if(foot.peel>0){
+          const bend=Math.min(maxToeFlex,Math.max(0,foot.peel-Math.atan2(descending,toeTip.z-heelPoint.z)))
+          if(foot.peel>bend){
+            const tipPitch=foot.peel-bend
             planted.sub(v.copy(toeTip).applyAxisAngle(pitchAxis,tipPitch).sub(toeTip).applyQuaternion(rotation))
             rotation.multiply(q.setFromAxisAngle(pitchAxis,tipPitch))
           }
@@ -185,6 +204,17 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
           planted.sub(roll.applyAxisAngle(up,swivelDelta))
           rotation.multiply(q.setFromAxisAngle(pitchAxis,pitch))
           pose.rotations.set(skeleton.rest.rotations.subarray(4*tip,4*tip+4),4*tip)
+        }
+        // Keep the anchor through the roll. Fade the correction when
+        // even the toe can no longer support a comfortable knee angle.
+        const reach=start.distanceTo(planted)/length
+        support.weight*=1-MathUtils.smoothstep(reach,.94,.996)
+        if(!support.weight){
+          // Finish this roll before carrying the solved offset into swing.
+          lock.reset()
+          foot.unloaded=.14
+          foot.awaitSwing=true
+          pose.curves[i]=0
         }
         q.fromArray(pose.rotations,4*tip)
         release.weight=contact
@@ -229,25 +259,54 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
         angles.z=clamp(angles.z+foot.bank,.42)
         orientation.setFromEuler(angles)
       }
-      // Both the last tread and the yard are level. The one-frame hitch
-      // comes from the change in ankle roll as the contact is released.
-      let easing=false
-      if(foot.stairs&&!contact){
-        const delta=angles.x-foot.stairPitch
-        if(Math.abs(delta)>8*seconds){
-          angles.x=foot.stairPitch+clamp(delta,8*seconds)
-          orientation.setFromEuler(angles)
-          easing=true
-        }
+      // Begin a toe-first landing while the foot is still swinging. Let
+      // the approaching forefoot hang down to reach a low surface. It
+      // starts bending at the hinge as the sole accepts weight.
+      if(!contact&&surface.height>y-.45&&lift<.12){
+        rotation.setFromAxisAngle(up,angles.y)
+        planted.copy(target)
+        planted.y-=gap(planted,v.copy(toeTip).applyQuaternion(rotation))
+        const demand=reachPitch(foot,planted,rotation)
+        const approach=1-MathUtils.smoothstep(lift,.04,.12)
+        angles.x=MathUtils.lerp(angles.x,Math.max(angles.x,Math.min(1.42,demand)),approach)
+        orientation.setFromEuler(angles)
       }
-      foot.stairs=stairFlat||easing
-      foot.stairPitch=angles.x
-      if(!contact)target.x=side*Math.max(side*target.x,marginX)
+      // A cut can change both the ankle and the toe on a single sample.
+      // Land on the tip first and let the heel settle at a finite speed.
+      if(seconds){
+        const rate=5+Math.max(0,distance-2)*1.8
+        angles.x=foot.lastPitch+clamp(angles.x-foot.lastPitch,rate*seconds)
+        orientation.setFromEuler(angles)
+        const bend=-2*Math.atan(toeRotation.x/toeRotation.w)
+        foot.lastFlex+=clamp(bend-foot.lastFlex,rate*seconds)
+        toeRotation.setFromAxisAngle(pitchAxis,-foot.lastFlex).toArray(pose.rotations,4*tip)
+      }
+      foot.lastPitch=angles.x
       const surfaceGap=clearance(foot,target)
       const floor=target.y+margin-surfaceGap
-      const swing=Math.max(0,lift-margin,target.y-end.y+lift-margin)
-      const unload=foot.step/.12
-      target.y=floor+(1-contact)*Math.max(swing,.15*unload*(1-unload))
+      foot.floor=floor
+      // Once free, recover the authored swing in the pelvis frame. A
+      // trailing foot must not follow the hill down as the body climbs.
+      const swing=Math.max(floor,MathUtils.lerp(floor+Math.max(0,lift-margin),target.y,
+        MathUtils.smoothstep(lift,0,.06)))
+      target.y=MathUtils.lerp(swing,floor,contact)
+      if(!contact&&matched&&vx*nx+vz*nz<0){
+        // Look one step ahead along the rising surface so the swinging
+        // toe clears it before hard contact can drive the ankle up.
+        const rise=-(vx*nx+vz*nz)*seconds/ny
+        const passing=MathUtils.smoothstep(target.z,-.35,-.08)
+        target.y=Math.max(target.y,floor+1.5*rise*passing*MathUtils.smoothstep(lift,.01,.08))
+      }
+      if(weight===1&&seconds&&matched){
+        const previousY=foot.ankleY-y
+        // Smooth the vertical swing across cuts while retaining the
+        // articulated sole as a hard lower bound.
+        const rate=contact?100:34+10*distance
+        const delta=(target.y-previousY)*(1-Math.exp(-rate*seconds))
+        const speedLimit=1.32+Math.max(0,distance-1.5)*1.4+Math.max(0,y-surface.height)*12
+        target.y=Math.max(floor,previousY+clamp(delta,seconds*speedLimit))
+      }
+      if(contact)release.offset.y=target.y-end.y
       // A free shoe must not chase the bottom of a drop.
       if(surface.height<y-.45)target.y=Math.max(target.y,end.y)
       else if(surface.height<y&&vx*nx+vz*nz>0){
@@ -266,9 +325,20 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
       const lower=pelvisOffset(supports,drop,seconds,{maxDrop:.115,response:48})
       drop=Math.min(lower,drop*Math.exp(-12*seconds))
       pose.translations[3*pelvis+1]+=drop
-      for(const {support,length,chain,options} of feet){
+      for(const foot of feet){
+        const {support,length,chain,options,kneeAngle}=foot
         support.hip[1]+=drop
-        solve(pose,chain,softenReach(support.hip,support.target,length,softZone),options)
+        // A cut can move the ankle past extension in one tick. Bound
+        // extension velocity at the knee, where the IK response is steep.
+        if(seconds&&matched&&kneeAngle<.65&&foot.probe===-1){
+          const [hx,hy,hz]=support.hip,[tx,ty,tz]=support.target
+          const minReach=length*Math.cos(.5*(kneeAngle+seconds*17))
+          const dy=Math.sqrt(Math.max(0,minReach*minReach-(tx-hx)**2-(tz-hz)**2))
+          support.target[1]=Math.min(ty,Math.max(foot.floor,hy-dy))
+        }
+        const minAngle=seconds&&matched?Math.max(0,kneeAngle-seconds*16):0
+        foot.maxReach=Math.min(length-extensionMargin,length*Math.cos(.5*minAngle))
+        solve(pose,chain,softenReach(support.hip,support.target,foot.maxReach,softZone),options)
       }
       if(weight<1)blendPose(ungrounded,pose,weight,pose)
     }
@@ -283,7 +353,7 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
       // the authored ramp and the course. Refine full-weight locks only.
       // Yield to the reach limit as soon as a shoe starts releasing.
       const {lock,forefoot,hinge,release}=foot
-      if(lock.state.planted&&lock.state.weight>.99){
+      if(lock.state.planted&&release.weight>.99&&(foot.probe!==-1||d<.005)){
         // Keep the loaded point in world space through a pivot, including
         // when the ankle swivels around the ball and rolls onto the toe.
         const probe=(index:number)=>index===0?v.copy(heelPoint):
@@ -317,11 +387,12 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
           v.sub(foot.pivots[index]).applyAxisAngle(up,-yaw)
           if(v.lengthSq()<1e-8&&d>=0&&Math.abs(twist)<=.002)break
           end.sub(v)
-          release.offset.sub(v)
           end.y+=.0008-clearance(foot,end)
-          solve(pose,foot.chain,end.toArray(),foot.options)
+          solve(pose,foot.chain,softenReach(foot.support.hip,end.toArray(),foot.maxReach,softZone),foot.options)
           forwardKinematics(pose,model)
           d=solvedGap(pose,foot)
+          // An ankle limit can put a descending heel back under load.
+          if(foot.probe===0&&gap(end,probe(0).applyQuaternion(orientation))<=d+.004)index=0
         }
         // Carry the previous *solved* location into a heel-to-ball or
         // ball-to-toe handoff. A freshly sampled ankle may be centimetres away.
@@ -329,6 +400,7 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
           foot.pivots[j].copy(probe(j)).applyQuaternion(orientation).add(end).applyAxisAngle(up,yaw).add(root).setY(0)
         }
         foot.probe=index
+        release.offset.add(end).sub(target.fromArray(foot.support.target))
       }else foot.probe=-1
       if(d<-.001&&(!grade||!lock.state.planted)){
         end.y+=Math.max(0,.0006-d)
@@ -338,6 +410,8 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
         d=solvedGap(pose,foot)
       }
       low=Math.min(low,d)
+      foot.ankleY=end.y+y
+      foot.kneeAngle=2*Math.acos(Math.min(1,Math.abs(pose.rotations[4*foot.knee+3])))
     }
     if(low<0)pose.translations[3*pelvis+1]+=.00035-low
   }

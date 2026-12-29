@@ -23,14 +23,17 @@ export function loadLibrary(skeleton:Skeleton,bytes:Uint8Array,table:Uint8Array)
     }):undefined
     return [clip.name,{clip,stance:tag,family,bound:animator.bind(clip),speeds,ticks:Math.round(60*clip.duration)}]
   }))
-  const stops=entries.find(e=>e.clip.name==='standing')?.metadata?.stops as {time:number,speed:number}[]|undefined
+  const standing=entries.find(e=>e.clip.name==='standing')?.metadata
+  const strides=standing?.strides as {start:number,end:number,speed:number}[]|undefined
+  if(!strides?.length)throw Error('Missing standing strides')
+  const stops=standing?.stops as {time:number,speed:number}[]|undefined
   if(!stops?.length)throw Error('Missing standing brake windows')
   function required(name:string){
     const take=clips.get(name)
     if(!take)throw Error('Missing take '+name)
     return take
   }
-  return {db,clips,required,stops}
+  return {db,clips,required,stops,strides}
 }
 export type Library=ReturnType<typeof loadLibrary>
 export type Take=ReturnType<Library['required']>
