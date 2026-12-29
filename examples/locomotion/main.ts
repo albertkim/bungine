@@ -29,6 +29,7 @@ async function start(){
   const reticle=document.getElementById('reticle')!
   const tuner=document.getElementById('tuner')!
   const tunerTitle=document.getElementById('tuner-title')!
+  const riseSpeed=document.querySelector<HTMLInputElement>('#rise-speed')!
   const knobs=[...tuner.querySelectorAll<HTMLInputElement>('input[data-knob]')]
   let kind:Kind='male',paused=false,crouch=false,tunerWeapon:PostureKey='unarmed'
   const knobFormat=(k:keyof PostureProfile,v:number)=>
@@ -42,7 +43,16 @@ async function start(){
       input.value=String(p[key])
       input.nextElementSibling!.textContent=knobFormat(key,p[key])
     }
+    const rs=scene.controller.posture.recoverySpeed
+    riseSpeed.value=String(rs)
+    riseSpeed.nextElementSibling!.textContent=rs.toFixed(2)+' m/s'
   }
+  riseSpeed.oninput=()=>{
+    const val=riseSpeed.valueAsNumber
+    scene.controller.posture.recoverySpeed=val
+    riseSpeed.nextElementSibling!.textContent=val.toFixed(2)+' m/s'
+  }
+  riseSpeed.onkeydown=e=>{if(e.key.startsWith('Arrow'))e.stopPropagation()}
   for(const input of knobs){
     input.oninput=()=>{
       const key=input.dataset.knob as keyof PostureProfile

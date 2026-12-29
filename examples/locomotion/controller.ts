@@ -58,9 +58,10 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     layer(pose,upperPose,{mask:upperMask},pose)
     const stanceActive=!!take.stance&&take!==slash
     const crouched=take.stance==='crouch'
-    posture.applyLower(pose,seconds,combat.weapon,motor.speed,crouched,stanceActive,combat.aiming,motor.goalSpeed)
+    const postTouchdown=!inFlight&&(!obstacle||(obstacle.vault&&tick>=46))&&take!==slash
+    posture.applyLower(pose,seconds,combat.weapon,motor.speed,crouched,stanceActive,combat.aiming,motor.goalSpeed,motor.y,stanceActive||postTouchdown)
     combat.compose(seconds,take,motor.x,motor.y,motor.z,motor.yaw,motor.speed)
-    posture.applyUpper(pose,combat.weapon,motor.speed,stanceActive,combat.aiming,seconds,motor.turnRate,motor.goalSpeed,motor.turnError,crouched,grade)
+    posture.applyUpper(pose,combat.weapon,motor.speed,stanceActive,combat.aiming,seconds,motor.turnRate,motor.goalSpeed,motor.turnError,crouched,grade,motor.y,stanceActive||postTouchdown)
     applyJointLimits(pose,limits)
     ground.update(pose,motor.x,motor.y,motor.z,motor.yaw,seconds,groundingWeight,motor.vx,motor.vz,grade,!!take.stance)
   }
@@ -262,15 +263,19 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     if(state==='stop'&&required(result.clip.name).role==='stop')brakeEnd=Math.min(result.clip.duration-tail,result.time+.75)
     if(result.continued)return
     const fromSlash=take===slash
+    const fromTraversal=take.family==='traversal'
     const fromVault=take.clip.name==='speedVault'||take.clip.name==='speedVaultLeft'
     const hemisphere=changed&&(take.stance==='backpedal'||stance==='backpedal')
     take=required(result.clip.name)
     tick=Math.round(result.time/dt)
     sinceCut=0
     const entry=sample()
+    const recScale=MathUtils.clamp(.95/posture.recoverySpeed,.55,1.5)
     const lowerDur=fromVault?.28:fromSlash?.22:hemisphere||state==='transition'||take.role==='transition'?.22:state==='stop'?.16-.06*r:.24-.11*r
-    // Feel-independent delayed upper-body follow-through across gait shifts, starts, stops, vaults, and turns.
-    const upperDur=fromVault?.36:fromSlash?.22:state==='transition'||take.role==='transition'||state==='cut'?.26:.34
+    // Keep inertialization crisp (<=0.44s) so fast exit arm velocities never overshoot;
+    // consistent global upward hip + spine uncoil is handled by posture.ts's slew-rate limiter.
+    const upperDur=fromSlash?.22:combat.aiming?.20:fromTraversal?MathUtils.clamp(.32*recScale,.22,.44):
+      state==='transition'||take.role==='transition'||state==='cut'?MathUtils.clamp(.24*recScale,.18,.34):MathUtils.clamp(.28*recScale,.20,.38)
     blend.transition(entry,lowerDur)
     upperBlend.transition(entry,upperDur)
   }
