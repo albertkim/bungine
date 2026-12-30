@@ -29,6 +29,7 @@ export function createCombat(
   let x=0,y=0,z=0,yaw=0
   const ready=required('combatReady')
   const katana=required('katanaCarry'),guard=required('katanaGuard')
+  const aimEnter=required('katanaAimEnter'),aimIdle=required('katanaAimIdle'),aimExit=required('katanaAimExit')
   const slash=required('katanaSlash'),slash2=required('katanaSlash2')
   const tablePickup=required('tablePickup'),recoilClip=required('carbineRecoil')
   const pickupEquipTick=tablePickup.events.equip??16
@@ -37,6 +38,7 @@ export function createCombat(
   const recoilEndTick=recoilClip.events.end??14
   const raisedMask=boneMask(skeleton,{rightClavicle:.82,rightWrist:1})
   const carryMask=boneMask(skeleton,{rightClavicle:.32,rightShoulder:.85,rightElbow:.88,rightWrist:.84})
+  const restingArms=boneMask(skeleton,{leftShoulder:.84,leftElbow:0,rightShoulder:.45,rightElbow:0})
   const sword=katana.bound.sample(0),raised=guard.bound.sample(0)
   const armIndex=4*skeleton.index('rightShoulder')
   const elbowIndex=4*skeleton.index('rightElbow')
@@ -171,6 +173,8 @@ export function createCombat(
       mid.fromArray(pose.rotations,wristIndex).multiply(adjustment).toArray(pose.rotations,wristIndex)
       return
     }
+    // Keep both upper arms clear of the ribs where idle joins the opening cut.
+    if(speed<1)layer(pose,sword,{mask:restingArms,weight:1-speed},pose)
     const runHold=MathUtils.smoothstep(speed,1.4,3.4)*(1-MathUtils.smoothstep(speed,4.0,5.5))
     const sprintSweep=MathUtils.smoothstep(speed,4.0,5.5)
     if(runHold>.01){
@@ -200,11 +204,12 @@ export function createCombat(
     mid.fromArray(pose.rotations,wristIndex).multiply(adjustment).toArray(pose.rotations,wristIndex)
   }
 
-  function compose(pose:Pose,seconds:number,take:Take,px:number,py:number,pz:number,heading:number,speed:number){
+  function compose(pose:Pose,seconds:number,take:Take,px:number,py:number,pz:number,heading:number,speed:number,tick:number){
     x=px;y=py;z=pz;yaw=heading
     const kind=take.events.actionKind
     const airborne=kind==='jump'||kind==='drop'
     const leftVault=kind==='vault'&&take.events.handSide==='left'
+    const isStanceClip=take===aimEnter||take===aimIdle||take===aimExit
     const active=!!take.stance||airborne||leftVault
     const reaching=pickup&&pickup.tick<=pickupReachEnd
     const next=!active?undefined:reaching?tablePickup:
@@ -221,24 +226,77 @@ export function createCombat(
       mid.fromArray(pose.rotations,elbowIndex).multiply(adjustment).toArray(pose.rotations,elbowIndex)
     }else carryInit=false
     breathTime+=seconds
+    if(isStanceClip){
+      // Whole-body standing stance owns feet, hips, torso, breathing, and arms on one clock.
+      // Sample the stance clip directly for the equipment mixer (never contaminated by hub_idle's
+      // unarmed arm in the torso channel) so blade orientation transitions seamlessly from carry/guard.
+      const clipPose=take.bound.sample(tick*dt,over,{loop:take.loop,inPlace:'root'})
+      if(upperSource!==take){
+        const enteringFromOther=!!upperSource&&upperSource!==aimEnter&&upperSource!==aimIdle&&upperSource!==aimExit
+        if(enteringFromOther)mixer.transition('equipment',clipPose,{duration:.14})
+        upperSource=take
+      }
+      mixer.apply('equipment',pose,clipPose,seconds,{weight:1,space:'local',curves:false})
+      upperWeight=1
+      const wantAim=take===aimIdle||take===aimEnter
+      guardBlend=take===aimIdle?1:take===aimEnter?Math.min(1,tick/14):Math.max(0,1-tick/12)
+      offset=wantAim?clamp(wrap(aimYaw-yaw),42*degree):offset*Math.exp(-seconds*16)
+      if(Math.abs(offset)>1e-4){
+        adjustment.setFromAxisAngle(up,offset*.35)
+        mid.fromArray(pose.rotations,spineIndex).premultiply(adjustment).toArray(pose.rotations,spineIndex)
+        adjustment.setFromAxisAngle(up,offset*.65)
+        mid.fromArray(pose.rotations,chestIndex).premultiply(adjustment).toArray(pose.rotations,chestIndex)
+      }
+      if(wantAim){
+        const wGaze=guardBlend
+        delta.setFromEuler(cross.set(-aimPitch,offset,0,'YXZ'))
+        for(const [bone,w] of [[neck,.45*wGaze],[head,wGaze]] as const){
+          if(w<=1e-4)continue
+          forwardKinematics(pose,scratch)
+          mid.fromArray(scratch.rotations,4*bone).slerp(delta,Math.min(1,w))
+          const p=skeleton.parents[bone]
+          parent.fromArray(scratch.rotations,4*p).invert().multiply(mid).toArray(pose.rotations,4*bone)
+        }
+      }
+      applyJointLimits(pose,limits)
+      // During aimIdle (or when mouse-yaw twists the torso), keep the off-hand locked cleanly
+      // to the pommel; during enter/exit without twist, the cooked clip already blends the catch/release.
+      const needPommelLock=take===aimIdle||(Math.abs(offset)>.005&&((take===aimEnter&&tick>=14)||(take===aimExit&&tick<=4)))
+      if(needPommelLock){
+        const pole=new Vector3(.71,-.68,-.18).applyAxisAngle(up,offset)
+        leftHand.solve(pose,inHand(forwardKinematics(pose,scratch),'katana'),pommel,{limits:true,weight:1,pole:pole.toArray()})
+      }
+      shoulder=draw=0
+      pendingShot=false
+      return
+    }
     if(!next){
       const isSlash=take===slash||take===slash2
       if(local===raised)layer(pose,raised,{mask:raisedMask},pose)
       const enteringSlash=isSlash&&!!upperSource&&upperSource!==take
-      const duration=enteringSlash?.09:pickup?.235:.14
+      // From a closed guard or standing samurai stance, blend directly to the first two-handed pose
+      // while the lower body steps through the opening cut.
+      const gripTick=take.events.grip
+      const joining=gripTick!==undefined&&guardBlend>.7&&tick<gripTick
+      const source=joining?slash.bound.sample(gripTick*dt,over):pose
+      const duration=joining?gripTick*dt:enteringSlash?.09:pickup?.235:.14
       if((local!==upperSource&&active)||enteringSlash){
-        const lowering=local===sword&&(upperSource===slash||upperSource===slash2||upperSource===raised||upperSource===guard)
+        const lowering=local===sword&&(upperSource===slash||upperSource===slash2||upperSource===raised||upperSource===guard||upperSource===aimEnter||upperSource===aimIdle||upperSource===aimExit)
         const drawing=local===sword&&!upperSource
-        mixer.transition('equipment',pose,{duration:enteringSlash?.09:lowering?slashBlend:drawing?.09:duration})
+        mixer.transition('equipment',source,{duration:lowering?slashBlend:drawing?.09:duration})
         upperWeight=1
       }
       upperSource=isSlash?take:local
-      mixer.sample('equipment',pose,seconds,upper)
+      mixer.sample('equipment',source,seconds,upper)
       const keepBlend=active||isSlash
       upperWeight=keepBlend?Math.max(0,upperWeight-seconds/duration):0
       if(local||upperWeight)layer(pose,upper,{weight:local||isSlash?1:upperWeight,mask:upperBodyMask,space:local||isSlash?'local':'model'},pose)
       if(pickup)liftFromTable(pose,pickup)
-      guardBlend=shoulder=offset=draw=0
+      if(joining){
+        applyJointLimits(pose,limits)
+        leftHand.solve(pose,inHand(forwardKinematics(pose,scratch),'katana'),pommel,{limits:true,pole:[.71,-.68,-.18]})
+      }else guardBlend=0
+      shoulder=offset=draw=0
       pendingShot=false
       return
     }
@@ -397,7 +455,7 @@ export function createCombat(
         // Let upperBlend carry the left arm monotonically to katanaGuard's baked two-handed pose
         // first, then smoothly engage the limit-aware pommel lock as the hilt settles (0.70..1).
         const gw=MathUtils.smoothstep(weight,.70,1)
-        const pole=new Vector3(.72,-.58,-.35).applyAxisAngle(up,offset)
+        const pole=new Vector3(.71,-.68,-.18).applyAxisAngle(up,offset)
         leftHand.solve(pose,prop,socket,{limits:true,weight:gw,pole:pole.toArray()})
       }
     }

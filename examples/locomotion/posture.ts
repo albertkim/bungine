@@ -44,8 +44,8 @@ export const defaultPostures:Record<PostureKey,PostureProfile>={
     torsoLeanDeg:4,runLeanDeg:16,shoulderTwistDeg:10,headPitchDeg:2,runStanceHold:.35,inertiaScale:.85,speedScale:.96
   },
   katana:{
-    hipBladeDeg:14,footStagger:.18,stanceWidth:.05,hipDrop:.035,
-    torsoLeanDeg:3,runLeanDeg:21,shoulderTwistDeg:5,headPitchDeg:2,runStanceHold:.10,inertiaScale:1.15,speedScale:1.02
+    hipBladeDeg:0,footStagger:0,stanceWidth:0,hipDrop:0,
+    torsoLeanDeg:2,runLeanDeg:21,shoulderTwistDeg:3,headPitchDeg:2,runStanceHold:.10,inertiaScale:1.15,speedScale:1.02
   },
 }
 
@@ -90,7 +90,7 @@ export function createPosture(skeleton:Skeleton){
   let activeKey:PostureKey='unarmed'
   let recoverySpeed=defaultRecoverySpeed
   let femininity=0,femLoad=0,femLoadVel=0,femStride=0,femStrideVel=0,femMoveW=0,femIdleW=0,femPelvisRoll=0,femPelvisYaw=0
-  let stanceW=0,carriageW=0,guardCoilW=0,crouchW=0,bankRoll=0,lookYaw=0,lagSpeed=0,momentum=0,athleticLean=0
+  let stanceW=0,carriageW=0,crouchW=0,bankRoll=0,lookYaw=0,lagSpeed=0,momentum=0,athleticLean=0
   let smoothPitch=0,heldPitch=0,pitchTarget=0,pitchRiseVel=0
   let smoothPelvisDrop=0,heldPelvisDrop=0,dropTarget=0,dropRiseVel=0,lastSampleDrop=0
   let pendingPitchHit=0
@@ -221,20 +221,17 @@ export function createPosture(skeleton:Skeleton){
     const wantCarriage=active?1:0
     carriageW+=(wantCarriage-carriageW)*k
 
-    // Target per-foot stance offsets come directly from the active weapon profile so a
-    // stationary equip/swap steps straight to the true landing spot in one clean step.
-    // Katana Guard drops into a wider, lower Sekiro defensive coil; crouch drops deeper & lower.
-    const wantGuardCoil=active&&!crouch&&weapon==='katana'&&aiming?1:0
-    guardCoilW+=(wantGuardCoil-guardCoilW)*(seconds?1-Math.exp(-8*seconds):1)
+    // Target per-foot stance offsets for normal carry/carbine tuner knobs.
+    // Whole-body aiming stances (e.g. katanaAimEnter/Idle/Exit) own their own
+    // synchronized footwork, so posture.ts never shuffles feet for katana aiming.
     const wantCrouch=active&&crouch?1:0
     crouchW+=(wantCrouch-crouchW)*(seconds?1-Math.exp(-10*seconds):1)
     const wantFoot=(i:number)=>{
       const lead=i===0,sign=lead?1:-1
       const footBlade=aiming?0:-tgt.hipBladeDeg*degree*wantStance
-      const wExtra=.08*guardCoilW,sExtra=.10*guardCoilW
       return {
-        dx:sign*((tgt.stanceWidth+wExtra)*.5)*wantStance,
-        dz:(lead?(tgt.footStagger+sExtra)*.48:-(tgt.footStagger+sExtra)*.58)*wantStance,
+        dx:sign*(tgt.stanceWidth*.5)*wantStance,
+        dz:(lead?tgt.footStagger*.48:-tgt.footStagger*.58)*wantStance,
         yaw:(lead?footBlade*.22:footBlade*.82),
         w:wantStance,
       }
@@ -246,6 +243,15 @@ export function createPosture(skeleton:Skeleton){
       const planted=pose.curves[i]>.5
       if(!seconds){
         leg.dx=w.dx;leg.dz=w.dz;leg.yaw=w.yaw;leg.w=w.w;leg.step=0
+      }else if(!active){
+        // Whole-body clip (stance transition, slash, or traversal) owns the lower body:
+        // immediately cancel any in-flight procedural carry step and retire offsets cleanly.
+        leg.step=0
+        const kRetire=1-Math.exp(-22*seconds)
+        leg.dx+=(0-leg.dx)*kRetire
+        leg.dz+=(0-leg.dz)*kRetire
+        leg.yaw+=(0-leg.yaw)*kRetire
+        leg.w+=(0-leg.w)*kRetire
       }else if(leg.step>0){
         leg.step+=seconds/.28
         if(leg.step>=1){
@@ -321,7 +327,7 @@ export function createPosture(skeleton:Skeleton){
 
     const bladeRad=-cur.hipBladeDeg*degree*stanceW
     const crouchDrop=.085*crouchW
-    const drop=(cur.hipDrop+.095*guardCoilW)*stanceW*(crouch?.2:1)+recoveryDrop+crouchDrop
+    const drop=cur.hipDrop*stanceW*(crouch?.2:1)+recoveryDrop+crouchDrop
 
     // Snapshot base ankle & knee positions before shifting pelvis so planted feet stay locked
     // and knees flex strictly along each stride's natural bend plane.
@@ -628,7 +634,7 @@ export function createPosture(skeleton:Skeleton){
   }
 
   function reset(){
-    stanceW=carriageW=guardCoilW=crouchW=bankRoll=lookYaw=lagSpeed=momentum=athleticLean=0
+    stanceW=carriageW=crouchW=bankRoll=lookYaw=lagSpeed=momentum=athleticLean=0
     femLoad=femLoadVel=femStride=femStrideVel=femMoveW=femIdleW=femPelvisRoll=femPelvisYaw=0
     smoothPitch=heldPitch=pitchTarget=pitchRiseVel=0
     smoothPelvisDrop=heldPelvisDrop=dropTarget=dropRiseVel=lastSampleDrop=0

@@ -19,6 +19,9 @@ export type ClipEvents={
   rightRelease?:number
   supportStart?:number
   supportEnd?:number
+  grip?:number
+  queue?:number
+  chain?:number
   cancel?:number
   equip?:number
   reachEnd?:number

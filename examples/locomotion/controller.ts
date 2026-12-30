@@ -49,13 +49,14 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
   const crossing=createCrossing(pose,world)
   const posture=createPosture(skeleton)
   const groundingStage=createGroundingStage<LocomotionFrame>(rig,world)
-  const slash=required('katanaSlash'),slashCancel=slash.events.cancel??38
-  const slash2=required('katanaSlash2'),slash2Cancel=slash2.events.cancel??38
+  const slash=required('katanaSlash'),slashCancel=slash.events.cancel??slash.ticks
+  const slash2=required('katanaSlash2'),slash2Cancel=slash2.events.cancel??slash2.ticks
+  const aimEnter=required('katanaAimEnter'),aimIdle=required('katanaAimIdle'),aimExit=required('katanaAimExit')
   const hipHeight=3*skeleton.index('pelvis')+1
   const limits={soft:false,scratch:new Float32Array(12)}
   let take=idleTake,tick=0,playRate=1,strideCompress=1
   let responsiveness=.5,groundingWeight=1,untilSearch=0,sinceCut=1
-  let lastGoal=0,lastTravel=0,lastAim=false,brakeEnd=0,comboQueued=false,comboTimer=0
+  let lastGoal=0,lastTravel=0,lastAim=false,brakeEnd=0,comboQueued=false
 
   // Composable pose pipeline with explicit stage ownership:
   // 1. posture-lower: stance/hip offsets & recovery drop
@@ -76,7 +77,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     {
       name:'equipment',
       mask:upperMask,
-      apply(p,f){combat.compose(p,f.dt,f.take,f.x,f.y,f.z,f.yaw,f.speed)}
+      apply(p,f){combat.compose(p,f.dt,f.take,f.x,f.y,f.z,f.yaw,f.speed,f.tick)}
     },
     {
       name:'posture-upper',
@@ -122,9 +123,10 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     copyPose(lower,basePose)
     mixer.apply('torso',basePose,target,seconds,{curves:false})
     const isSlash=take===slash||take===slash2
-    const stanceActive=!!take.stance&&!isSlash
+    const isStanceClip=take===aimEnter||take===aimIdle||take===aimExit
+    const stanceActive=!!take.stance&&!isSlash&&!isStanceClip
     const crouched=take.stance==='crouch'
-    const postTouchdown=!inFlight&&(!obstacle||(obstacle.vault&&tick>=obstacle.touchdownFrame))&&!isSlash
+    const postTouchdown=!inFlight&&(!obstacle||(obstacle.vault&&tick>=obstacle.touchdownFrame))&&!isSlash&&!isStanceClip
     const turning=take.role==='cut'||Math.abs(motor.turnRate)>3.5
     pipeline.run(basePose,{
       take,tick,x:motor.x,y:motor.y,z:motor.z,yaw:motor.yaw,dt:seconds,
@@ -143,7 +145,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     playRate=1;strideCompress=1;sinceCut=1
     lastTravel=heading
     groundingWeight=1
-    lastAim=inFlight=comboQueued=false;comboTimer=0
+    lastAim=inFlight=comboQueued=false
     obstacle=undefined
     combat.reset(heading)
     pipeline.reset()
@@ -338,7 +340,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     if(!result)throw Error('No eligible motion for '+stance)
     if(state==='stop'&&required(result.clip.name).role==='stop')brakeEnd=Math.min(result.clip.duration-tail,result.time+.75)
     if(result.continued)return
-    const fromSlash=take===slash
+    const fromSlash=take===slash||take===slash2||take===aimEnter||take===aimIdle||take===aimExit
     const fromTraversal=take.family==='traversal'
     const fromVault=take.events.actionKind==='vault'
     const hemisphere=changed&&(take.stance==='backpedal'||stance==='backpedal')
@@ -546,14 +548,14 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     const isSlash=take===slash||take===slash2
     const curCancel=take===slash2?slash2Cancel:slashCancel
     const slashActive=isSlash&&tick<(input.x||input.z||input.jump||input.aim?curCancel:take.ticks)
-    if(!isSlash&&comboTimer>0)comboTimer=Math.max(0,comboTimer-dt)
-    if(input.jump||input.aim||combat.weapon!=='katana')comboTimer=0
-    if(isSlash&&input.fire&&tick>=14)comboQueued=true
-    const canChain=isSlash&&comboQueued&&tick>=(take===slash?28:curCancel)
+    if(isSlash&&input.fire&&tick>=(take.events.queue??14))comboQueued=true
+    // The reverse cut shares the low right-foot plant. Once recovery has
+    // started, buffer the next opening cut until the carry is restored.
+    const canChain=take===slash&&comboQueued&&tick>=(take.events.chain??curCancel)&&tick<=curCancel
     const slashing=slashActive&&!canChain
     combat.command(input,!slashing&&!traversing)
     if(!traversing&&!slashing&&input.jump&&!combat.busy){
-      comboQueued=false;comboTimer=0
+      comboQueued=false
       const dirX=strength>.1?input.x:Math.sin(motor.yaw),dirZ=strength>.1?input.z:Math.cos(motor.yaw)
       begin(probeLedge(world,motor.x,motor.y,motor.z,motor.yaw,motor.speed,dirX,dirZ,false),false)
     }
@@ -563,43 +565,94 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     }
     obstacle=undefined
     motor.vy=0;impact=0
-    if(canChain&&combat.weapon==='katana'&&!combat.busy){
-      take=take===slash?slash2:slash
-      tick=0;comboQueued=false;comboTimer=0
+    const startCut=!slashActive&&(input.fire||comboQueued&&tick>=take.ticks)
+    if((canChain||startCut)&&combat.weapon==='katana'&&!combat.busy){
+      const fromAimStance=!canChain&&(take===aimIdle||(take===aimEnter&&tick>=12))
+      take=canChain?slash2:slash
+      tick=fromAimStance?6:0;comboQueued=false
       const entry=sample()
-      mixer.transition('locomotion',entry,{duration:.09})
-      mixer.transition('torso',entry,{duration:.09})
-    }else if(!slashActive&&input.fire&&combat.weapon==='katana'&&!combat.busy){
-      // Generous late-click combo window: clicking late during Hit 1 recovery or within
-      // ~0.42 s after Hit 1 finishes still leads straight into the Meridian Hit 2 swipe.
-      const leadSwipe=take===slash||comboTimer>0
-      take=leadSwipe?slash2:slash
-      tick=0;comboQueued=false;comboTimer=0
-      const entry=sample()
-      mixer.transition('locomotion',entry,{duration:.09})
-      mixer.transition('torso',entry,{duration:.09})
+      mixer.transition('locomotion',entry,{duration:fromAimStance?.08:.09})
+      mixer.transition('torso',entry,{duration:fromAimStance?.08:.09})
     }
     const nowSlash=take===slash||take===slash2
     const nowCancel=take===slash2?slash2Cancel:slashCancel
     if(nowSlash&&tick<(input.x||input.z||input.jump||input.aim?nowCancel:take.ticks)){
+      const windupEnd=take===slash?18:14
+      let attackYaw=motor.yaw
+      if(tick<windupEnd){
+        const goalYaw=strength>.1?Math.atan2(input.x,input.z):input.aim&&input.facingYaw!==undefined?input.facingYaw:undefined
+        if(goalYaw!==undefined)attackYaw=wrap(motor.yaw+clamp(wrap(goalYaw-motor.yaw),13*dt))
+      }
       const [,,distance]=take.bound.rootMotion('root',tick*dt,(tick+1)*dt).translation
-      const svx=Math.sin(motor.yaw)*distance/dt,svz=Math.cos(motor.yaw)*distance/dt
+      const svx=Math.sin(attackYaw)*distance/dt,svz=Math.cos(attackYaw)*distance/dt
       const hit=motor.resolveGround(motor.x+svx*dt,motor.z+svz*dt,input.x,input.z,false)
       if(motor.y-hit.floor>.09){
-        comboQueued=false;comboTimer=0
+        comboQueued=false
         begin(null,true)
         advance(strength)
         return
       }
-      motor.override(hit.x,hit.floor,hit.z,motor.yaw,(hit.x-motor.x)/dt,0,(hit.z-motor.z)/dt)
+      motor.override(hit.x,hit.floor,hit.z,attackYaw,(hit.x-motor.x)/dt,0,(hit.z-motor.z)/dt)
       tick++
       groundingWeight=Math.min(1,groundingWeight+12*dt)
       update(dt,0)
+      lastAim=combat.aiming
       return
     }
-    if(take===slash)comboTimer=.42
     comboQueued=false
+
+    // Unified whole-body standing stance controller (katanaAimEnter -> katanaAimIdle -> katanaAimExit).
+    // Coordinates weight shift, single-step foot placement, hip rotation, and sword raise on one clock,
+    // yields immediately to MotionBricks when moving/turning past +/-42 deg, and phase-matches reversal.
+    const isAimStance=take===aimEnter||take===aimIdle||take===aimExit
+    const aimErr=combat.aiming?Math.abs(wrap(combat.aimYaw-motor.yaw)):0
+    const needTurn=isAimStance?aimErr>42*Math.PI/180:aimErr>22*Math.PI/180
+    const canStandStance=!input.crouch&&strength<.1&&motor.speed<(isAimStance?.45:.25)&&combat.weapon==='katana'&&!combat.busy
+    const stanceTransition=(nextTake:Take,nextTick:number,dur:number)=>{
+      take=nextTake;tick=nextTick
+      const entry=sample()
+      mixer.transition('locomotion',entry,{duration:dur})
+      mixer.transition('torso',entry,{duration:dur})
+    }
+    if(canStandStance){
+      if(combat.aiming&&!needTurn){
+        if(!isAimStance){
+          // Coming from moving aim-walk/stop (already holding katanaGuard on upper body) ->
+          // settle straight into the wide stance without dropping the blade to carry first.
+          if(lastAim)stanceTransition(aimIdle,0,.18)
+          else stanceTransition(aimEnter,0,.11)
+        }else if(take===aimExit){
+          const mirrored=Math.max(0,Math.round((1-tick/Math.max(1,aimExit.ticks))*aimEnter.ticks))
+          stanceTransition(aimEnter,mirrored,.10)
+        }
+      }else if(!combat.aiming&&(take===aimEnter||take===aimIdle)){
+        const mirrored=take===aimEnter?Math.max(0,Math.round((1-tick/Math.max(1,aimEnter.ticks))*aimExit.ticks)):0
+        stanceTransition(aimExit,mirrored,.10)
+      }
+    }
+    const activeAimStance=take===aimEnter||take===aimIdle||take===aimExit
+    if(activeAimStance&&canStandStance&&(!needTurn||take===aimExit)){
+      motor.prepare({
+        x:0,z:0,gait:input.gait,crouch:false,aiming:combat.aiming,
+        aimYaw:combat.aimYaw,facingYaw:input.facingYaw,speedScale:posture.speedScale,responsiveness
+      })
+      const doneExit=take===aimExit&&tick>=aimExit.ticks
+      if(!doneExit){
+        if(take===aimEnter&&tick>=aimEnter.ticks){
+          take=aimIdle;tick=0
+        }else if(take===aimIdle){
+          tick=(tick+1)%Math.max(1,aimIdle.ticks)
+        }else{
+          tick++
+        }
+        groundingWeight=Math.min(1,groundingWeight+12*dt)
+        update(dt,0)
+        lastAim=combat.aiming
+        return
+      }
+    }
     move(input,strength)
+    lastAim=combat.aiming
   }
   reset()
   return {

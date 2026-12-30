@@ -1,4 +1,4 @@
-import {Euler,Matrix4,Quaternion,Vector3} from 'three'
+import {Euler,Quaternion,Vector3} from 'three'
 import {createPose,forwardKinematics} from '@bungine/renderer/animation'
 import {createLimbSolver} from '@bungine/renderer/animation/ik'
 import {applyJointLimits} from '@bungine/renderer/animation/limits'
@@ -12,16 +12,6 @@ const sides=['left','right'] as const
 type Side=typeof sides[number]
 const rad=Math.PI/180
 const rotation=(x:number,y=0,z=0)=>new Quaternion().setFromEuler(new Euler(x*rad,y*rad,z*rad,'YXZ'))
-// Build an orthonormal blade rotation from desired blade tip direction (+Z) and edge up hint (+Y).
-function bladeBasis(dir:Vector3,edgeHint:Vector3){
-  const z=dir.clone().normalize()
-  let y=edgeHint.clone().addScaledVector(z,-edgeHint.dot(z))
-  if(y.lengthSq()<1e-5)y.set(0,1,0).addScaledVector(z,-z.y)
-  y.normalize()
-  const x=new Vector3().crossVectors(y,z).normalize()
-  y.crossVectors(z,x).normalize()
-  return new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(x,y,z))
-}
 const stanceHeight=.975
 const fingers=['Index','Middle','Ring','Little']
 
@@ -31,6 +21,8 @@ function frame({skeleton,heel,ball,toe,maxToeFlex}:Rig,f:number){
   const rightArm=createLimbSolver(skeleton,['rightShoulder','rightElbow','rightWrist'])
   const pumps=heel[1]<-.12
   const c=(...keys:Key[])=>track(f,...keys)
+  // Leave a small margin for the grounding pass at the pump toe stop.
+  const toeLimit=(maxToeFlex-.003)/rad
   function joint(name:string,pitch:number,yaw=0,roll=0){
     rotation(pitch,yaw,roll).toArray(pose.rotations,4*skeleton.index(name))
   }
@@ -48,23 +40,32 @@ function frame({skeleton,heel,ball,toe,maxToeFlex}:Rig,f:number){
   }
   // Foot targets include the root track. Roll about the actual shoe contact
   // and articulate the toe separately, respecting the much shorter pump stop.
-  function foot(side:Side,x:number,y:number,z:number,yaw:number,pitch:number,curl:number,plant:boolean){
+  function foot(side:Side,x:number,y:number,z:number,yaw:number,pitch:number,curl:number,plant:boolean,knee?:number){
     const bend=Math.min(maxToeFlex/rad,curl),q=rotation(pitch,yaw)
     const hinge=new Vector3(0,heel[1]+.02,ball[2])
     const low=Math.min(new Vector3(...heel).applyQuaternion(q).y,...[ball,toe].map(p=>
       new Vector3(...p).sub(hinge).applyQuaternion(rotation(-bend)).add(hinge).applyQuaternion(q).y))
     joint(side+'Toe',-bend)
-    const a=yaw*rad
-    solve(pose,[side+'Hip',side+'Knee',side+'Ankle'],[x,y+.001-low,z],{
-      orientation:q.toArray(),pole:[x+Math.sin(a),.51,z+Math.cos(a)],limits:true})
+    const a=(knee??yaw)*rad,ankleY=y+.001-low
+    solve(pose,[side+'Hip',side+'Knee',side+'Ankle'],[x,ankleY,z],{
+      orientation:q.toArray(),pole:[x+Math.sin(a),knee===undefined?.51:ankleY,z+Math.cos(a)],limits:true})
     pose.curves[side==='left'?0:1]=Number(plant)
+  }
+  // Slash tracks locate the flat shoe in world space. As the heel rises,
+  // offset the ankle by the hinge arc so both forefoot probes stay put.
+  // Aim the knee independently of shoe yaw as the hips turn past the foot.
+  function step(side:Side,x:number,y:number,z:number,yaw:number,pitch:number,curl:number,plant:boolean,knee:number){
+    const bend=Math.min(toeLimit,curl)
+    const hinge=new Vector3(0,heel[1]+.02,ball[2])
+    const shift=hinge.sub(hinge.clone().applyQuaternion(rotation(bend))).applyQuaternion(rotation(0,yaw))
+    foot(side,x+shift.x,y,z+shift.z,yaw,pitch,bend,plant,knee)
   }
   function stance(){
     body(0,stanceHeight,-.023)
     foot('left',.15,0,.075,7,0,0,true)
     foot('right',-.15,0,-.075,-10,0,0,true)
   }
-  return {pose,f,c,pumps,body,joint,hand,foot,stance,leftArm,rightArm}
+  return {pose,f,c,pumps,toeLimit,body,joint,hand,foot,step,stance,leftArm,rightArm}
 }
 type Frame=ReturnType<typeof frame>
 
@@ -101,7 +102,7 @@ function carbine({c,pumps,stance,joint,hand,pose,leftArm,rightArm}:Frame,pitch:n
   hand('left',[0,75,0],[4,81,0],[12,75,0])
 }
 
-function guard({pose,pumps,stance,joint,hand,leftArm,rightArm}:Frame,sword:boolean,raised=false){
+function guard({pose,stance,joint,hand,leftArm}:Frame,sword:boolean,raised=false,rig?:Rig){
   stance()
   if(!sword){
     joint('spine',4,-4)
@@ -129,40 +130,51 @@ function guard({pose,pumps,stance,joint,hand,leftArm,rightArm}:Frame,sword:boole
     joint('neck',-3,3)
     joint('head',-2,4)
     joint('rightClavicle',0,-3,2)
-    joint('rightShoulder',6,-8,-11)
+    joint('rightShoulder',6,-8,-15)
     joint('rightElbow',-32)
     joint('rightWrist',10,-16,6)
     joint('leftClavicle',0,-4,-2)
-    joint('leftShoulder',4,6,8)
+    joint('leftShoulder',4,6,13)
     joint('leftElbow',-20)
     joint('leftWrist',0,0,0)
     hand('left',[0,18,0])
     hand('right',[0,80,0])
     return
   }
-  // Sekiro iconic two-handed diagonal deflect guard: coiled athletic torso, relaxed shoulders,
-  // hands held higher and further out on the right (-X) with blade angling diagonally
-  // top-left-forward (+X, +Y, +Z), left hand locked (0 mm, 0 deg) onto the katana pommel.
-  const lift=pumps?.062:0
-  joint('pelvis',11,-14,0)
-  joint('spine',9,-7,0)
-  joint('chest',7,-5,0)
-  joint('neck',-12,13,0)
-  joint('head',-11,13,0)
-  joint('rightClavicle',-1,5,-2)
-  joint('leftClavicle',-1,10,2)
-  const bladeQ=bladeBasis(new Vector3(.60,.58,.55),new Vector3(.38,.42,-.82))
-  const handPos=new Vector3(-.15,1.18+lift,.43)
-  rightArm.contact(pose,{position:handPos.toArray(),rotation:bladeQ.clone().multiply(grip.katana.clone().invert()).toArray(),offset:palm},
-    {pole:[-.52,-1,-.22],limits:true})
+  // Sample the opening two-handed samurai stance from the Kling combo (f=45),
+  // standing proud and tall with hands extended slightly further forward so the
+  // katana forms a clean, bold diagonal weapon line.
+  const sampled=frame(rig!,45)
+  slash(sampled,false)
+  stance()
+  for(const name of ['pelvis','spine','chest','neck','head','rightClavicle','leftClavicle',
+    'rightShoulder','rightElbow','rightWrist','leftShoulder','leftElbow','leftWrist']){
+    const i=4*pose.skeleton.index(name)
+    pose.rotations.set(sampled.pose.rotations.subarray(i,i+4),i)
+  }
+  // Open posture slightly taller & extend right arm slightly further out in front.
+  const tweak=(name:string,pitch:number,yaw=0,roll=0)=>{
+    const i=4*pose.skeleton.index(name)
+    new Quaternion().fromArray(pose.rotations,i).multiply(rotation(pitch,yaw,roll)).toArray(pose.rotations,i)
+  }
+  tweak('pelvis',-4,0,0)
+  tweak('spine',-3,0,0)
+  tweak('chest',-3,0,0)
+  tweak('rightShoulder',-9,2,0)
+  tweak('rightElbow',14,0,0)
+  tweak('rightWrist',-4,0,0)
+  for(const side of sides){
+    for(const finger of ['Thumb',...fingers,...fingers.map(f=>f+'Tip')]){
+      const i=4*pose.skeleton.index(side+finger)
+      pose.rotations.set(sampled.pose.rotations.subarray(i,i+4),i)
+    }
+  }
   applyJointLimits(pose)
   const prop=inHand(forwardKinematics(pose),'katana')
   const propQ=new Quaternion(...prop.rotation)
   const pommelPos=new Vector3(...pommel.position).applyQuaternion(propQ).add(new Vector3(...prop.position))
   leftArm.contact(pose,{position:pommelPos.toArray(),rotation:propQ.clone().multiply(new Quaternion(...pommel.rotation)).toArray(),offset:pommel.palm!},
-    {pole:[.72,-.58,-.35],limits:true})
-  hand('right',[0,82,0])
-  hand('left',[0,78,0])
+    {pole:[.71,-.68,-.18],limits:true,iterations:10,swivelRange:.14,tolerance:.0001})
 }
 
 function pickup({c,joint,stance,hand}:Frame){
@@ -189,346 +201,504 @@ function pickup({c,joint,stance,hand}:Frame){
   hand('left',[0,19,0],[17,10,0],[30,24,0],[33,17,0])
 }
 
-// Sekiro 1-hit explosive high-to-low diagonal guillotine slash (86 frames, cancel at 38):
-// Calm idle -> low whip-coil & right step -> overhead apex leap -> blistering 6-frame diagonal
-// cleave into ultra-low predator lunge -> sustained living zanshin hold (f=31..60, matching Sekiro
-// weight and timing) -> athletic snap-rise and staggered C1 off-hand release (f=60..86).
-type SlashRelease={prev?:Quaternion[],at60?:Quaternion[],axis?:Vector3[],angle?:number[],rearToe?:[number,number],pole?:Vector3}
-function slash({pose,f,c,body,joint,hand,foot,leftArm}:Frame,rel?:SlashRelease,toeLocal?:readonly [number,number,number]){
-  // Root z progression: coiled start, explosive forward lunge f=14..28, skid settle, clean rise.
-  const rootZ=c([0,0,0],[8,.06,.02],[14,.28,.06],[21,.84,.12],[28,1.35,0],[62,1.35,0],[78,1.36,0],[86,1.36,0])
-  pose.translations[2]=rootZ
-  // Iconic Sekiro vertical wave with sustained living zanshin compression/breath (f=31 -> 40 -> 50 -> 60):
-  const pelX=c([0,0,0],[11,-.08,0],[19,-.03,.01],[28,.06,0],[38,.075,0],[50,.068,0],[60,.055,0],[76,0,0],[86,0,0])
-  const pelY=c([0,.94,0],[6,.81,-.03],[11,.72,0],[15,.78,.02],[19,.88,0],[24,.74,-.04],[28,.64,-.01],[38,.618,0],[50,.630,0],[60,.642,.003],[70,.82,.028],[80,.94,0],[86,.94,0])
-  const pelZ=c([0,-.02,0],[11,-.06,0],[19,.04,.02],[28,.11,0],[38,.12,0],[50,.115,0],[60,.11,0],[78,-.02,0],[86,-.02,0])
-  body(pelX,pelY,pelZ)
-
-  // Max-power staggered kinetic-chain trunk (pelvis -> spine -> chest, 2f stagger):
-  // - Full -86 deg right windup coil -> dramatic -24 deg back-arch overhead apex ->
-  //   explosive 178-deg rotational whip into +92 deg left low follow-through!
-  joint('pelvis',
-    c([0,2,0],[11,24,0],[16,6,-2],[20,-2,0],[27,26,2],[38,29,0],[50,27.5,0],[60,26,0],[78,3,0],[86,2,0]),
-    c([0,-6,0],[11,-36,0],[18,-32,4],[25,24,8],[31,38,0],[48,36,0],[60,34,0],[78,-5,0],[86,-6,0]),
-    c([0,0,0],[11,-8,0],[19,5,0],[28,-7,0],[50,-6,0],[60,-6,0],[78,0,0],[86,0,0]))
-  joint('spine',
-    c([0,3,0],[12,14,0],[16,0,-2],[20,-10,0],[28,16,2],[39,19,0],[51,17.5,0],[61,16,0],[79,3,0],[86,3,0]),
-    c([0,-3,0],[13,-22,0],[20,-18,4],[27,18,6],[32,24,0],[49,23,0],[61,21,0],[79,-3,0],[86,-3,0]),
-    c([0,0,0],[12,-6,0],[20,4,0],[29,-5,0],[51,-4,0],[61,-4,0],[79,0,0],[86,0,0]))
-  joint('chest',
-    c([0,3,0],[13,8,0],[17,-2,-2],[21,-12,0],[29,14,2],[40,16,0],[52,14.5,0],[62,13.5,0],[80,3,0],[86,3,0]),
-    c([0,-4,0],[14,-28,0],[21,-22,5],[28,22,7],[33,30,0],[50,28,0],[62,26,0],[80,-4,0],[86,-4,0]),
-    c([0,0,0],[13,-6,0],[21,5,0],[30,-5,0],[52,-4,0],[62,-4,0],[80,0,0],[86,0,0]))
-  // Head & neck counter-rotate sharply to stay locked forward and level on the target while the
-  // shoulders coil -86 deg right and whip +92 deg left.
-  joint('neck',
-    c([0,-3,0],[13,-16,0],[21,12,0],[29,-24,0],[61,-22,0],[80,-3,0],[86,-3,0]),
-    c([0,5,0],[14,38,0],[21,34,0],[29,-38,0],[62,-36,0],[80,5,0],[86,5,0]),
-    c([0,0,0],[13,10,0],[21,-7,0],[29,9,0],[61,7,0],[80,0,0],[86,0,0]))
-  joint('head',
-    c([0,-2,0],[14,-14,0],[22,10,0],[30,-22,0],[62,-20,0],[81,-2,0],[86,-2,0]),
-    c([0,6,0],[14,36,0],[22,32,0],[30,-36,0],[62,-34,0],[81,6,0],[86,6,0]),
-    c([0,0,0],[14,8,0],[22,-6,0],[30,8,0],[62,7,0],[81,0,0],[86,0,0]))
-
-  // Max-range clavicle throw: yank right shoulder way back & high during windup/apex,
-  // then drive it ALL the way across (+28 deg) into the deep left follow-through!
-  joint('rightClavicle',
-    c([0,0,0],[14,-14,0],[20,-16,0],[28,12,0],[60,12,0],[80,0,0],[86,0,0]),
-    c([0,-3,0],[14,-18,0],[20,-14,3],[28,28,0],[60,26,0],[80,-3,0],[86,-3,0]),
-    c([0,2,0],[14,-16,0],[20,-22,0],[28,8,0],[60,8,0],[80,2,0],[86,2,0]))
-  joint('leftClavicle',
-    c([0,0,0],[14,-10,0],[20,-14,0],[28,10,0],[60,10,0],[80,0,0],[86,0,0]),
-    c([0,-4,0],[14,26,0],[20,24,0],[28,14,0],[60,12,0],[80,-4,0],[86,-4,0]),
-    c([0,-2,0],[14,12,0],[20,18,0],[28,-8,0],[60,-8,0],[80,-2,0],[86,-2,0]))
-
-  // Footwork (world-space tracks so planted feet never slide, hover, scrape, or double-hop):
-  // - Right foot leads forward into the low-left slice finish (z=1.72), leaving the character
-  //   in Meridian's exact right-foot-forward starting stance so Hit 2 lunges left-foot-forward!
-  // - Left foot plants firmly at f=7 at z=0.06 BEFORE right launches at f=15, then sweeps in
-  //   a clean single-peak arc (f=19..28) into compact rear toe-planted support (z=0.96, pinned
-  //   leftToe XZ across f=28..61), gathering at f=74 before the right lead foot settles back.
-  const lFootX=c([0,.15,0],[7,.20,0],[18,.20,0],[28,.20,0],[61,.20,0],[74,.15,0],[86,.15,0])
-  const lFootY=c([0,0,0],[3,.03,0],[7,0,-.01,0],[18,0,0],[22,.11,.015],[25,.085,-.03],[28,0,-.02,0],[61,0,0],[68,.07,0],[74,0,-.02,0],[86,0,0])
-  const lFootZ=c([0,.08,0],[7,.06,0],[18,.06,0],[23,.54,.10],[28,.96,0],[61,.96,0],[74,1.28,0],[86,1.28,0])
-  const lFootYaw=c([0,8,0],[7,12,0],[18,12,0],[28,6,0],[61,6,0],[74,8,0],[86,8,0])
-  const lFootPitch=c([0,0,0],[7,0,0],[16,2,0],[19,18,4],[22,30,0],[26,26,-2],[28,24,0],[40,24,0],[61,24,0],[68,16,0],[74,0,0],[86,0,0])
-  const lFootCurl=c([0,0,0],[16,0,0],[21,15,0],[28,15,0],[61,15,0],[68,10,0],[74,0,0],[86,0,0])
-  const lFootPlant=f<=2||f>=7&&f<=18||f>=28&&f<=61||f>=74
-  foot('left',lFootX,lFootY,lFootZ,lFootYaw,lFootPitch,lFootCurl,lFootPlant)
-  // Pin the loaded rear left-toe contact anchor in world XZ across f=28..61 (<2 mm total drift).
-  if(rel&&toeLocal&&f>=28&&f<=61){
-    const la=pose.skeleton.index('leftAnkle')
-    const toeWorld=()=>{
-      const w=forwardKinematics(pose)
-      const q=new Quaternion().fromArray(w.rotations,4*la)
-      return new Vector3(...toeLocal).applyQuaternion(q).add(new Vector3().fromArray(w.translations,3*la))
-    }
-    if(Math.abs(f-28)<1e-4){
-      const t0=toeWorld()
-      rel.rearToe=[t0.x,t0.z]
-    }else if(rel.rearToe){
-      let ax=lFootX,az=lFootZ
-      for(let iter=0;iter<3;iter++){
-        const cur=toeWorld()
-        const dx=rel.rearToe[0]-cur.x,dz=rel.rearToe[1]-cur.z
-        if(Math.hypot(dx,dz)<.0005)break
-        ax+=dx;az+=dz
-        foot('left',ax,lFootY,az,lFootYaw,lFootPitch,lFootCurl,lFootPlant)
-      }
-    }
+// Both cuts use the 60 Hz scene clock. The deep stance at source frame
+// 48 (tick 120) is shared by the unqueued recovery and the reverse cut.
+function slash({pose,f,c,body,joint,hand,step,leftArm,pumps,toeLimit}:Frame,reverse:boolean){
+  // Swing vectors keep the overhead and cross-body arcs continuous through
+  // vertical. Apply axial twist in the bone's local frame.
+  function swing(bone:string,pitch:number,roll:number,twist:number){
+    const axis=new Vector3(pitch,0,roll)
+    const angle=axis.length()*rad
+    new Quaternion().setFromAxisAngle(axis.normalize(),angle).multiply(rotation(0,twist))
+      .toArray(pose.rotations,4*pose.skeleton.index(bone))
   }
 
-  // Right foot anchors the coil (f=0..15) until left support is 100% settled, launches in a
-  // dynamic lunge arc (f=16..26), slams flat forward at z=1.72 and stays planted through f=77.
-  foot('right',
-    c([0,-.15,0],[15,-.15,0],[20,-.18,0],[26,-.20,0],[77,-.20,0],[84,-.15,0],[86,-.15,0]),
-    c([0,0,0],[15,0,0,.02],[20,.20,0],[26,0,-.06,0],[77,0,0],[81,.04,0],[84,0,-.01,0],[86,0,0]),
-    c([0,-.08,0],[15,-.08,0],[21,.95,.22],[26,1.72,.03,0],[77,1.72,0],[84,1.46,0],[86,1.46,0]),
-    c([0,-10,0],[15,-10,0],[20,-6,0],[26,-4,0],[77,-4,0],[84,-10,0],[86,-10,0]),
-    c([0,0,0],[15,4,0],[18,20,0],[22,-10,0],[26,0,0],[77,0,0],[81,6,0],[84,0,0],[86,0,0]),
-    c([0,0,0],[16,10,0],[21,-4,0],[26,0,0],[77,0,0],[81,4,0],[84,0,0],[86,0,0]),
-    f<=15||f>=26&&f<=77||f>=84)
 
-  // Max-range right-arm sweep: coil deep behind right shoulder (f=14) -> max overhead/back
-  // reach (-142 deg shoulder, -12 deg cocked wrist at f=20) -> blistering full-reach whip ->
-  // downward-angled diagonal slice swept ALL the way behind the left hip (dir.y=-0.25, z=-0.72):
-  joint('rightShoulder',
-    c([0,6,0],[14,-112,-8],[20,-142,0],[25,-68,6],[28,-63,0],[31,-63,0],[40,-65,0],[50,-62,0],[60,-60,1],[72,-24,5],[80,4,0],[86,6,0]),
-    c([0,-8,0],[14,48,2],[20,38,0],[25,12,-2],[28,10,0],[31,10,0],[40,11,0],[50,10,0],[60,9,0],[72,-12,-2],[80,-9,0],[86,-8,0]),
-    c([0,-11,0],[14,-16,0],[20,-12,0],[25,8,0],[28,6,0],[31,6,0],[40,6,0],[50,6,0],[60,6,0],[72,-8,0],[80,-11,0],[86,-11,0]))
-  joint('rightElbow',
-    c([0,-32,0],[14,-114,-4],[20,-66,6],[25,-48,8],[28,-48,0],[31,-46,0],[40,-48,0],[50,-45,0],[60,-47,1],[72,-44,0],[80,-33,0],[86,-32,0]))
-  joint('rightWrist',
-    c([0,10,0],[14,-4,0],[20,-12,0],[25,52,6],[28,64,-1],[31,65,0],[40,65,0],[50,63,0],[60,60,-1],[72,18,0],[80,11,0],[86,10,0]),
-    c([0,-16,0],[14,-12,0],[20,-10,0],[25,18,10],[28,38,4],[31,41,0],[40,41,0],[50,39,0],[60,37,-2],[72,8,-7],[80,-15,0],[86,-16,0]),
-    c([0,6,0],[14,-30,0],[20,-26,0],[25,-34,4],[28,-38,0],[31,-39,0],[40,-39,0],[50,-38,0],[60,-36,0],[72,6,0],[80,6,0],[86,6,0]))
-  // Clamp trunk, clavicles, legs, and right arm BEFORE solving the left hand onto the
-  // pommel so authorCombat()'s final applyJointLimits() cannot shift the sword out of the palm.
-  applyJointLimits(pose)
+  // Keep the eyes on the opponent as the shoulders turn past the target.
+  function gaze(pitch:number,yaw:number,roll:number){
+    const neck=new Quaternion()
+    for(const bone of ['pelvis','spine','chest','neck'])
+      neck.multiply(new Quaternion().fromArray(pose.rotations,4*pose.skeleton.index(bone)))
+    neck.invert().multiply(rotation(pitch,yaw,roll)).toArray(pose.rotations,4*pose.skeleton.index('head'))
+  }
 
-  // Left arm: relaxed idle (f=0..3) -> gathers onto katana pommel early during windup (f=3..11) ->
-  // stays locked (0 mm, 0 deg) with branch-continuous elbow swivel through coil, cleave, and zanshin
-  // (f=11..60) -> staggered C1-continuous release from exact f=60 locked pose (f=60..80).
-  joint('leftShoulder',
-    c([0,4,0],[10,-32,0],[62,-38,0],[71,-16,2],[79,2,0],[86,4,0]),
-    c([0,6,0],[10,16,0],[62,14,0],[71,9,-1],[79,6,0],[86,6,0]),
-    c([0,8,0],[10,12,0],[62,8,0],[71,9,0],[79,8,0],[86,8,0]))
-  joint('leftElbow',c([0,-20,0],[10,-60,0],[62,-56,0],[71,-36,2],[79,-22,0],[86,-20,0]))
-  joint('leftWrist',
-    c([0,0,0],[62,8,0],[71,3,0],[79,0,0],[86,0,0]),
-    c([0,0,0],[62,-10,0],[71,-4,0],[79,0,0],[86,0,0]),
-    0)
-  const ls=pose.skeleton.index('leftShoulder'),le=pose.skeleton.index('leftElbow'),lw=pose.skeleton.index('leftWrist')
-  const armBones=[ls,le,lw] as const
-  if(f<=60){
-    const gather=c([0,0,0],[2,0,0],[11,1,0],[60,1,0])
-    if(gather>.01){
-      const base=armBones.map(b=>new Quaternion().fromArray(pose.rotations,4*b))
-      const prop=inHand(forwardKinematics(pose),'katana')
-      const q=new Quaternion(...prop.rotation)
-      const pt=new Vector3(...pommel.position).applyQuaternion(q).add(new Vector3(...prop.position))
-      const qPom=q.clone().multiply(new Quaternion(...pommel.rotation))
-      // Keep the left elbow clear outside the ribcage (torsoDist >= 25 cm at f=28..60)
-      // while staying 0 mm / 0 deg locked onto the pommel through the entire strike.
-      const guidePole=new Vector3(
-        c([0,-.10,0],[12,-.24,0],[20,-.11,0],[22,.26,0],[25,-.65,0],[28,-.85,0],[31,-.85,0],[60,-.82,0]),
-        c([0,-.85,0],[12,-.76,0],[20,.43,0],[22,-.21,0],[25,-.55,0],[28,.14,0],[31,.16,0],[60,.15,0]),
-        c([0,.55,0],[12,.61,0],[20,.90,0],[22,.94,0],[25,-.45,0],[28,-.50,0],[31,-.50,0],[60,-.52,0])
-      ).normalize()
-      const prefPole=rel?.pole?rel.pole.clone().lerp(guidePole,.45).normalize():guidePole
-      const solved=leftArm.contact(pose,{position:pt.toArray(),rotation:qPom.toArray(),offset:pommel.palm!},
-        {pole:prefPole.toArray(),limits:true})
-      if(rel)rel.pole=new Vector3(...solved.pole)
-      if(rel&&Math.abs(f-59.75)<1e-4){
-        rel.prev=armBones.map(b=>new Quaternion().fromArray(pose.rotations,4*b))
-      }
-      if(rel&&Math.abs(f-60)<1e-4){
-        rel.at60=armBones.map(b=>new Quaternion().fromArray(pose.rotations,4*b))
-        rel.axis=[]
-        rel.angle=[]
-        armBones.forEach((_,k)=>{
-          const p=rel.prev?.[k]??rel.at60![k]
-          const dq=p.clone().invert().multiply(rel.at60![k])
-          if(dq.w<0)dq.set(-dq.x,-dq.y,-dq.z,-dq.w)
-          const sinH=Math.hypot(dq.x,dq.y,dq.z)
-          rel.angle![k]=2*Math.atan2(sinH,dq.w)
-          rel.axis![k]=sinH>1e-6?new Vector3(dq.x/sinH,dq.y/sinH,dq.z/sinH):new Vector3(1,0,0)
-        })
-      }
-      if(gather<.999){
-        armBones.forEach((b,k)=>{
-          const solved=new Quaternion().fromArray(pose.rotations,4*b)
-          if(base[k].dot(solved)<0)solved.set(-solved.x,-solved.y,-solved.z,-solved.w)
-          base[k].slerp(solved,gather).toArray(pose.rotations,4*b)
-        })
-      }
-    }
-  }else if(rel?.at60?.length===3){
-    // Exact C1 velocity-continuous release: carry incoming 240 Hz angular velocity at f=60 with
-    // smooth exponential decay (d/df = exact incoming velocity at f=60+) while staggering the
-    // withdrawal across wrist (f=60..74), elbow (f=61..77), and shoulder (f=62..80).
-    const df=f-60
-    const carrySteps=(df/.25)*Math.exp(-df/3.5)
-    const weights=[
-      c([60,0,0],[62,0,0],[71,.48,.06],[80,1,0],[86,1,0]),
-      c([60,0,0],[61,0,0],[70,.50,.06],[77,1,0],[86,1,0]),
-      c([60,0,0],[67,.46,.07],[74,1,0],[86,1,0])
-    ]
-    armBones.forEach((b,k)=>{
-      const t=Math.max(0,Math.min(1,weights[k]))
-      if(t>=.999)return
-      const target=new Quaternion().fromArray(pose.rotations,4*b)
-      const start=rel.at60![k].clone()
-      const ang=(rel.angle?.[k]??0)*carrySteps
-      if(Math.abs(ang)>1e-6)start.multiply(new Quaternion().setFromAxisAngle(rel.axis![k],ang))
-      if(start.dot(target)<0)target.set(-target.x,-target.y,-target.z,-target.w)
-      start.slerp(target,t).toArray(pose.rotations,4*b)
+  // Preserve the moving socket velocity at both ends of each blend.
+  // Stagger the wrist, elbow and shoulder as the fingers release.
+  function lock(guide:Vector3,weight:(index:number)=>number){
+    const weights=[weight(0),weight(1),weight(2)]
+    if(!weights.some(w=>w>0))return
+    applyJointLimits(pose)
+    const arm=['leftShoulder','leftElbow','leftWrist'].map(b=>4*pose.skeleton.index(b))
+    const free=arm.map(i=>new Quaternion().fromArray(pose.rotations,i))
+    const prop=inHand(forwardKinematics(pose),'katana'),q=new Quaternion(...prop.rotation)
+    const pt=new Vector3(...pommel.position).applyQuaternion(q).add(new Vector3(...prop.position))
+    leftArm.contact(pose,{position:pt.toArray(),rotation:q.multiply(new Quaternion(...pommel.rotation)).toArray(),offset:pommel.palm},
+      {pole:guide.toArray(),limits:true,iterations:10,swivelRange:.12,tolerance:.0001})
+    arm.forEach((i,k)=>{
+      free[k].slerp(new Quaternion().fromArray(pose.rotations,i),weights[k]).toArray(pose.rotations,i)
     })
   }
 
-  hand('right',[0,80,0],[11,84,0],[20,86,0],[28,88,0],[60,84,0],[80,80,0],[86,80,0])
-  // Staggered release: left fingers close as the hand gathers (f=4..11) and begin opening
-  // at f=59..65 BEFORE the arm pulls back at f=60..80.
-  hand('left',[0,18,0],[4,28,0],[11,78,0],[28,84,0],[59,80,0],[65,30,-4],[74,18,0],[86,18,0])
+  if(!reverse){
+    // Sink against the left leg. Lift the front knee into the arch,
+    // then drive through the right plant before the shoulders unwind.
+    pose.translations[2]=c([0,0,0],[26,.242,.002],[54,.27,0],[77,.25,0],[88,.35,.015],[99,.557,.02],[111,.661,0],
+      [120,.661,0],[160,.859,.004],[185,.885,0])
+    body(c([0,0,0],[12,.04,0],[29,-.042,0],[57,-.006,.001],[83,.118,0],[91,.098,-.009],[104,-.105,-.009],[111,-.109,0],
+        [120,-.104,.002],[138,-.063,.003],[154,.022,0],[170,-.014,0],[190,0,0]),
+      c([0,.975,0],[24,.792,0],[53,.806,0],[68,.738,0],[82,.788,.002],[89,.802,0],[98,.732,-.011],[105,.68,-.005],
+        [108,.676,0],[114,.694,0],[120,.69,0],[130,.697,.002],[149,.798,.006],[163,.899,.004],[189,.975,0]),
+      c([0,-.023,0],[28,.008,0],[56,.002,0],[75,-.073,0],[94,.014,0],[105,pumps?-.059:-.012,-.001],[114,pumps?-.068:-.023,0],[120,pumps?-.064:-.022,0],
+        [145,.021,0],[168,-.018,0],[190,-.023,0]))
+    joint('pelvis',
+      c([0,0,0],[23,7,.11],[54,9,0],[70,2,-.76],[84,-18,0],[93,-13,1.1],[98,1,3],[104,19,1.8],
+        [109,21,0],[120,20,-.09],[135,21,-.21],[157,9,-.41],[185,0,0]),
+      c([0,0,0],[24,11,0],[56,8,-.18],[78,-18,0],[87,-15,.56],[98,7,3],[105,26,.94],[112,30,0],
+        [120,29,-.17],[135,24,-.49],[155,4,-.74],[172,-6,0],[188,0,0]),
+      c([0,0,0],[19,-3,0],[47,0,0],[83,-6,0],[95,-4,.5],[105,14,1.5],[111,18,0],[120,17,-.21],
+        [134,8,-.27],[161,-3,0],[188,0,0]))
+    joint('spine',
+      c([0,3,0],[26,6,0],[59,5,-.06],[75,-9,-.93],[87,-19,0],[96,-11,1.61],[100,0,3.4],[106,8,0],
+        [113,7,-.14],[120,6,0],[136,9,0],[159,2,0],[188,3,0]),
+      c([0,-3,0],[31,-9,0],[62,-8,0],[81,-15,0],[90,-12,.5],[99,-3,2.5],[106,16,.31],[114,18,0],
+        [120,18,-.19],[138,14,-.34],[164,-8,0],[189,-3,0]),
+      c([0,0,0],[23,1,0],[58,0,-.05],[85,-8,0],[94,-6,.38],[106,22,.35],[112,23,0],[120,21,-.31],
+        [140,9,-.27],[167,-3,0],[187,0,0]))
+    joint('chest',
+      c([0,3,0],[24,7,0],[56,5,-.12],[73,-3,-.67],[89,-16,0],[98,-6,1.57],[103,4,2],[108,6,0],
+        [120,5,0],[138,7,0],[164,1,0],[189,3,0]),
+      c([0,-4,0],[25,-9,0],[60,-8,0],[82,-14,0],[92,-13,.19],[100,-5,2.5],[108,14,0],[120,13,-.13],
+        [140,12,-.31],[168,-10,0],[190,-4,0]),
+      c([0,0,0],[24,2,0],[61,1,-.05],[88,-7,0],[97,-4,.52],[108,13,0],[120,12,-.16],[137,7,-.16],
+        [166,-2,0],[188,0,0]))
+    joint('rightClavicle',
+      c([0,0,0],[28,-3,0],[65,-2,0],[91,-13,0],[100,-8,.9],[107,7,0],[120,5,-.14],[144,2,-.2],
+        [163,-6,0],[188,0,0]),
+      c([0,-3,0],[27,10,0],[61,9,-.05],[80,6,0],[94,16,.63],[108,24,0],[114,18,-.4],[120,17,-.12],[141,20,-.15],
+        [164,12,-.43],[190,-3,0]),
+      c([0,2,0],[24,-5,0],[60,-4,0],[78,-15,-.77],[92,-29,0],[101,-17,4],[107,7,0],[120,5,-.08],
+        [140,4,-.09],[164,-8,0],[188,2,0]))
+    joint('leftClavicle',
+      c([0,0,0],[28,-2,-.06],[66,-4,-.1],[93,-14,0],[104,2,.79],[111,6,0],[120,4,-.14],[140,2,-.16],
+        [160,-7,0],[187,0,0]),
+      c([0,-4,0],[23,-17,0],[58,-14,0],[78,-22,0],[92,-17,.37],[105,-12,0],[120,-14,0],[141,-13,0],
+        [161,-18,0],[187,-4,0]),
+      c([0,-2,0],[28,7,0],[61,6,0],[83,19,.62],[94,26,0],[108,-6,0],[120,-4,.12],[141,-2,.16],
+        [161,7,0],[190,-2,0]))
+    joint('neck',
+      c([0,-3,0],[25,-8,0],[56,-6,.12],[77,8,.72],[90,24,0],[98,12,-1.51],[107,-14,0],[120,-12,.12],
+        [141,-10,.14],[164,-3,0],[188,-3,0]),
+      c([0,3,0],[31,5,.04],[61,6,.07],[82,21,0],[94,17,-.65],[100,1,-3.02],[109,-31,0],[120,-30,.13],
+        [140,-24,.49],[164,12,0],[190,3,0]),
+      c([0,0,0],[34,1,0],[60,0,0],[90,10,0],[98,6,-.79],[109,-19,0],[120,-18,.13],[140,-13,.36],
+        [162,2,0],[188,0,0]))
+    gaze(c([0,1,0],[26,9,0],[62,8,-.06],[84,-3,-.32],[92,-5,0],[101,3,1.1],[110,16,0],[120,14,-.16],
+        [145,11,-.18],[166,4,-.18],[190,1,0]),
+      c([0,0,0],[27,-2,0],[67,0,0],[90,-5,0],[100,1,.58],[109,6,0],[120,5,-.09],[145,3,-.12],
+        [171,-3,0],[188,0,0]),
+      c([0,0,0],[29,2,0],[65,1,-.05],[90,-4,0],[101,1,.4],[112,5,0],[120,4,-.06],[146,3,-.07],
+        [164,-1,0],[190,0,0]))
+    step('right',
+      c([0,-.15,0],[5,-.15,0],[24,-.27,0],[74,-.27,0],[86,-.176,0],[98,-.36,0],[166,-.36,0],[184,-.15,0]),
+      c([0,0,0],[5,0,0],[14,.081,0],[24,0,-.014,0],[75,0,0],[83,.026,.005],[91,.092,0],[98,0,-.024,0],
+        [166,0,0],[176,.05,0],[184,0,-.012,0]),
+      c([0,-.075,0],[5,-.075,0],[24,.54,0],[74,.54,0],[85,.463,0],[92,.652,.066],[98,.96,0],[166,.96,0],[184,.81,0]),
+      c([0,-10,0],[24,-15,0],[74,-15,0],[86,-9,.3],[98,-3,0],[166,-3,0],[184,-10,0]),
+      c([0,0,0],[9,6,0],[20,-5,0],[24,0,0],[75,0,0],[88,30,0],[96,-8,0],[98,0,0],[166,0,0],[176,11,0],[184,0,0]),
+      c([0,0,0],[9,5,0],[19,-2,0],[24,0,0],[76,0,0],[87,14,0],[96,-3,0],[98,0,0],[166,0,0],[177,8,0],[184,0,0]),
+      f<=5||f>=24&&f<=74||f>=98&&f<=166||f>=184,
+      c([0,-10,0],[26,-22,0],[67,-23,0],[86,-11,0],[107,-4,0],[120,-4,0],[151,-14,0],[184,-10,0]))
+    const push=c([0,0,0],[13,0,0],[25,17,.46],[34,21,0],[55,23,.28],[74,28,0],[89,29,.34],[101,34,0],[111,31,-.26],
+      [120,30,0],[128,35,.18],[144,24,0],[165,0,0])
+    step('left',
+      c([0,.15,0],[25,.15,0],[54,.315,0],[128,.315,0],[165,.15,0]),
+      c([0,0,0],[25,0,0],[41,.058,0],[56,.046,0],[64,.037,-.002],[72,0,-.004,0],[128,0,0],[146,.094,0],[165,0,-.014,0]),
+      c([0,.075,0],[25,.075,0],[54,-.018,0],[128,-.018,0],[165,.96,0]),
+      c([0,7,0],[25,7,0],[54,3,0],[128,3,0],[165,7,0]),
+      Math.min(push,toeLimit),push,f<=25||f>=72&&f<=128||f>=165,
+      c([0,7,0],[25,14,0],[51,18,0],[73,17,0],[91,10,-1.3],[104,-9,0],[120,-9,0],[142,14,0],[165,7,0]))
+    swing('rightShoulder',
+      c([0,7.9,0],[9,-12,-2.11],[17,-28.15,-.55],[27,-31.24,-.06],[55,-31.98,0,-.86],[58,-34.75,0],[65,-31.2,.64],[72,-27.95,.62],[78,-16.81,0],
+        [83,-31.08,0],[90,-30.27,0],[95,-39.41,-2.92],[97.5,-53.36,-2.32],[100,-57.01,0],[101.5,-40.43,5.97],[103,-34.29,0],[105,-36.35,0],
+        [108,-34.04,.63],[114,-30.98,.3],[120,-29.7,0],[133,-52.66,0],[145,-49.11,.44],[156,-39.64,.95],[166,-29.2,.78],[176,-23,1.03],
+        [185,3,1.4],[190,7.9,0]),
+      c([0,-14.06,0],[9,-27,0],[17,-7.06,0],[27,-10.03,0],[55,-7.8,.15],[58,-6.19,.46],[65,-3.18,0],[72,-7.71,0],[78,.46,0],
+        [83,-6.12,-1.5],[90,-18.61,-2.86],[95,-49.85,-2.87],[97.5,-54.86,-2.25],[100,-61.31,-3.65],[101.5,-69.72,0],[103,-64.18,6.03],[105,-24.07,8.13],
+        [108,-16,0],[114,-19,0],[120,-18,.6],[133,-1.53,0],[145,-3.59,0],[156,-3.29,.05],[166,-.74,0],[176,-10,-.49],
+        [185,-13,-.25],[190,-14.06,0]),
+      c([0,-7.21,0],[9,23,1.47],[17,30.62,0],[27,20.72,0],[55,22.4,.13],[58,25.43,.8],[65,30.54,.88],[72,38.79,0],[78,25.64,-3.38],
+        [83,1,-1.82],[90,-10,-1.83],[95,-23,-1.6],[97.5,-17.09,0],[100,-27.5,-.27],[101.5,-27.72,0],[103,-23.48,0],[105,-24.9,0],
+        [108,-19.3,.77],[114,-16.62,.46],[120,-13.77,.64],[133,1.29,.42],[145,4.4,.22],[156,6.43,.35],[166,27.94,.01],[176,28,0],
+        [185,-1,-1.72],[190,-7.21,0]))
+    joint('rightElbow',-c([0,32,0],[9,58,2.93],[17,81.78,0],[27,78.46,-.08],[55,77.3,-.08,-1],[58,70.36,0],[65,72.3,.78],[72,99.38,2.87],[78,113.71,1.48],
+        [83,115,1.15],[90,122,0],[95,119,-1.48],[97.5,109.84,-2.44],[100,105.92,-1.83],[101.5,102.74,-3.33],[103,91.15,0],[105,105.3,0],
+        [108,102,-.84],[114,98,-.49],[120,94,-.5],[133,47.33,0],[145,74.53,2.13],[156,96.62,0],[166,78.26,-1.72],[176,62,-2.09],
+        [185,36,-1.19],[190,32,0]))
+    swing('rightWrist',
+      c([0,7.92,0],[9,25,0],[17,23.63,-.24],[27,19.31,-.05],[55,18.68,-.03],[58,21.71,0],[65,19.32,0],[72,20.77,0],[78,11.8,0],
+        [83,28,0],[90,19,0],[95,20,.3],[97.5,18.77,.79],[100,30,0],[101.5,30,0],[103,30,0],[105,29.49,-.47],
+        [108,7,-1.72],[114,5,0],[120,5.5,.16],[133,10.12,.93],[145,25.28,.41],[156,27.99,0],[166,23.85,-.4],[176,20,-.49],
+        [185,14,-.89],[190,7.92,0]),
+      c([0,8.54,0],[9,1,-1.27],[17,-18.91,0],[27,-13.4,.03],[55,-13.07,0],[58,-17.9,-.22],[65,-18.04,-.45],[72,-38.72,-2.37],[78,-50.35,-2.35],
+        [83,-65,0],[90,-65,0],[95,-65,0],[97.5,-59.37,3.94],[100,-20.26,12.73],[101.5,-3.76,10.88],[103,12.38,0],[105,3.08,-4.94],
+        [108,-25,-3.2],[114,-38,0],[120,-37,.55],[133,10.23,0],[145,3.57,-.84],[156,-14.66,-.09],[166,-15.13,0],[176,-5,1.15],
+        [185,7,.47],[190,8.54,0]),
+      c([0,-16.53,0],[9,-34,-2.41],[17,-59.2,-.54],[27,-62.08,-.01],[55,-62.19,0],[58,-64.3,0],[65,-60.77,.46],[72,-54.28,1.25],[78,-39.58,2.83],
+        [83,-25,2],[90,-14,1.2],[95,-10,.35],[97.5,-9.86,-.08],[100,-23.72,-9.45],[101.5,-58.74,-14.8],[103,-75,0],[105,-54.11,1.97],
+        [108,-50,-.4],[114,-57,-.47],[120,-58,0],[133,-49.15,.22],[145,-47.64,.22],[156,-37.73,0],[166,-58.62,0],[176,-39,2.13],
+        [185,-18,.49],[190,-16.53,0]))
+    swing('leftShoulder',
+      c([0,5.27,0],[14,-32,0],[25,-29,0],[156,-48,0],[169,-7,1.12],[188,5.27,0]),
+      c([0,12.53,0],[14,28,0],[25,20,0],[156,62,0],[169,25,-1.11],[188,12.53,0]),
+      c([0,5.54,0],[14,-7,-.67],[25,-13,0],[156,5,.21],[169,9,0],[188,5.54,0]))
+    joint('leftElbow',-c([0,20,0],[14,88,0],[25,81,0],[156,85,0],[169,42,-1.77],[188,20,0]))
+    swing('leftWrist',
+      c([0,0,0],[14,14,.42],[25,17,0],[156,15,-.04],[169,7,-.47],[188,0,0]),
+      c([0,0,0],[14,0,0],[25,-4,0],[156,2,.08],[169,4,0],[188,0,0]),
+      c([0,0,0],[14,-8,-.5],[25,-13,-.12],[156,-20,0],[169,-11,.63],[188,0,0]))
+    const guide=new Vector3(
+      c([17,.739,0],[27,.698,0],[55,.722,0],[58,.7205,0],[65,.7115,-.003],[72,.48,-.044],[78,.19,0],[83,.288,.027],[90,.424,.023],
+        [95,.562,.033],[97.5,.659,.022],[100,.697,0],[101.5,.592,0],[103,.743,0],[105,.733,-.009],[108,.398,-.027],[114,.316,0],
+        [120,.326,0],[133,.167,0],[145,.438,.001],[156,.446,.001],[166,.611,0]),
+      c([17,-.639,0],[27,-.689,0],[55,-.672,0],[65,-.705,-.006],[72,-.852,0],[78,-.44,.145],[83,.44,.07],[90,.527,0],
+        [95,.374,-.052],[97.5,.078,-.131],[100,-.287,-.21],[101.5,-.785,0],[103,-.619,.145],[105,-.174,.129],[108,.087,.003],[114,.095,0],
+        [120,.043,-.01],[133,-.128,-.019],[145,-.53,-.032],[156,-.873,0],[166,-.787,0]),
+      c([17,-.212,0],[27,-.197,.001],[55,-.163,.002],[58,-.202,0],[65,-.0748,.017],[72,.209,.049],[78,.611,.048],[83,.802,0],[90,.737,0],
+        [95,.738,.001],[97.5,.748,0],[100,.657,-.07],[101.5,.184,-.303],[103,-.254,-.241],[105,-.657,-.123],[108,-.913,-.011],[114,-.944,0],
+        [120,-.944,0],[133,-.978,0],[145,-.726,.029],[156,-.197,.019],[166,-.078,0])).normalize()
+    // Close the fingers as the carry blend settles onto the pommel.
+    lock(guide,k=>c([6+k,0,0],[20+k,1,0],[158-k,1,0],[172-k,0,0]))
+    hand('right',[0,80,0],[24,83,0],[60,81,0],[94,84,0],[106,88,0],[120,84,0],[154,82,0],[187,80,0])
+    hand('left',[0,18,0],[16,13,0],[25,28,2.2],[35,55,2.8],[43,76.382563,-.03849],[59,76,0],[92,82,0],[108,86,0],[120,80,0],[154,76,0],[165,25,-3],[187,18,0])
+  }else{
+    // Load the right knee, then pass the left foot through and catch
+    // the weight on it. Hold the split through the blade extension.
+    pose.translations[2]=c([120,.661,0],[144,.73,.006],[156,.88,.024],[166,1.306,.052],[174,1.59,.006],
+      [187,1.608,0],[219,1.608,0],[244,1.681,.001],[268,1.706,.002],[292,1.805,0])
+    body(c([120,-.104,.002],[132,-.086,.004],[150,-.024,0],[161,-.084,0],[176,.042,.002],[193,.036,0],[217,.031,-.002],
+        [240,-.012,0],[266,.018,0],[296,0,0]),
+      c([120,.69,0],[134,.706,0],[147,.688,-.002],[154,.662,0],[161,.686,.004],[168,.734,0],[176,.722,-.002],
+        [183,.712,0],[199,.715,0],[215,.713,.001],[222,.717,.004],[234,.843,.005],[241,.868,0],[253,.848,-.003],[271,.791,0],[298,.975,0]),
+      c([120,pumps?-.064:-.022,0],[139,pumps?-.079:-.05,-.001],[153,-.023,-.003],[164,-.052,0],[177,pumps?-.014:.049,.002],[195,pumps?-.008:.06,0],[218,pumps?-.018:.042,-.002],
+        [238,-.018,0],[250,-.015,0],[270,.005,0],[300,-.023,0]))
+    joint('pelvis',
+      c([120,20,-.06],[138,21,0],[154,27,.35],[160,29,0],[167,9,-1.06],[173,5,0],[198,6,0],[228,2,0],
+        [245,5,.18],[268,9,0],[297,0,0]),
+      c([120,29,0],[142,24,0],[152,23,-.44],[159,11,-4],[167,-27,-3],[174,-40,0],[202,-37,.15],[223,-16,1.37],
+        [235,0,.71],[262,12,0],[296,0,0]),
+      c([120,17,-.15],[139,8,-.7],[153,-4,0],[161,6,0],[172,-4,-.13],[181,-5,0],[207,-4,.11],[232,1,0],
+        [264,-2,0],[295,0,0]))
+    joint('spine',
+      c([120,6,0],[134,9,.22],[155,14,.19],[161,15,0],[170,1,-.75],[178,-3,0],[202,-2,.05],[230,0,.1],
+        [252,4,.14],[270,6,0],[298,3,0]),
+      c([120,18,0],[140,22,0],[154,18,-.55],[162,0,-4],[168,-18,-1.17],[175,-27,0],[206,-25,.13],[227,-7,.32],
+        [248,-6,0],[269,-11,0],[297,-3,0]),
+      c([120,21,-.22],[143,7,-.49],[155,2,0],[162,8,0],[172,-13,-.23],[180,-14,0],[203,-11,.2],[229,1,.05],
+        [269,2,0],[296,0,0]))
+    joint('chest',
+      c([120,5,0],[135,7,.16],[156,11,.3],[162,14,0],[171,-5,-.44],[179,-7,0],[201,-5,.13],[226,1,.19],
+        [245,4,.14],[270,7,0],[299,3,0]),
+      c([120,13,-.09],[145,20,0],[157,15,-.77],[164,-3,-4],[170,-21,-.76],[177,-30,0],[205,-27,.15],[231,-12,.37],
+        [251,-10,.1],[272,-8,.11],[299,-4,0]),
+      c([120,12,-.11],[142,5,-.31],[154,0,0],[163,6,0],[173,-8,0],[185,-7,.09],[213,-4,.13],[236,0,.1],
+        [265,2,0],[299,0,0]))
+    joint('rightClavicle',
+      c([120,5,0],[141,3,0],[158,8,0],[172,-14,0],[180,-11,.13],[211,-9,0],[235,-12,0],[266,-5,.19],
+        [296,0,0]),
+      c([120,17,-.08],[137,25,0],[157,19,-.35],[167,15,-.72],[175,9,.6],[190,12,0],[204,10,-.31],[222,4,.26],[240,16,0],
+        [270,9,-.3],[298,-3,0]),
+      c([120,5,0],[144,2,-.18],[159,-2,-.51],[168,-23,-.97],[176,-28,0],[203,-25,.12],[226,-22,.21],[243,-14,.36],
+        [272,-6,.3],[297,2,0]))
+    joint('leftClavicle',
+      c([120,4,0],[133,-4,-.55],[151,-13,0],[163,-7,.71],[176,9,0],[208,5,-.21],[231,-7,-.17],[250,-9,0],
+        [270,-4,.19],[297,0,0]),
+      c([120,-14,0],[143,6,0],[152,2,-.67],[164,-16,0],[177,13,0],[203,11,-.14],[226,-8,-.7],[244,-19,0],
+        [267,-14,.26],[296,-4,0]),
+      c([120,-4,0],[137,7,.62],[149,14,0],[159,6,-.76],[170,-3,-1.06],[179,-9,0],[212,-6,.17],[232,9,.74],
+        [243,17,0],[271,7,-.35],[297,-2,0]))
+    joint('neck',
+      c([120,-12,0],[140,-11,0],[157,-17,-.39],[164,-20,0],[175,4,0],[204,4,0],[236,-2,-.18],[272,-8,0],
+        [298,-3,0]),
+      c([120,-30,0],[144,-39,0],[155,-30,1.31],[163,-7,3.48],[173,38,.46],[181,40,0],[206,38,-.15],[234,9,-.27],
+        [267,4,-.05],[299,3,0]),
+      c([120,-18,0],[144,-13,.33],[155,-6,0],[163,-10,0],[175,16,0],[205,14,-.12],[228,5,-.17],[266,1,-.05],
+        [297,0,0]))
+    gaze(c([120,14,0],[143,12,0],[161,17,0],[168,10,-.59],[178,6,0],[205,7,0],[235,3,0],[269,9,0],
+        [300,1,0]),
+      c([120,5,0],[144,9,0],[156,5,-.53],[167,-9,-.9],[174,-14,0],[207,-11,.14],[235,-3,.05],[269,-2,.04],
+        [298,0,0]),
+      c([120,4,0],[145,4,0],[162,3,-.11],[176,-5,0],[211,-3,.07],[240,0,.06],[265,1,0],[299,0,0]))
+    // Lift the heel about the planted forefoot. Keep the pumps within
+    // their shorter toe range, then gather only after the high return starts.
+    const roll=c([120,0,0],[149,0,0],[158,15,2.2],[166,30,1.3],[181,36,0],[201,33,0],[215,32,.17],[230,38,0],[246,12,0],[267,20,0],[280,24,0],[289,-3,0],[292,0,0])
+    step('right',
+      c([120,-.36,0],[223,-.36,0],[246,-.23,0],[273,-.23,0],[292,-.15,0]),
+      c([120,0,0],[223,0,0],[234,.069,0],[246,0,-.011,0],[273,0,0],[282,.046,0],[292,0,-.01,0]),
+      c([120,.96,0],[223,.96,0],[234,1.18,.033],[246,1.4,0],[273,1.4,0],[292,1.73,0]),
+      c([120,-3,0],[223,-3,0],[246,-13,0],[273,-13,0],[292,-10,0]),
+      Math.min(roll,toeLimit),roll,f<=223||f>=246&&f<=273||f>=292,
+      c([120,-4,0],[144,-13,0],[159,-14,0],[166,-9,1.6],[175,6,0],[203,7,0],[220,4,-.6],[240,-11,0],[300,-10,0]))
+    step('left',
+      c([120,.315,0],[134,.315,0],[160,.317,0],[172,.226,0],[255,.226,0],[271,.15,0]),
+      c([120,0,0],[130,0,0],[141,.035,.003],[151,.068,.006],[161,.10,0],[172,0,-.026,0],[255,0,0],[263,.035,0],[271,0,-.01,0]),
+      c([120,-.018,0],[134,-.018,0],[151,.18,.021],[162,.79,.122],[172,1.89,0],[255,1.89,0],[271,1.88,0]),
+      c([120,3,0],[135,3,0],[151,8,0],[172,15,0],[255,15,0],[271,7,0]),
+      c([120,Math.min(30,toeLimit),0],[131,Math.min(35,toeLimit),0],[145,18,0],[161,31,0],[170,-7,0],[172,0,0],[255,0,0],[263,8,0],[271,0,0]),
+      c([120,30,0],[132,35,0],[151,13,0],[161,12,-.7],[170,-4,0],[172,0,0],[255,0,0],[264,5,0],[271,0,0]),
+      f<=130||f>=172&&f<=255||f>=271,
+      c([120,-9,0],[134,-5,1.4],[160,22,0],[174,10,0],[205,11,0],[241,16,0],[271,7,0]))
+    swing('rightShoulder',
+      c([120,-29.7,0],[128,-31.61,0],[136,-30.05,0],[144,-52.06,-3.58],[150,-81.54,0],[156,-73.46,1.71],[160,-64.48,0],[162.5,-71.5,-2.14],
+        [165,-75.83,-2.51],[167.5,-87.19,0],[170,-64.93,4.03],[173,-56,2.65],[178,-44,.62],[190,-41,0],[202,-42,-.17],[211,-44,-1.1],
+        [221,-56.03,-.58],[228,-76.73,0],[233,-72.94,1.28],[236,-63.74,0],[246,-69.49,0],[258,-48.92,.72],[270,-43.41,.48],[281,-37.97,.85],
+        [289,-18,2.67],[296,2,1.89],[300,7.9,0]),
+      c([120,-18,.42],[128,-12,.5],[136,-14.21,-.91],[144,-22.28,0],[150,17.46,2.57],[156,27,0],[160,18.95,0],[162.5,23.94,1.52],
+        [165,27,0],[167.5,21.55,-3.67],[170,-7.63,-1.43],[173,-11,-1.4],[178,-21,-1.42],[190,-32,-.62],[202,-38,-.41],[211,-40,-.38],
+        [221,-54.9,0],[228,-51.05,.95],[233,-37.45,0],[236,-38.31,0],[246,-28.07,.86],[258,-19.29,0],[270,-25.3,0],[281,-3.63,0],
+        [289,-19,0],[296,-13,0],[300,-14.06,0]),
+      c([120,-13.77,0],[128,-15.74,0],[136,-6.75,1.73],[144,23.09,4.96],[150,65.55,4.6],[156,86,0],[160,86,0],[162.5,86,0],
+        [165,86,0],[167.5,68.13,-9.36],[170,34.27,-15.27],[173,-18.68,-9.13],[178,-47.76,-2.24],[190,-62.62,-.76],[202,-69.18,0],[211,-58.94,1.61],
+        [221,-30.76,0],[228,-33.21,0],[233,-26.78,2.29],[236,-6.54,1.1],[246,-1.56,.26],[258,.55,.32],[270,20.06,1.44],[281,34.37,0],
+        [289,20,-2.26],[296,-1,-1.99],[300,-7.21,0]))
+    joint('rightElbow',-c([120,94,-.35],[128,88.77,1.35],[136,107.9,0],[144,106.09,-.44],[150,85.64,-3.71],[156,61.2,-3.49],[160,48.79,-3.24],[162.5,40.35,-2.52],
+        [165,35.32,-3.29],[167.5,12.72,-2.14],[170,9.69,-.21],[173,9.36,0],[178,10.46,.11],[190,11.23,.06],[202,11.94,.11],[211,15.4,.6],
+        [221,29.96,.01],[228,30,.01],[233,63.91,6.8],[236,84.36,1.77],[246,92.95,.84],[258,102.75,0],[270,98.86,-.57],[281,73.6,-2.37],
+        [289,54,-2.58],[296,35,-1.12],[300,32,0]))
+    swing('rightWrist',
+      c([120,5.5,.11],[128,2.11,0],[136,-13.05,-1.01],[144,-18.57,0],[150,5.81,3.12],[156,20.99,2.64],[160,32,0],[162.5,31.12,0],
+        [165,32,0],[167.5,16.51,0],[170,20.25,2.13],[173,32,0],[178,32,0],[190,32,0],[202,32,0],[211,24.5,0],
+        [221,32,0],[228,32,0],[233,32,0],[236,30,0],[246,30,0],[258,30,0],[270,30,0],[281,17.52,0],
+        [289,18,0],[296,13,-.94],[300,7.92,0]),
+      c([120,-37,.39],[128,-33,.8],[136,-21.52,0],[144,-14.79,1.49],[150,15.6,0],[156,15.38,-.08],[160,-1.67,-3.5],[162.5,-15,-4.46],
+        [165,-23.51,-4.45],[167.5,-32.62,-4.22],[170,-45.14,-5.95],[173,-67.5,-.22],[178,-68,0],[190,-65.79,.19],[202,-63.54,.36],[211,-44.79,1.69],
+        [221,-30.71,1.01],[228,-25.04,1.48],[233,4.12,0],[236,-4.89,-.7],[246,-8.23,-.29],[258,-11.23,-.38],[270,-21.04,0],[281,-16.04,.73],
+        [289,-3,1.52],[296,7,.58],[300,8.54,0]),
+      c([120,-58,0],[128,-56,.45],[136,-51.33,1.07],[144,-35.11,0],[150,-39.32,0],[156,-18.44,5.88],[160,40.99,14.28],[162.5,75.54,2.52],
+        [165,79,0],[167.5,55.25,-10.19],[170,27.77,0],[173,46,2.1],[178,52,.45],[190,54,0],[202,52,-.15],[211,50,0],
+        [221,34.82,-2.54],[228,9.29,-4.88],[233,-25.61,-7.03],[236,-46.85,0],[246,-28.28,0],[258,-29.7,-.23],[270,-59.01,-.79],[281,-64.28,0],
+        [289,-36,2.97],[296,-18,.6],[300,-16.53,0]))
+    // Pull the free hand behind the ribs, then clear the raised left
+    // thigh on the way back to the pommel.
+    swing('leftShoulder',
+      c([126,-27.77,0],[138,-19,1.3],[150,22,3.3],[159,47,1.4],[165,51,0],[179,43,0],
+        [201,43,.18],[214,46,0],[224,29,-3.5],[232,-18,-4.1],[240,-42.21,0],[275,-39,.2],[290,-6,1.56],[299,5.27,0]),
+      c([126,38.57,0],[138,29,-.7],[150,23,0],[162,25,.2],[179,36,.16],
+        [201,39,.5],[214,48,.37],[224,49,-1.1],[232,28,-2.6],[240,16.78,0],[275,52,0],[290,32,-1.68],[299,12.53,0]),
+      c([126,-38.63,0],[138,-26,1.0],[150,-16,.4],[162,-12,0],[179,-14,0],
+        [201,-13,0],[214,-12,0],[224,-6,.7],[232,-2,.3],[240,-.13,0],[275,9,0],[290,6,-.08],[299,5.54,0]))
+    joint('leftElbow',-c([126,84.73,0],[138,90,0],[150,84,-1.6],[161,44,-2.8],[179,24,0],
+        [201,26,.15],[214,32,.8],[224,68,3.2],[232,96,1.8],[240,108.45,0],[275,79,-1.37],[290,39,-2.33],[299,20,0]))
+    swing('leftWrist',
+      c([126,-.59,0],[136,.15,0],[145,-1.64,0],[152,2,.4],[158,4,.48],[163,8,0],[169,2,-.9],[179,-6,0],
+        [201,-4,.18],[214,8,0],[221,.13,-.25],[231,-1.22,0],[240,-.64,.1],[275,14,0],[290,4,-.52],[299,0,0]),
+      c([126,-3.32,0],[136,-3.68,0],[145,2.1,.79],[152,9,0],[158,8,-.29],[163,3,-.91],[169,-2,0],[179,8,.27],
+        [201,11,0],[214,5,-.68],[221,-2.76,0],[231,-1.67,.12],[240,-.41,.1],[275,2,.11],[290,5,0],[299,0,0]),
+      c([126,.27,0],[136,-.07,0],[145,.77,0],[152,-10,0],[158,-10,0],[163,-12,-.56],[169,-18,-.48],[179,-21,0],
+        [201,-19,.16],[214,-14,.69],[221,-.06,.13],[231,.56,0],[240,.29,-.05],[275,-15,0],[290,-8,.63],[299,0,0]))
+    const guide=new Vector3(
+      c([120,.326,0],[128,.378,0],[136,.33,0],[226,.64,0],[236,.411,0],[246,.449,.004],[258,.514,.003],[270,.544,.004],
+        [281,.754,0]),
+      c([120,.043,0],[128,.042,0],[136,.03,-.002],[226,-.43,-.006],[236,-.491,-.01],[246,-.725,-.014],[258,-.838,0],[270,-.838,0],
+        [281,-.645,0]),
+      c([120,-.944,0],[128,-.925,0],[136,-.93,0],[226,.65,.013],[236,.768,0],[246,.523,-.026],[258,.182,-.022],[270,-.036,-.011],
+        [281,-.123,0])).normalize()
+    lock(guide,k=>c([120,1,0],[126-k,1,0],[138-k,0,0],[233+k,0,0],[245+k,1,0],[275-k,1,0],[287-k,0,0]))
+    // Continue the staggered finger curls across the shared pose at 120.
+    hand('right',[106,88,0],[120,84,0],[148,86,0],[167,88,0],[181,85,0],[202,82,0],[240,84,0],[281,82,0],[299,80,0])
+    hand('left',[108,86,0],[120,80,0],[123,78,0],[132,9,-2],[147,17,0],[159,43,0],[172,9,0],[186,5,0],[215,12,0],[229,4,0],[241,77,0],[275,75,0],[288,22,-2],[299,18,0])
+  }
 }
 
-// Hit 2: Exact skeletal retarget of Meridian's slashStudy rightward lunge swipe (96 frames, cancel at 54).
-// - f=0..25: deep right-foot-forward windup pulling torso +97 deg left (+25 deg roll) and sword behind the head/shoulder.
-// - f=25..40: explosive forward lunge launching left leg forward while holding the behind-head coil until release.
-// - f=40..46: low front cut whipping into wide right sweep across 43 deg forward chest pitch.
-// - f=46..60: high-back-right follow-through (-78 deg right twist, -28 deg roll, horizontal-right blade high behind shoulder).
-// - f=60..96: wide Meridian drop-arc recovery and smooth settle into calm right-flank katanaCarry.
-const meridianKnots=[0,6,12,18,22,25,28,31,34,36,38,39,40,41,42,43,44,46,48,52,58,66,76,86] as const
-const meridianPel:[number,number,number][]=[[-0.076,0.733,0],[-0.094,0.702,-0.039],[-0.114,0.655,-0.126],[-0.109,0.635,-0.216],[-0.107,0.633,-0.255],[-0.106,0.633,-0.26],[-0.094,0.641,-0.069],[-0.066,0.658,0.25],[-0.028,0.677,0.487],[-0.001,0.68,0.629],[0.025,0.676,0.771],[0.037,0.67,0.842],[0.049,0.66,0.908],[0.06,0.642,0.955],[0.07,0.622,0.986],[0.079,0.608,1.004],[0.087,0.605,1.012],[0.103,0.608,1.009],[0.12,0.609,1.002],[0.129,0.611,1.026],[0.121,0.623,1.045],[0.104,0.637,1.046],[0.074,0.674,1.046],[0.055,0.699,1.046]]
-const meridianQ:Record<string,[number,number,number,number][]>={
-  pelvis:[[0.1738,0.1567,-0.0256,0.9719],[0.1775,0.2365,-0.0309,0.9548],[0.1814,0.3951,-0.0411,0.8996],[0.1729,0.405,-0.0719,0.8949],[0.1705,0.405,-0.0772,0.8949],[0.1705,0.405,-0.077,0.8949],[0.18,0.4051,-0.0499,0.895],[0.1775,0.2356,-0.0308,0.955],[0.1675,0.0565,-0.0187,0.9841],[0.1645,0.0157,-0.0159,0.9861],[0.1621,-0.0144,-0.0138,0.9866],[0.1595,-0.0455,-0.0116,0.9861],[0.1559,-0.0843,-0.0089,0.9841],[0.1516,-0.1284,-0.0057,0.98],[0.1467,-0.1755,-0.0024,0.9735],[0.1413,-0.2232,0.0011,0.9645],[0.1357,-0.2691,0.0045,0.9535],[0.1251,-0.3558,0.0115,0.9261],[0.1176,-0.4094,0.0199,0.9045],[0.1154,-0.4094,0.0261,0.9046],[0.1165,-0.4094,0.0206,0.9046],[0.1182,-0.3324,0.0057,0.9357],[0.118,-0.2114,-0.0093,0.9702],[0.1177,-0.1874,-0.0122,0.9751]],
-  spine:[[-0.0443,0.0272,-0.0161,0.9985],[-0.0279,0.028,0.0114,0.9992],[-0.0226,0.0614,0.0553,0.9963],[-0.0192,0.2468,0.0309,0.9684],[-0.0068,0.2569,0.0404,0.9656],[-0.0035,0.2568,0.0463,0.9653],[0.0256,0.1496,0.0571,0.9868],[0.0784,0.0774,0.0423,0.993],[0.0871,0.0393,0.0098,0.9954],[0.0846,0.031,0.004,0.9959],[0.098,0.0183,-0.0038,0.995],[0.1078,0.006,-0.014,0.9941],[0.1134,-0.0081,-0.0282,0.9931],[0.1111,-0.0224,-0.0438,0.9926],[0.1013,-0.0357,-0.0575,0.9925],[0.0874,-0.0471,-0.0675,0.9928],[0.0728,-0.0563,-0.0736,0.993],[0.0498,-0.0685,-0.078,0.9934],[0.0414,-0.0941,-0.0781,0.9916],[0.0469,-0.135,-0.0773,0.9867],[0.0405,-0.112,-0.0716,0.9903],[0.0274,-0.0739,-0.0659,0.9947],[0.0089,-0.0522,-0.0665,0.9964],[0.0033,-0.0409,-0.0699,0.9967]],
-  chest:[[0.0443,-0.0272,0.0161,-0.9985],[0.0279,-0.028,-0.0114,-0.9992],[0.0226,-0.0614,-0.0553,-0.9963],[0.0231,-0.1187,-0.0281,-0.9923],[0.013,-0.1557,-0.0389,-0.987],[0.0106,-0.1576,-0.0452,-0.9864],[-0.0236,-0.1157,-0.0579,-0.9913],[-0.0784,-0.0774,-0.0423,-0.993],[-0.0871,-0.0393,-0.0098,-0.9954],[-0.0846,-0.031,-0.004,-0.9959],[-0.098,-0.0183,0.0038,-0.995],[-0.1078,-0.006,0.014,-0.9941],[-0.1134,0.0081,0.0282,-0.9931],[-0.1111,0.0224,0.0438,-0.9926],[-0.1013,0.0357,0.0575,-0.9925],[-0.0874,0.0471,0.0675,-0.9928],[-0.0728,0.0563,0.0736,-0.993],[-0.0498,0.0685,0.078,-0.9934],[-0.0401,0.0771,0.0788,-0.9931],[-0.0433,0.0901,0.0794,-0.9918],[-0.0389,0.0904,0.0725,-0.9925],[-0.0274,0.0739,0.0659,-0.9947],[-0.0089,0.0522,0.0665,-0.9964],[-0.0033,0.0409,0.0699,-0.9967]],
-  neck:[[0.0202,-0.058,0.0142,0.998],[0.0058,-0.0746,0.0108,0.9971],[0.0078,-0.116,0.0107,0.9932],[0.0469,-0.1416,0.0273,0.9884],[0.0525,-0.17,0.038,0.9833],[0.0519,-0.1777,0.0404,0.9819],[0.0328,-0.1235,0.0221,0.9916],[0.009,-0.0179,0.0049,0.9998],[0.0082,0.075,0.0016,0.9971],[0.0098,0.0954,0.0007,0.9954],[-0.005,0.0956,-0.011,0.9953],[-0.0174,0.0955,-0.0183,0.9951],[-0.0277,0.0952,-0.0224,0.9948],[-0.0323,0.0951,-0.0233,0.9947],[-0.031,0.0955,-0.0227,0.9947],[-0.0257,0.0961,-0.0224,0.9948],[-0.019,0.0969,-0.0229,0.9948],[-0.0079,0.0982,-0.0253,0.9948],[0.0003,0.0957,-0.0272,0.995],[0.0112,0.0832,-0.03,0.996],[0.0159,0.0821,-0.0346,0.9959],[0.0004,0.0981,-0.0303,0.9947],[-0.025,0.1159,-0.0361,0.9923],[-0.0333,0.1255,-0.0428,0.9906]],
-  head:[[-0.0247,0.0709,-0.0173,-0.997],[-0.0071,0.0911,-0.0132,-0.9957],[-0.0095,0.1417,-0.0131,-0.9898],[-0.0573,0.1727,-0.0333,-0.9827],[-0.064,0.2072,-0.0463,-0.9751],[-0.0633,0.2165,-0.0493,-0.973],[-0.04,0.1507,-0.0269,-0.9874],[-0.011,0.0219,-0.006,-0.9997],[-0.01,-0.0916,-0.002,-0.9957],[-0.0119,-0.1165,-0.0008,-0.9931],[0.0061,-0.1168,0.0134,-0.993],[0.0213,-0.1166,0.0223,-0.9927],[0.0338,-0.1163,0.0274,-0.9923],[0.0395,-0.1162,0.0285,-0.992],[0.0379,-0.1166,0.0278,-0.9921],[0.0314,-0.1174,0.0274,-0.9922],[0.0233,-0.1183,0.028,-0.9923],[0.0097,-0.1199,0.0309,-0.9923],[-0.0003,-0.1169,0.0332,-0.9926],[-0.0137,-0.1016,0.0366,-0.9941],[-0.0194,-0.1002,0.0423,-0.9939],[-0.0005,-0.1198,0.037,-0.9921],[0.0305,-0.1415,0.0441,-0.9885],[0.0406,-0.1532,0.0523,-0.986]],
-  rightClavicle:[[-0.0329,-0.1724,-0.0158,-0.9843],[-0.0348,-0.1656,-0.0533,-0.9841],[-0.0193,-0.2085,-0.0507,-0.9765],[-0.0163,-0.257,0.0014,-0.9663],[-0.0156,-0.2568,-0.0459,-0.9653],[-0.0136,-0.2566,-0.0613,-0.9645],[-0.0283,-0.257,0.0124,-0.9659],[-0.0463,-0.2554,0.1035,-0.9602],[-0.0765,-0.2537,0.1437,-0.9535],[-0.0845,-0.2532,0.1523,-0.9516],[-0.0881,-0.253,0.1545,-0.951],[-0.0922,-0.253,0.1525,-0.9509],[-0.0989,-0.2532,0.1427,-0.9517],[-0.1081,-0.2536,0.122,-0.9535],[-0.1062,-0.2047,0.1045,-0.9674],[-0.0948,-0.1317,0.0945,-0.9822],[-0.0813,-0.0609,0.0907,-0.9907],[-0.0659,0.0441,0.0997,-0.9919],[-0.0719,0.0976,0.1163,-0.9858],[-0.0895,0.1248,0.1048,-0.9826],[-0.0806,0.1095,0.0378,-0.99],[-0.0464,0.0631,-0.0169,-0.9968],[0.0082,0.0293,-0.0012,-0.9995],[0.027,0.0102,0.0231,-0.9993]],
-  leftClavicle:[[-0.0367,0.0397,0.0091,-0.9985],[-0.0392,0.0652,0.0458,-0.9961],[-0.0327,0.019,0.0495,-0.9981],[-0.0561,-0.1302,-0.0365,-0.9892],[-0.0501,-0.1477,-0.0403,-0.9869],[-0.044,-0.1482,-0.0363,-0.9873],[-0.0734,-0.1798,-0.0046,-0.9809],[-0.1412,-0.2279,0.0176,-0.9632],[-0.1854,-0.2526,0.0201,-0.9494],[-0.1864,-0.2525,0.024,-0.9492],[-0.1851,-0.2375,0.0232,-0.9533],[-0.1678,-0.1653,0.0375,-0.9711],[-0.1454,-0.0754,0.0588,-0.9847],[-0.1247,0.0316,0.0953,-0.9871],[-0.1049,0.1249,0.1349,-0.9773],[-0.0854,0.1838,0.1584,-0.9664],[-0.0676,0.2191,0.1646,-0.9593],[-0.0418,0.2542,0.1446,-0.9554],[-0.034,0.2554,0.1096,-0.96],[-0.0437,0.2561,0.0754,-0.9627],[-0.0391,0.2566,0.0454,-0.9647],[-0.0248,0.2363,0.0569,-0.9697],[0.0225,0.1549,0.073,-0.985],[0.045,0.1291,0.0839,-0.9871]],
-  rightShoulder:[[0.0594,-0.309,-0.1709,0.9337],[0.0525,-0.3119,-0.1934,0.9287],[-0.0785,-0.0854,-0.2362,0.9648],[-0.3334,0.263,-0.2204,0.8781],[-0.4341,0.3836,-0.2082,0.7881],[-0.4536,0.4059,-0.2045,0.7666],[-0.5433,0.4144,-0.267,0.6796],[-0.683,0.4048,-0.3691,0.4832],[-0.7869,0.3439,-0.3795,0.3441],[-0.7882,0.3414,-0.3814,0.3417],[-0.7117,0.3433,-0.5075,0.3435],[-0.5637,0.3583,-0.6306,0.3953],[-0.4356,0.3023,-0.7339,0.4246],[-0.2089,0.2516,-0.8103,0.4863],[-0.0842,0.3257,-0.759,0.5574],[-0.0564,0.402,-0.6877,0.6019],[0.0024,0.419,-0.6416,0.6425],[0.2817,0.4198,-0.5809,0.6379],[0.4126,0.3893,-0.5213,0.6375],[0.4414,0.3873,-0.5122,0.6267],[0.4005,0.3974,-0.5506,0.6153],[0.1954,0.5141,-0.5249,0.6496],[0.0601,0.5652,-0.3175,0.7591],[0.0764,0.5376,-0.251,0.8013]],
-  rightElbow:[[-0.9064,0,0,0.4224],[-0.9064,0,0,0.4225],[-0.8484,0,0,0.5294],[-0.6982,0,0,0.7159],[-0.6171,0,0,0.7869],[-0.5993,0,0,0.8005],[-0.594,0,0,0.8045],[-0.5845,0,0,0.8114],[-0.5769,0,0,0.8168],[-0.5751,0,0,0.8181],[-0.5106,0,0,0.8598],[-0.4218,0,0,0.9067],[-0.3241,0,0,0.946],[-0.2647,0,0,0.9643],[-0.2492,0,0,0.9685],[-0.2423,0,0,0.9702],[-0.2151,0,0,0.9766],[-0.1305,0,0,0.9915],[-0.1009,0,0,0.9949],[-0.0996,0,0,0.995],[-0.0995,0,0,0.995],[-0.0996,0,0,0.995],[-0.0996,0,0,0.995],[-0.0996,0,0,0.995]],
-  rightWrist:[[0.2157,0.3498,-0.2267,-0.883],[0.2157,0.3498,-0.2268,-0.883],[0.191,0.2342,-0.2536,-0.9189],[0.1534,-0.0238,-0.1308,-0.9792],[0.1415,-0.1557,-0.1543,-0.9654],[0.1381,-0.1883,-0.1591,-0.9593],[0.1619,-0.1326,-0.0777,-0.9748],[0.1487,-0.0028,0.0776,-0.9858],[0.1295,0.0899,0.1146,-0.9808],[0.1523,0.0889,0.127,-0.9761],[0.1225,0.1734,0.0989,-0.9722],[0.1602,0.2252,0.1234,-0.9531],[0.088,0.283,0.1005,-0.9498],[-0.0183,0.4124,-0.0134,-0.9107],[-0.012,0.5163,-0.1072,-0.8496],[-0.0187,0.5312,-0.072,-0.844],[-0.0169,0.5095,-0.0139,-0.8602],[-0.0255,0.6365,0.1379,-0.7584],[-0.1357,0.6132,0.2085,-0.7497],[-0.1359,0.6241,0.2076,-0.7409],[-0.1859,0.613,0.2233,-0.7347],[-0.2048,0.5897,0.1639,-0.7638],[-0.1742,0.5605,0.1505,-0.7955],[-0.1014,0.5724,0.0895,-0.8087]],
-  leftShoulder:[[0.2336,0.0379,0.4038,0.8837],[0.2311,0.0356,0.4253,0.8743],[0.1869,-0.0729,0.4048,0.8921],[0.0957,-0.2287,0.2908,0.9241],[0.0636,-0.2789,0.2698,0.9194],[0.0584,-0.2891,0.2702,0.9165],[0.0359,-0.3012,0.3327,0.8929],[-0.0139,-0.3144,0.4221,0.8502],[-0.0323,-0.3117,0.485,0.8164],[-0.0244,-0.3096,0.5006,0.808],[-0.0928,-0.3434,0.5141,0.7805],[-0.1107,-0.3362,0.5327,0.7688],[-0.1224,-0.3274,0.5578,0.7528],[-0.122,-0.3116,0.5944,0.7312],[-0.1172,-0.3049,0.6317,0.703],[-0.1206,-0.3157,0.655,0.6758],[-0.1317,-0.3326,0.6649,0.6557],[-0.1641,-0.3592,0.6619,0.6371],[-0.2045,-0.3795,0.6432,0.6328],[-0.2393,-0.3916,0.6158,0.6404],[-0.2093,-0.3524,0.5955,0.6909],[-0.0192,-0.1985,0.575,0.7935],[0.1551,-0.0453,0.4929,0.8549],[0.1724,-0.0322,0.4827,0.858]],
-  leftElbow:[[-0.9316,0,0,0.3635],[-0.9144,0,0,0.4048],[-0.7735,0,0,0.6338],[-0.5238,0,0,0.8519],[-0.3881,0,0,0.9216],[-0.3562,0,0,0.9344],[-0.3404,0,0,0.9403],[-0.3119,0,0,0.9501],[-0.2874,0,0,0.9578],[-0.2821,0,0,0.9594],[-0.3479,0,0,0.9375],[-0.4086,0,0,0.9127],[-0.4746,0,0,0.8802],[-0.5386,0,0,0.8426],[-0.5952,0,0,0.8036],[-0.6421,0,0,0.7666],[-0.6789,0,0,0.7342],[-0.7261,0,0,0.6876],[-0.7468,0,0,0.6651],[-0.7494,0,0,0.6621],[-0.7498,0,0,0.6617],[-0.7943,0,0,0.6075],[-0.8781,0,0,0.4784],[-0.908,0,0,0.419]],
-  leftWrist:[[0.1795,0.2562,-0.3392,0.8872],[0.1787,0.2587,-0.3415,0.8857],[0.1744,0.2756,-0.3552,0.8761],[0.1706,0.293,-0.3711,0.8645],[0.1712,0.2958,-0.3773,0.8607],[0.1719,0.2951,-0.3783,0.8604],[0.1765,0.2778,-0.3663,0.8704],[0.1844,0.2469,-0.3441,0.8869],[0.1911,0.221,-0.3249,0.8995],[0.1924,0.2153,-0.3205,0.9022],[0.2019,0.1859,-0.31,0.9103],[0.2088,0.1628,-0.3009,0.9162],[0.2154,0.1394,-0.2912,0.9216],[0.2211,0.1179,-0.2816,0.9262],[0.226,0.0986,-0.2729,0.9299],[0.2299,0.0822,-0.2654,0.9327],[0.233,0.0687,-0.2591,0.9348],[0.2371,0.0504,-0.2505,0.9373],[0.2391,0.0418,-0.2465,0.9383],[0.2393,0.0406,-0.246,0.9384],[0.2392,0.041,-0.2461,0.9384],[0.2289,0.0856,-0.2661,0.9324],[0.204,0.1788,-0.3072,0.9122],[0.1918,0.2188,-0.3241,0.9002]],
+// Monotone cubic Hermite time-warp (Fritsch-Carlson harmonic slopes) so
+// gameplay pacing stays strictly increasing with zero overshoot or pose loss.
+function retime(t:number,...keys:[number,number][]){
+  if(t<=keys[0][0])return keys[0][1]
+  const last=keys.length-1
+  if(t>=keys[last][0])return keys[last][1]
+  const d=Array.from({length:last},(_,i)=>(keys[i+1][1]-keys[i][1])/(keys[i+1][0]-keys[i][0]))
+  const m=keys.map((_,i)=>i===0?d[0]:i===last?d[last-1]:2*d[i-1]*d[i]/(d[i-1]+d[i]))
+  for(let i=0;i<last;i++){
+    const [t0,y0]=keys[i],[t1,y1]=keys[i+1]
+    if(t>t1)continue
+    const h=t1-t0,u=(t-t0)/h,u2=u*u,u3=u2*u
+    return (2*u3-3*u2+1)*y0+(u3-2*u2+u)*h*m[i]+(-2*u3+3*u2)*y1+(u3-u2)*h*m[i+1]
+  }
+  return keys[last][1]
 }
-const meridianBones=Object.keys(meridianQ) as (keyof typeof meridianQ)[]
-const carryRestQ:Record<string,Quaternion>={
-  pelvis:rotation(2,-6,0),spine:rotation(3,-3,0),chest:rotation(3,-4,0),
-  neck:rotation(-3,3,0),head:rotation(-2,4,0),
-  rightClavicle:rotation(0,-3,2),leftClavicle:rotation(0,-4,-2),
-  rightShoulder:rotation(6,-8,-11),rightElbow:rotation(-32),rightWrist:rotation(10,-16,6),
-  leftShoulder:rotation(4,6,8),leftElbow:rotation(-20),leftWrist:rotation(0,0,0),
-}
-type SwipeState={rearToe?:[number,number]}
-function slashSwipe({pose,f,c,body,hand,foot}:Frame,state?:SwipeState,toeLocal?:readonly [number,number,number]){
-  // Locate active Meridian knot interval (f=0..86 matches Meridian 0..1.57 s 1:1; f=80..96 eases into standing carry).
-  const fm=Math.min(86,Math.max(0,f))
-  let ki=0
-  while(ki<meridianKnots.length-2&&fm>meridianKnots[ki+1])ki++
-  const f0=meridianKnots[ki],f1=meridianKnots[ki+1]
-  const u=f1>f0?(fm-f0)/(f1-f0):0
-  const settle=c([0,0,0],[80,0,0],[89,.55,.06],[96,1,0])
 
-  // Exact Meridian pelvis trajectory (x, y, rootZ) eased into calm standing stance at f=80..96.
-  const pA=meridianPel[ki],pB=meridianPel[ki+1]
-  const pelX=(pA[0]+(pB[0]-pA[0])*u)*(1-settle)
-  const pelY=(pA[1]+(pB[1]-pA[1])*u)*(1-settle)+.94*settle
-  const rootZ=pA[2]+(pB[2]-pA[2])*u
-  pose.translations[2]=rootZ
-  body(pelX,pelY,-.02*settle)
+// Gameplay-paced timing curves for the Kling samurai 2-hit combo:
+// compresses the kata demo's slow gather, holds, and recoveries while keeping
+// the explosive cleave (~8 ticks) and reverse cut (~13 ticks) crisp and readable.
+const slash1Time=(t:number)=>retime(t,[0,0],[4,24],[7,58],[18,96],[26,108],[32,120],[70,190])
+const slash2Time=(t:number)=>retime(t,[0,120],[13,156],[26,178],[34,211],[72,300])
 
-  // Exact Meridian retargeted local bone rotations via shortest-arc quaternion slerp (zero Euler gimbal lock).
-  const qa=new Quaternion(),qb=new Quaternion()
-  for(const b of meridianBones){
-    const arr=meridianQ[b]
-    qa.set(arr[ki][0],arr[ki][1],arr[ki][2],arr[ki][3])
-    qb.set(arr[ki+1][0],arr[ki+1][1],arr[ki+1][2],arr[ki+1][3])
-    if(qa.dot(qb)<0)qb.set(-qb.x,-qb.y,-qb.z,-qb.w)
-    qa.slerp(qb,u)
-    if(settle>1e-4){
-      const rest=carryRestQ[b]
-      qb.copy(rest)
-      if(qa.dot(qb)<0)qb.set(-qb.x,-qb.y,-qb.z,-qb.w)
-      qa.slerp(qb,settle)
-    }
-    qa.toArray(pose.rotations,4*pose.skeleton.index(b))
+function katanaAimStance(sample:Frame,rig:Rig,mode:'enter'|'idle'|'exit'){
+  const {pose,f,c,body,joint,hand,foot,leftArm}=sample
+  const base=frame(rig,45)
+  slash(base,false)
+  const carry=frame(rig,0)
+  guard(carry,true,false)
+  const idleBones=['pelvis','spine','chest','neck','head','rightClavicle','leftClavicle',
+    'rightShoulder','rightElbow','rightWrist','leftShoulder','leftElbow','leftWrist'] as const
+  const fingerBones=sides.flatMap(side=>['Thumb',...fingers,...fingers.map(n=>n+'Tip')].map(n=>side+n))
+
+  // Build the proud, tall samurai aiming upper-body pose from Kling f=45.
+  const aimUpper=createPose(rig.skeleton)
+  for(const name of [...idleBones,...fingerBones]){
+    const i=4*rig.skeleton.index(name)
+    aimUpper.rotations.set(base.pose.rotations.subarray(i,i+4),i)
+  }
+  const tweak=(target:typeof aimUpper,name:string,pitch:number,yaw=0,roll=0)=>{
+    const i=4*rig.skeleton.index(name)
+    new Quaternion().fromArray(target.rotations,i).multiply(rotation(pitch,yaw,roll)).toArray(target.rotations,i)
+  }
+  tweak(aimUpper,'pelvis',-4,2,0)
+  tweak(aimUpper,'spine',-3,0,0)
+  tweak(aimUpper,'chest',-3,0,0)
+  tweak(aimUpper,'rightShoulder',-9,2,0)
+  tweak(aimUpper,'rightElbow',14,0,0)
+  tweak(aimUpper,'rightWrist',-4,0,0)
+
+  const slerpBone=(name:string,w:number)=>{
+    const i=4*pose.skeleton.index(name)
+    const qa=new Quaternion().fromArray(carry.pose.rotations,i)
+    const qb=new Quaternion().fromArray(aimUpper.rotations,i)
+    qa.slerp(qb,w).toArray(pose.rotations,i)
+  }
+  const lockPommel=(w0:number,w1:number,w2:number)=>{
+    const weights=[w0,w1,w2]
+    if(!weights.some(w=>w>0))return
+    applyJointLimits(pose)
+    const arm=['leftShoulder','leftElbow','leftWrist'].map(b=>4*pose.skeleton.index(b))
+    const free=arm.map(i=>new Quaternion().fromArray(pose.rotations,i))
+    const prop=inHand(forwardKinematics(pose),'katana'),q=new Quaternion(...prop.rotation)
+    const pt=new Vector3(...pommel.position).applyQuaternion(q).add(new Vector3(...prop.position))
+    leftArm.contact(pose,{position:pt.toArray(),rotation:q.multiply(new Quaternion(...pommel.rotation)).toArray(),offset:pommel.palm!},
+      {pole:[.71,-.68,-.18],limits:true,iterations:10,swivelRange:.14,tolerance:.0001})
+    arm.forEach((i,k)=>{
+      free[k].slerp(new Quaternion().fromArray(pose.rotations,i),weights[k]).toArray(pose.rotations,i)
+    })
   }
 
-  // Smooth outward head-clearance arc during the wind-up sweep (f=6..24) so the katana
-  // passes cleanly outside the left side of the head (min skull distance >= 23 cm on both rigs)
-  // before settling into the exact behind-shoulder Meridian coil at f=24.
-  const headClear=c([0,0,0],[6,0,0],[16,1,0],[24,0,0],[96,0,0])
-  if(headClear>1e-4){
-    const fwd=new Vector3(0,0,1)
-    const premulWorld=(boneName:string,degAngle:number)=>{
-      const idx=pose.skeleton.index(boneName),p=pose.skeleton.parents[idx]
-      const w=forwardKinematics(pose)
-      const pQ=p<0?new Quaternion():new Quaternion().fromArray(w.rotations,4*p)
-      const curW=new Quaternion().fromArray(w.rotations,4*idx)
-      const nextW=new Quaternion().setFromAxisAngle(fwd,degAngle*rad).multiply(curW)
-      pQ.invert().multiply(nextW).normalize().toArray(pose.rotations,4*idx)
-    }
-    premulWorld('rightShoulder',-12*headClear)
-    premulWorld('rightWrist',-24*headClear)
+  if(mode==='idle'){
+    // Periodic 2.0 s (120-tick) whole-body samurai breathing & poise loop.
+    // Wide right-foot-forward split with straight extended back leg and steady feet.
+    const breath=c([0,0,0],[34,.55,.018],[62,1,0],[94,.42,-.018],[120,0,0])
+    const poise=c([0,0,0],[28,.65,.02],[54,1,0],[88,.35,-.016],[120,0,0])
+    body(-.008+.003*poise,.895+.004*breath,.022+.003*poise)
+    for(const name of [...idleBones,...fingerBones])slerpBone(name,1)
+    tweak(pose,'spine',-1.1*breath,.5*poise,0)
+    tweak(pose,'chest',-1.4*breath,.9*poise,.5*poise)
+    tweak(pose,'rightClavicle',.9*breath,0,-.9*breath)
+    tweak(pose,'leftClavicle',.9*breath,0,.9*breath)
+    tweak(pose,'rightShoulder',1.2*breath,.9*poise,0)
+    tweak(pose,'rightWrist',-.9*breath,.6*poise,0)
+    tweak(pose,'neck',1.3*breath,-.6*poise,0)
+    tweak(pose,'head',1.2*breath,-.7*poise,-.4*poise)
+    foot('right',-.24,0,.27,-15,0,0,true)
+    foot('left',.24,0,-.27,24,0,0,true)
+    lockPommel(1,1,1)
+    return
   }
 
-  // Exact Meridian footwork:
-  // - Right foot starts planted forward (z=+0.20, f=0..28), pushes off (f=28..34), lifts & plants
-  //   behind on toes at z=0.54 (f=48..78, pinned rightToe XZ), then gathers to z=0.98 at f=92.
-  const rFootX=c([0,-.16,0],[24,-.16,0],[32,-.22,0],[40,-.13,0],[48,-.12,0],[78,-.12,0],[92,-.15,0],[96,-.15,0])
-  const rFootY=c([0,0,0],[28,0,0],[36,.04,0],[41,.07,0],[48,0,-.02,0],[78,0,0],[85,.07,0],[92,0,-.02,0],[96,0,0])
-  const rFootZ=c([0,.20,0],[26,.20,0],[34,.24,0],[41,.28,.02],[48,.54,0],[78,.54,0],[92,.98,0],[96,.98,0])
-  const rFootYaw=c([0,-7,0],[26,-7,0],[36,-14,0],[48,-32,0],[78,-32,0],[92,-10,0],[96,-10,0])
-  const rFootPitch=c([0,0,0],[26,0,0],[34,26,0],[40,36,0],[48,26,0],[78,26,0],[85,14,0],[92,0,0],[96,0,0])
-  const rFootCurl=c([0,0,0],[26,0,0],[34,14,0],[48,15,0],[78,15,0],[85,8,0],[92,0,0],[96,0,0])
-  const rFootPlant=f<=28||f>=48&&f<=78||f>=92
-  foot('right',rFootX,rFootY,rFootZ,rFootYaw,rFootPitch,rFootCurl,rFootPlant)
-  if(state&&toeLocal&&f>=48&&f<=78){
-    const ra=pose.skeleton.index('rightAnkle')
-    const toeWorld=()=>{
-      const w=forwardKinematics(pose)
-      const q=new Quaternion().fromArray(w.rotations,4*ra)
-      return new Vector3(...toeLocal).applyQuaternion(q).add(new Vector3().fromArray(w.translations,3*ra))
-    }
-    if(Math.abs(f-48)<1e-4){
-      const t0=toeWorld()
-      state.rearToe=[t0.x,t0.z]
-    }else if(state.rearToe){
-      let ax=rFootX,az=rFootZ
-      for(let iter=0;iter<3;iter++){
-        const cur=toeWorld()
-        const dx=state.rearToe[0]-cur.x,dz=state.rearToe[1]-cur.z
-        if(Math.hypot(dx,dz)<.0005)break
-        ax+=dx;az+=dz
-        foot('right',ax,rFootY,az,rFootYaw,rFootPitch,rFootCurl,rFootPlant)
-      }
-    }
+  if(mode==='enter'){
+    // 22-tick (0.37 s) synchronized 1-step entry: settled katana carry -> wide samurai stance.
+    // Pelvis rotates BEFORE foot IK so both feet stay locked to the floor; feet step
+    // strictly one at a time (never double-airborne) and settle cleanly into katanaAimIdle(0).
+    body(
+      c([0,0,0],[6,.014,0],[14,-.010,0],[22,-.008,0]),
+      c([0,stanceHeight,0],[6,.945,-.007],[14,.892,-.002],[19,.894,0],[22,.895,0]),
+      c([0,-.023,0],[6,-.004,.004],[14,.024,.001],[22,.022,0]))
+    // Staggered kinetic chain: pelvis -> spine -> chest -> clavicles -> arms -> left catch.
+    slerpBone('pelvis',c([0,0,0],[4,.18,.06],[14,.92,.03],[20,1,0],[22,1,0]))
+    slerpBone('spine',c([0,0,0],[5,.16,.06],[15,.93,.03],[22,1,0]))
+    slerpBone('chest',c([0,0,0],[6,.18,.06],[16,.94,.03],[22,1,0]))
+    slerpBone('neck',c([0,0,0],[6,.20,.06],[16,.94,.03],[22,1,0]))
+    slerpBone('head',c([0,0,0],[7,.20,.06],[17,.95,.02],[22,1,0]))
+    slerpBone('rightClavicle',c([0,0,0],[5,.20,.07],[15,.95,.02],[22,1,0]))
+    slerpBone('leftClavicle',c([0,0,0],[6,.18,.06],[16,.94,.02],[22,1,0]))
+    slerpBone('rightShoulder',c([0,0,0],[4,.22,.08],[14,.94,.03],[20,1,0],[22,1,0]))
+    slerpBone('rightElbow',c([0,0,0],[5,.24,.08],[15,.95,.03],[22,1,0]))
+    slerpBone('rightWrist',c([0,0,0],[6,.22,.07],[16,.95,.02],[22,1,0]))
+    slerpBone('leftShoulder',c([0,0,0],[6,.25,.07],[16,.94,.03],[22,1,0]))
+    slerpBone('leftElbow',c([0,0,0],[6,.25,.07],[16,.95,.02],[22,1,0]))
+    slerpBone('leftWrist',c([0,0,0],[7,.25,.07],[16,.95,.02],[22,1,0]))
+    // Solve feet AFTER pelvis rotation! Right steps forward first (f=1..10), plants at f=10,
+    // then left steps straight back (f=11..20) and plants cleanly at f=20.
+    foot('right',
+      c([0,-.15,0],[1,-.15,0],[10,-.24,0],[22,-.24,0]),
+      c([0,0,0],[1,0,0],[5.5,.068,0],[10,0,-.014,0],[22,0,0]),
+      c([0,-.075,0],[1,-.075,0],[10,.27,0],[22,.27,0]),
+      c([0,-10,0],[1,-10,0],[10,-15,0],[22,-15,0]),
+      c([0,0,0],[1,0,0],[5,11,0],[9,-3,0],[11,0,0],[22,0,0]),
+      c([0,0,0],[1,0,0],[5,7,0],[9,-2,0],[11,0,0],[22,0,0]),
+      f<=1||f>=10)
+    foot('left',
+      c([0,.15,0],[11,.15,0],[20,.24,0],[22,.24,0]),
+      c([0,0,0],[11,0,0],[15.5,.058,0],[20,0,-.012,0],[22,0,0]),
+      c([0,.075,0],[11,.075,0],[20,-.27,0],[22,-.27,0]),
+      c([0,7,0],[11,7,0],[20,24,0],[22,24,0]),
+      c([0,0,0],[11,0,0],[15,12,0],[19,3,0],[21,0,0],[22,0,0]),
+      c([0,0,0],[11,0,0],[15,8,0],[19,2,0],[21,0,0],[22,0,0]),
+      f<=11||f>=20)
+    hand('right',[0,80,0],[10,83,0],[22,82,0])
+    hand('left',[0,18,0],[7,14,0],[14,72,.7],[19,78,0],[22,78,0])
+    lockPommel(
+      c([0,0,0],[10,0,0],[16,1,0],[22,1,0]),
+      c([0,0,0],[9,0,0],[15,1,0],[22,1,0]),
+      c([0,0,0],[8,0,0],[14,1,0],[22,1,0]))
+    return
   }
 
-  // - Left foot starts planted behind (z=-0.40, f=0..25), drives high forward (f=26..39), slams
-  //   flat forward at z=1.22 (f=40..86), then settles cleanly to z=1.12 at f=94.
+  // Exit: 22-tick (0.37 s) synchronized 1-step return: wide samurai stance -> settled carry.
+  // Pelvis rotates BEFORE foot IK; left foot steps forward first (f=1..10), plants at f=10,
+  // then right foot gathers back (f=11..20) to the exact settled carry foot position.
+  body(
+    c([0,-.008,0],[6,-.012,0],[14,.010,0],[22,0,0]),
+    c([0,.895,0],[6,.924,.006],[14,.960,.004],[22,stanceHeight,0]),
+    c([0,.022,0],[7,.014,-.002],[15,-.018,-.002],[22,-.023,0]))
+  slerpBone('pelvis',c([0,1,0],[4,.85,-.05],[14,.12,-.03],[20,0,0],[22,0,0]))
+  slerpBone('spine',c([0,1,0],[5,.84,-.05],[15,.10,-.03],[22,0,0]))
+  slerpBone('chest',c([0,1,0],[6,.82,-.05],[16,.08,-.03],[22,0,0]))
+  slerpBone('neck',c([0,1,0],[6,.80,-.05],[16,.08,-.02],[22,0,0]))
+  slerpBone('head',c([0,1,0],[7,.80,-.05],[17,.06,-.02],[22,0,0]))
+  slerpBone('rightClavicle',c([0,1,0],[6,.82,-.05],[16,.08,-.02],[22,0,0]))
+  slerpBone('leftClavicle',c([0,1,0],[5,.82,-.05],[15,.08,-.02],[22,0,0]))
+  slerpBone('rightShoulder',c([0,1,0],[5,.84,-.06],[15,.10,-.03],[22,0,0]))
+  slerpBone('rightElbow',c([0,1,0],[6,.84,-.06],[16,.08,-.03],[22,0,0]))
+  slerpBone('rightWrist',c([0,1,0],[7,.82,-.05],[17,.06,-.02],[22,0,0]))
+  slerpBone('leftShoulder',c([0,1,0],[5,.78,-.07],[14,.10,-.03],[22,0,0]))
+  slerpBone('leftElbow',c([0,1,0],[5,.78,-.07],[14,.08,-.03],[22,0,0]))
+  slerpBone('leftWrist',c([0,1,0],[4,.78,-.07],[13,.08,-.03],[22,0,0]))
   foot('left',
-    c([0,.14,0],[25,.14,0],[32,.09,0],[40,.16,0],[86,.16,0],[94,.15,0],[96,.15,0]),
-    c([0,0,0],[25,0,0,.01],[35,.15,0],[40,0,-.05,0],[86,0,0],[90,.04,0],[94,0,-.01,0],[96,0,0]),
-    c([0,-.40,0],[25,-.40,0],[33,.46,.16],[40,1.22,.02,0],[86,1.22,0],[94,1.12,0],[96,1.12,0]),
-    c([0,-10,0],[25,-10,0],[35,4,0],[40,7,0],[86,7,0],[94,7,0],[96,7,0]),
-    c([0,24,0],[25,24,0],[35,34,0],[38,14,0],[40,0,0],[86,0,0],[90,6,0],[94,0,0],[96,0,0]),
-    c([0,12,0],[25,12,0],[35,16,0],[40,0,0],[86,0,0],[90,4,0],[94,0,0],[96,0,0]),
-    f<=25||f>=40&&f<=86||f>=94)
-
-  hand('right',[0,84,0],[24,86,0],[42,88,0],[66,84,0],[90,80,0],[96,80,0])
-  hand('left',[0,48,0],[24,56,0],[48,72,0],[66,66,0],[88,18,0],[96,18,0])
+    c([0,.24,0],[1,.24,0],[10,.15,0],[22,.15,0]),
+    c([0,0,0],[1,0,0],[5.5,.060,0],[10,0,-.012,0],[22,0,0]),
+    c([0,-.27,0],[1,-.27,0],[10,.075,0],[22,.075,0]),
+    c([0,24,0],[1,24,0],[10,7,0],[22,7,0]),
+    c([0,0,0],[1,0,0],[5,12,0],[9,-2,0],[11,0,0],[22,0,0]),
+    c([0,0,0],[1,0,0],[5,8,0],[9,-2,0],[11,0,0],[22,0,0]),
+    f<=1||f>=10)
+  foot('right',
+    c([0,-.24,0],[11,-.24,0],[20,-.15,0],[22,-.15,0]),
+    c([0,0,0],[11,0,0],[15.5,.058,0],[20,0,-.012,0],[22,0,0]),
+    c([0,.27,0],[11,.27,0],[20,-.075,0],[22,-.075,0]),
+    c([0,-15,0],[11,-15,0],[20,-10,0],[22,-10,0]),
+    c([0,0,0],[11,0,0],[15,10,0],[19,-2,0],[21,0,0],[22,0,0]),
+    c([0,0,0],[11,0,0],[15,6,0],[19,-2,0],[21,0,0],[22,0,0]),
+    f<=11||f>=20)
+  hand('right',[0,82,0],[11,81,0],[22,80,0])
+  hand('left',[0,78,0],[4,74,0],[10,24,-3],[16,18,0],[22,18,0])
+  lockPommel(
+    c([0,1,0],[3,1,0],[9,0,0],[22,0,0]),
+    c([0,1,0],[4,1,0],[10,0,0],[22,0,0]),
+    c([0,1,0],[5,1,0],[11,0,0],[22,0,0]))
 }
 
 export function authorCombat(rig:Rig,ground:GroundConstraint){
   const {skeleton}=rig,{clearFloor}=bindGround(skeleton,ground)
-  function take(name:string,length:number,animate:(sample:Frame)=>void,events:Record<string,unknown>={}){
+  function take(name:string,length:number,animate:(sample:Frame)=>void,events:Record<string,unknown>={},map=(t:number)=>t,loop=false){
     const poses=Array.from({length:length*4+1},(_,i)=>{
-      const sample=frame(rig,i/4)
+      const sample=frame(rig,map(i/4))
       animate(sample)
       const {pose}=sample
       applyJointLimits(pose)
@@ -536,16 +706,18 @@ export function authorCombat(rig:Rig,ground:GroundConstraint){
       return pose
     })
     const clip=clipFromPoses(skeleton,name,poses,240)
-    const metadata={family:'combat',gait:'idle',events}
-    return {clip,loop:false,metadata}
+    const metadata={family:'combat',gait:'idle',loop,events}
+    return {clip,loop,metadata}
   }
-  const slashRelease:SlashRelease={},swipeState:SwipeState={}
   return [
     take('combatReady',2,s=>guard(s,false)),take('katanaCarry',2,s=>guard(s,true)),
-    take('katanaGuard',2,s=>guard(s,true,true)),
+    take('katanaGuard',2,s=>guard(s,true,true,rig)),
+    take('katanaAimEnter',22,s=>katanaAimStance(s,rig,'enter'),{grip:12}),
+    take('katanaAimIdle',120,s=>katanaAimStance(s,rig,'idle'),{grip:0},t=>t,true),
+    take('katanaAimExit',22,s=>katanaAimStance(s,rig,'exit'),{release:10}),
     take('tablePickup',33,pickup,{equip:16,reachEnd:18,end:33}),
-    take('katanaSlash',86,s=>slash(s,slashRelease,rig.toe),{cancel:38}),
-    take('katanaSlash2',96,s=>slashSwipe(s,swipeState,rig.toe),{cancel:54}),
+    take('katanaSlash',70,s=>slash(s,false),{grip:4,queue:6,chain:32,cancel:40},slash1Time),
+    take('katanaSlash2',72,s=>slash(s,true),{queue:8,cancel:40},slash2Time),
     take('carbineAimNeutral',2,s=>carbine(s,0)),take('carbineAimUp',2,s=>carbine(s,35)),
     take('carbineAimDown',2,s=>carbine(s,-35)),
     take('carbineRecoil',14,s=>carbine(s,0),{end:14})
