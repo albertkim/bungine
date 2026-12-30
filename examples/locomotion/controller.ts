@@ -59,11 +59,12 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     const stanceActive=!!take.stance&&take!==slash
     const crouched=take.stance==='crouch'
     const postTouchdown=!inFlight&&(!obstacle||(obstacle.vault&&tick>=obstacle.touchdownFrame))&&take!==slash
-    posture.applyLower(pose,seconds,combat.weapon,motor.speed,crouched,stanceActive,combat.aiming,motor.goalSpeed,stanceActive||postTouchdown)
+    const turning=take.role==='cut'||Math.abs(motor.turnRate)>3.5
+    posture.applyLower(pose,seconds,combat.weapon,motor.speed,crouched,stanceActive,combat.aiming,motor.goalSpeed,stanceActive||postTouchdown,turning)
     combat.compose(seconds,take,motor.x,motor.y,motor.z,motor.yaw,motor.speed)
     posture.applyUpper(pose,combat.weapon,motor.speed,stanceActive,combat.aiming,seconds,motor.turnRate,motor.goalSpeed,motor.turnError,crouched,grade,stanceActive||postTouchdown)
     applyJointLimits(pose,limits)
-    ground.update(pose,motor.x,motor.y,motor.z,motor.yaw,seconds,groundingWeight,motor.vx,motor.vz,grade,!!take.stance,take.clipGrade,strideCompress)
+    ground.update(pose,motor.x,motor.y,motor.z,motor.yaw,seconds,groundingWeight,motor.vx,motor.vz,grade,!!take.stance,take.clipGrade,strideCompress,posture.feminineMove)
   }
 
   function reset(startX=0,startZ=0,heading=0){
@@ -105,10 +106,14 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     if(!changed&&!inputChanged&&take.role!=='transition'&&!end&&--untilSearch>0)return
     untilSearch=Math.round(7-4*r)
 
-    // 2. Honor active cuts using remaining authored rotation (never a fixed clip timestamp).
-    if(take.role==='cut'&&!changed&&!end&&goal>.2&&steering<.75){
-      const remYaw=Math.abs(take.remainingYaw(time))
-      if(remYaw>.22&&(Math.abs(angle)>.24||sinceCut<.30))return
+    // 2. Honor active cuts briefly even on rapid WASD mashing (prevents cut-to-cut thrashing
+    // and inertializer whip), and honor remaining authored rotation when steering is steady.
+    if(take.role==='cut'&&!changed&&!end&&goal>.2){
+      if(sinceCut<.15)return
+      if(steering<.75){
+        const remYaw=Math.abs(take.remainingYaw(time))
+        if(remYaw>.22&&(Math.abs(angle)>.24||sinceCut<.30))return
+      }
     }
     if(r<.55&&take.role==='start'&&!changed&&!end&&goal>.25&&steering<.55&&motor.speed<goal*.78&&time<1.1)return
 
@@ -127,7 +132,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     else if(braking&&freeStanding&&!changed&&take.role!=='transition')state='stop'
     else if(!goal&&stance!=='backpedal')state='idle'
     else if(onSlope)state='slope'
-    else if(freeStanding&&goal>.3&&(reversal||(motor.speed>.6&&Math.abs(angle)>=(take.role==='arc'?1.65:1.30))))state='cut'
+    else if(freeStanding&&goal>.3&&((reversal&&motor.speed>1.25)||(motor.speed>1.1&&Math.abs(angle)>=(take.role==='arc'?1.65:1.30))))state='cut'
     else if(freeStanding&&goal>.3&&(Math.abs(angle)>.30||(Math.abs(motor.turnRate)>.42&&(take.role!=='cut'||Math.abs(angle)>.25))))state='curve'
     else if(launch&&freeStanding)state='start'
     else if(freeStanding&&!take.loop&&Math.abs(goal-motor.speed)>.65&&tierOf(motor.speed)!==goalTier)state='shift'
@@ -186,7 +191,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
             case 'slope':
               return next.role==='slope'
             case 'cut':{
-              if(next.role!=='cut')return false
+              if(next.role!=='cut'||next.maxSpinRate>12)return false
               const tierOk=goalTier==='walk'?next.speedTier==='walk':
                 goalTier==='fast'?next.speedTier==='fast':next.speedTier===goalTier
               if(!tierOk)return false
@@ -269,12 +274,14 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     const fromTraversal=take.family==='traversal'
     const fromVault=take.events.actionKind==='vault'
     const hemisphere=changed&&(take.stance==='backpedal'||stance==='backpedal')
+    const rapidChain=sinceCut<.24
     take=required(result.clip.name)
     tick=Math.round(result.time/dt)
     sinceCut=0
     const entry=sample()
     const recScale=MathUtils.clamp(.95/posture.recoverySpeed,.55,1.5)
-    const lowerDur=fromVault?.28:fromSlash?.22:hemisphere||state==='transition'||take.role==='transition'?.22:state==='stop'?.16-.06*r:.24-.11*r
+    const baseLower=fromVault?.28:fromSlash?.22:hemisphere||state==='transition'||take.role==='transition'?.22:state==='stop'?.16-.06*r:.24-.11*r
+    const lowerDur=rapidChain?Math.max(.18,baseLower):baseLower
     // Keep inertialization crisp (<=0.44s) so fast exit arm velocities never overshoot;
     // consistent global upward hip + spine uncoil is handled by posture.ts's slew-rate limiter.
     const upperDur=fromSlash?.22:combat.aiming?.20:fromTraversal?MathUtils.clamp(.32*recScale,.22,.44):

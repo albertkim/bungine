@@ -2,7 +2,7 @@ import {checkOutput,copyPose,createPose,type Pose,type Skeleton} from './core.ts
 import {multiply} from './math.ts'
 import {validateScale} from './rig.ts'
 
-export type InertializationOptions = {duration?:number}
+export type InertializationOptions = {duration?:number,maxAngularSpeed?:number,maxLinearSpeed?:number}
 
 const minScale=2**-149, maxScale=(2-2**-23)*2**127 // Positive finite Float32 range
 
@@ -11,12 +11,13 @@ function checkSeconds(seconds:number){
 }
 
 /** Keep one per character. Feed ordinary playback through update to record the displayed velocity. */
-export function createInertializer(skeleton:Skeleton, {duration=0.2}:InertializationOptions={}){
+export function createInertializer(skeleton:Skeleton, {duration=0.2,maxAngularSpeed=10,maxLinearSpeed=5}:InertializationOptions={}){
   checkSeconds(duration)
   const output=createPose(skeleton), first=createPose(skeleton)
   let previous=createPose(skeleton), current=createPose(skeleton)
   let initialized=false, interval=0, elapsed=0, length=0
   const count=skeleton.names.length, q=new Float32Array(4)
+  const maxHalfRate=maxAngularSpeed*.5
   function channels(){
     return {
       translations:new Float64Array(3*count), rotations:new Float64Array(3*count),
@@ -25,6 +26,26 @@ export function createInertializer(skeleton:Skeleton, {duration=0.2}:Inertializa
   }
   type Channels=ReturnType<typeof channels>
   const offset=channels(), outgoing=channels(), incoming=channels()
+
+  function clampVelocity(ch:Channels){
+    for(let b=0;b<count;b++){
+      const i=3*b
+      const lv=Math.hypot(ch.translations[i],ch.translations[i+1],ch.translations[i+2])
+      if(lv>maxLinearSpeed){
+        const s=maxLinearSpeed/lv
+        ch.translations[i]*=s; ch.translations[i+1]*=s; ch.translations[i+2]*=s
+      }
+      const av=Math.hypot(ch.rotations[i],ch.rotations[i+1],ch.rotations[i+2])
+      if(av>maxHalfRate){
+        const s=maxHalfRate/av
+        ch.rotations[i]*=s; ch.rotations[i+1]*=s; ch.rotations[i+2]*=s
+      }
+    }
+    for(let i=0;i<ch.curves.length;i++){
+      if(ch.curves[i]>20)ch.curves[i]=20
+      else if(ch.curves[i]<-20)ch.curves[i]=-20
+    }
+  }
 
   function difference(from:Pose,to:Pose,seconds:number,result:Channels){
     for(let i=0;i<result.translations.length;i++) result.translations[i]=(to.translations[i]-from.translations[i])/seconds
@@ -86,7 +107,7 @@ export function createInertializer(skeleton:Skeleton, {duration=0.2}:Inertializa
         return
       }
       difference(first,current,1,offset)
-      if(interval) difference(previous,current,interval,outgoing)
+      if(interval){difference(previous,current,interval,outgoing); clampVelocity(outgoing)}
       else difference(current,current,1,outgoing)
     },
     /** Advance by dt seconds. The default output is reused and may be edited after sampling. */
@@ -104,7 +125,7 @@ export function createInertializer(skeleton:Skeleton, {duration=0.2}:Inertializa
       if(length && !elapsed && !dt) return copyPose(current,out)
       copyPose(target,current)
       if(length){
-        if(!elapsed && dt<length) difference(first,target,dt,incoming)
+        if(!elapsed && dt<length){difference(first,target,dt,incoming); clampVelocity(incoming)}
         elapsed+=dt
         if(elapsed>=length) length=0
         else apply(current)

@@ -234,13 +234,24 @@ export function createMotor(world:WorldQuery,initial?:Partial<MotorConfig>){
         if(tSpd>maxSpd&&tSpd>1e-4){nextVx*=maxSpd/tSpd;nextVz*=maxSpd/tSpd}
       }
 
-      const wantTurn=MathUtils.lerp(groundedTurn,m.turnRate,yawAlpha)
+      const wantTurn=clamp(MathUtils.lerp(groundedTurn,m.turnRate,yawAlpha),MathUtils.lerp(7.5,11.5,r))
       nextTurn=turnRate+(wantTurn-turnRate)*(1-Math.exp(-dt*(14+12*r)))
       if((!root.committed||r>=.6)&&Math.abs(turnError)<=Math.abs(nextTurn*dt)&&turnError*nextTurn>=0){
         nextYaw=facingYaw;nextTurn=0
       }else{
         nextYaw=wrap(yaw+nextTurn*dt)
       }
+    }
+
+    // Bound per-frame capsule velocity jump so rapid clip switches (e.g. pivot -> sprint or
+    // rapid WASD mashing on Snappy) never teleport velocity in one frame while preserving
+    // 100% of within-stride root sway on steady loops.
+    const dvx=nextVx-vx,dvz=nextVz-vz
+    const dv=Math.hypot(dvx,dvz)
+    const maxStepDv=(!goalSpeed||reversing?MathUtils.lerp(18,34,r):MathUtils.lerp(14,28,r))*dt
+    if(dv>maxStepDv&&dv>1e-5){
+      nextVx=vx+dvx*(maxStepDv/dv)
+      nextVz=vz+dvz*(maxStepDv/dv)
     }
 
     yaw=nextYaw;turnRate=nextTurn

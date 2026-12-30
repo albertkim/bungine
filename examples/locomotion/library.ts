@@ -96,8 +96,20 @@ export function loadLibrary(skeleton:Skeleton,bytes:Uint8Array,table:Uint8Array)
     const rm=bound.rootMotion('root',0,clip.duration,false).translation
     const clipGrade=rm[2]>.15?Math.max(-.6,Math.min(.6,rm[1]/rm[2])):0
 
+    // Automatically detect single-frame root-spin glitches in cut clips (e.g. >12 rad/s spike)
+    // so motion matching skips corrupt cuts without hardcoding clip names.
+    let maxSpinRate=0
+    if(role==='cut'&&clip.duration>1/30){
+      const steps=Math.floor(clip.duration*30)
+      for(let f=0;f<steps;f++){
+        const q=bound.rootMotion('root',f/30,(f+1)/30,false).rotation
+        const spin=Math.abs(2*Math.atan2(q[1],q[3]))*30
+        if(spin>maxSpinRate)maxSpinRate=spin
+      }
+    }
+
     return [clip.name,{
-      clip,stance:tag,family,role,speedTier,fromTier,loop,turnAngle,travelAngle,clipGrade,
+      clip,stance:tag,family,role,speedTier,fromTier,loop,turnAngle,travelAngle,clipGrade,maxSpinRate,
       entryStart,entryEnd,events,
       bound,speeds,segmentSpeed,remainingYaw,ticks:Math.round(60*clip.duration)
     }]

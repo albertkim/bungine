@@ -109,7 +109,7 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
   }
 
   function update(pose:Pose,x:number,y:number,z:number,yaw:number,seconds:number,weight:number,
-    vx:number,vz:number,sampledGrade:number,matched:boolean,clipGrade=0,strideCompress=1){
+    vx:number,vz:number,sampledGrade:number,matched:boolean,clipGrade=0,strideCompress=1,narrowPole=0){
     if(!weight)reset()
     // The legs blend across a motion cut. Track both the course slope (grade) and the
     // clip's own cooked ground slope (authoredGrade) so steep ramps/stairs never wipe out swing lift.
@@ -346,7 +346,8 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
       start.toArray(support.hip)
       target.toArray(support.target)
       const pole=transportPole(support.hip,mid.toArray(),end.toArray(),support.target,[start.x,start.y,start.z+1])
-      options.pole[0]=side*Math.max(side*pole[0],.095);options.pole[1]=pole[1];options.pole[2]=pole[2]
+      const poleFloor=MathUtils.lerp(.095,.038,narrowPole)
+      options.pole[0]=side*Math.max(side*pole[0],poleFloor);options.pole[1]=pole[1];options.pole[2]=pole[2]
       orientation.toArray(options.orientation)
     }
     if(weight){
@@ -430,9 +431,16 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
         foot.probe=index
         release.offset.add(end).sub(target.fromArray(foot.support.target))
       }else foot.probe=-1
-      if(d<-.001&&(!grade||!lock.state.planted)){
+      if(weight&&d<-.001&&(!grade||!lock.state.planted)){
+        const prevEnd=end.clone()
         end.y+=Math.max(0,.0006-d)
-        if(weight<1)orientation.toArray(foot.options.orientation)
+        if(weight<1){
+          orientation.toArray(foot.options.orientation)
+          start.fromArray(model.translations,3*foot.hip)
+          mid.fromArray(model.translations,3*foot.knee)
+          const pole=transportPole(start.toArray(),mid.toArray(),prevEnd.toArray(),end.toArray(),[start.x,start.y,start.z+1])
+          foot.options.pole[0]=pole[0];foot.options.pole[1]=pole[1];foot.options.pole[2]=pole[2]
+        }
         solve(pose,foot.chain,end.toArray(),foot.options)
         forwardKinematics(pose,model)
         d=solvedGap(pose,foot)
@@ -441,7 +449,7 @@ export function createGrounding({skeleton,heel,ball,toe,maxToeFlex,maxDorsiflexi
       foot.ankleY=end.y+y
       foot.kneeAngle=2*Math.acos(Math.min(1,Math.abs(pose.rotations[4*foot.knee+3])))
     }
-    if(low<0)pose.translations[3*pelvis+1]+=.00035-low
+    if(weight&&low<0)pose.translations[3*pelvis+1]+=.00035-low
   }
   return {reset,update}
 }

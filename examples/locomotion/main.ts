@@ -5,11 +5,7 @@ import {studio} from './studio.ts'
 
 const status=document.querySelector('p[role=status]')! as HTMLElement
 const button=(id:string)=>document.querySelector<HTMLButtonElement>('#'+id)!
-const views={
-  rear:{yaw:Math.PI,pitch:-.18,distance:1},front:{yaw:0,pitch:-.18,distance:1},
-  side:{yaw:-Math.PI/2,pitch:-.18,distance:1},overview:{yaw:Math.PI-.46,pitch:-.91,distance:1}
-}
-type ViewKey=keyof typeof views
+const defaultCamera:OrbitCamera={yaw:Math.PI,pitch:-.18,distance:1}
 
 function movementLabel(action:string|undefined,clipName:string,family:string|undefined,crouch:boolean,aiming:boolean,speed:number){
   if(action){
@@ -40,12 +36,13 @@ async function start(){
     Object.assign(window,{studio:scene})
     return
   }
-  const camera:OrbitCamera={...views.rear}
+  const camera:OrbitCamera={...defaultCamera}
   const actorButtons=[...document.querySelectorAll<HTMLButtonElement>('#actors button')]
   const weaponButtons=[...document.querySelectorAll<HTMLButtonElement>('#weapons button')]
-  const viewButtons=[...document.querySelectorAll<HTMLButtonElement>('#views button')]
   const feel=document.querySelector<HTMLInputElement>('#feel')!
   const feelValue=document.querySelector<HTMLOutputElement>('#feel-value')!
+  const feminine=document.querySelector<HTMLInputElement>('#feminine')!
+  const feminineValue=document.querySelector<HTMLOutputElement>('#feminine-value')!
   const telemetry=document.querySelector<HTMLOutputElement>('#telemetry')!
   const clipName=document.querySelector<HTMLOutputElement>('#clip-name')!
   const reticle=document.getElementById('reticle')!
@@ -56,7 +53,7 @@ async function start(){
   const pickupLabel=document.querySelector('#pickup span')!
   const attackLabel=document.querySelector('#attack span')!
   const knobs=[...inspector.querySelectorAll<HTMLInputElement>('input[data-knob]')]
-  let kind:Kind='male',activeView:ViewKey='rear',paused=false,crouch=false,tunerWeapon:PostureKey='unarmed'
+  let kind:Kind='male',paused=false,crouch=false,tunerWeapon:PostureKey='unarmed'
 
   const knobFormat=(k:keyof PostureProfile,v:number)=>
     k.endsWith('Deg')?Math.round(v)+'°':k==='speedScale'||k==='inertiaScale'?v.toFixed(2)+'×':k==='runStanceHold'?Math.round(v*100)+'%':Math.round(v*100)+'cm'
@@ -112,12 +109,6 @@ async function start(){
     syncTuner(tunerWeapon)
   }
 
-  function setView(preset:ViewKey,alignToActor=true){
-    activeView=preset
-    Object.assign(camera,views[preset])
-    if(alignToActor&&preset!=='overview')camera.yaw-=scene.controller.yaw
-    for(const b of viewButtons)b.setAttribute('aria-pressed',String(b.dataset.view===preset))
-  }
   function toggle(){
     paused=!paused
     button('pause').textContent=paused?'Resume':'Pause'
@@ -132,12 +123,18 @@ async function start(){
     scene.controller.responsiveness=n/100
     feelValue.value=(n<25?'Grounded ':n>75?'Snappy ':'Balanced ')+n+'%'
   }
+  function setFeminine(pct=feminine.valueAsNumber){
+    feminine.value=String(pct)
+    scene.controller.posture.femininity=pct/100
+    feminineValue.value=Math.round(pct)+'%'
+  }
   function reset(){
     scene.reset(kind)
     setFeel()
+    setFeminine()
     setCrouch(false)
     inputs.clear()
-    setView('rear',false)
+    Object.assign(camera,defaultCamera)
     if(paused)toggle()
   }
   function switchActor(next:Kind){
@@ -145,6 +142,7 @@ async function start(){
     kind=next
     scene.reset(kind,x,z,yaw)
     setFeel()
+    setFeminine(kind==='female'?100:0)
     for(const b of actorButtons)b.setAttribute('aria-pressed',String(b.dataset.actor===kind))
     canvas.ariaLabel=kind+' character on the motion course'
   }
@@ -152,12 +150,6 @@ async function start(){
   const inputs=controls(document.querySelector('main')!,camera,toggle,reset,()=>{})
   for(const b of actorButtons){
     b.onclick=()=>switchActor(b.dataset.actor==='female'?'female':'male')
-  }
-  for(const b of viewButtons){
-    b.onclick=()=>{
-      const preset=b.dataset.view
-      if(preset==='rear'||preset==='front'||preset==='side'||preset==='overview')setView(preset)
-    }
   }
   button('pause').onclick=toggle
   button('reset').onclick=reset
@@ -170,6 +162,8 @@ async function start(){
   })
   feel.oninput=setFeel
   feel.onkeydown=e=>{if(e.key.startsWith('Arrow'))e.stopPropagation()}
+  feminine.oninput=()=>setFeminine()
+  feminine.onkeydown=e=>{if(e.key.startsWith('Arrow'))e.stopPropagation()}
 
   // Keep sidebar open by default on desktop; collapsed on narrow viewports so the character stays unobstructed.
   setSidebar(window.innerWidth>860)
@@ -182,12 +176,11 @@ async function start(){
     accumulator+=paused?0:Math.min((now-last)*.06,6)
     last=now
     while(accumulator>=1){
-      if(inputs.aiming()&&activeView==='overview')setView('rear',false)
       const input=inputs.input()
       scene.step({...input,crouch})
       accumulator--
     }
-    scene.render(camera,undefined,activeView==='overview')
+    scene.render(camera)
     const c=scene.controller
     if(c.weapon!==tunerWeapon)syncTuner(c.weapon)
     for(const b of weaponButtons)b.setAttribute('aria-pressed',String(b.dataset.weapon===c.weapon))

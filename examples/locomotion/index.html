@@ -61,15 +61,6 @@
             <button type="button" data-weapon="carbine" aria-pressed="false"><kbd>3</kbd> Carbine</button>
           </div>
         </div>
-        <div class="control-block">
-          <h2>Camera</h2>
-          <div id="views" class="segmented cols-4" role="group" aria-label="Camera view">
-            <button type="button" data-view="rear" aria-pressed="true">Rear</button>
-            <button type="button" data-view="side" aria-pressed="false">Side</button>
-            <button type="button" data-view="front" aria-pressed="false">Front</button>
-            <button type="button" data-view="overview" aria-pressed="false">Course</button>
-          </div>
-        </div>
       </section>
 
       <section class="panel-group">
@@ -79,6 +70,11 @@
             <span>Feel</span>
             <input id="feel" type="range" min="0" max="100" step="5" value="50">
             <output id="feel-value">Balanced 50%</output>
+          </label>
+          <label title="Procedural feminine walk stylization: midline steps, hip sway, steady shoulders, softer arms">
+            <span>Feminine</span>
+            <input id="feminine" type="range" min="0" max="100" step="5" value="0">
+            <output id="feminine-value">0%</output>
           </label>
           <label title="Vertical pelvis and upper-body recovery speed after landings and drops">
             <span>Rise Speed</span>

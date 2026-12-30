@@ -297,12 +297,16 @@ export function createCrossing(pose:Pose,world:WorldQuery){
           const air=Math.max(vaultRate,frame<plant?approachRate*vaultRate:vaultRate)
           return MathUtils.lerp(air,vaultExitRate,MathUtils.smoothstep(frame,touchdownFrame-3,touchdownFrame+3))
         }
-        return frame<plant?approachRate*clamberRate:clamberRate
+        // Blend smoothly across the grip frame instead of stepping rate abruptly at plant.
+        const blend=MathUtils.smoothstep(frame,plant-4,plant+4)
+        return MathUtils.lerp(approachRate*clamberRate,clamberRate,blend)
       },
       advance(frame:number){
       const aligned=align(frame,path(frame))
       if(hopHeight>0&&frame<plant){
-        aligned.y+=hopHeight*Math.sin(Math.PI*MathUtils.clamp(frame/plant,0,1))
+        // Smooth sin^2 hop bell: zero vertical velocity at both launch and palm-catch (no sharp kink at plant).
+        const sHop=Math.sin(Math.PI*MathUtils.clamp(frame/plant,0,1))
+        aligned.y+=hopHeight*sHop*sHop
       }
       if(settle){
         const root=settle(frame,aligned)
@@ -310,19 +314,19 @@ export function createCrossing(pose:Pose,world:WorldQuery){
         root.y+=(.10+vaultLift)*MathUtils.smoothstep(frame,10,19)*(1-MathUtils.smoothstep(frame,32,touchdownFrame-1))
         return root
       }
-      const hit=MathUtils.smoothstep(frame,airborne?10:11,airborne?16:16)*(1-MathUtils.smoothstep(frame,20,33))
-      const dip=(.03+.055*catchSlam)*hit
+      // Smooth wall-catch surge without pulling root.y downward against the authored climb.
+      const hit=MathUtils.smoothstep(frame,airborne?10:12,airborne?18:20)*(1-MathUtils.smoothstep(frame,22,38))
       if(airborne){
         // Monotonic hang-to-top climb: starts cleanly at hangStartY below the lip and never overshoots ledge.height.
         const u=MathUtils.clamp((aligned.y-origin.y)/Math.max(.1,clipRise),0,1)
-        aligned.y=MathUtils.lerp(hangStartY,ledge.height,u)-dip
+        aligned.y=MathUtils.lerp(hangStartY,ledge.height,u)
       }else{
-        aligned.y+=deltaY*MathUtils.smoothstep(frame,10,62)-dip
+        aligned.y+=deltaY*MathUtils.smoothstep(frame,12,62)
       }
       // Surge forward into the wall on grip from running/jump momentum without ever bouncing
       // backward afterward (mid-air catches already align right at the wall face).
-      const surge=(airborne?.02+.04*catchSlam:.04+.10*catchSlam)*hit
-      const space=(airborne?.02:.06)*MathUtils.smoothstep(frame,28,38)*(1-MathUtils.smoothstep(frame,46,54))
+      const surge=(airborne?.02+.04*catchSlam:.04+.08*catchSlam)*hit
+      const space=(airborne?.02:.05)*MathUtils.smoothstep(frame,28,38)*(1-MathUtils.smoothstep(frame,46,56))
       aligned.x+=nx*(space-surge)
       aligned.z+=nz*(space-surge)
       return aligned

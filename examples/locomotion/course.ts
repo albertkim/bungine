@@ -31,8 +31,9 @@ function block(x:number,width:number,start:number,end:number,top:number,kind:Blo
 function deck(id:string,x:number,z:number,width:number,depth:number,h:number,color:string){
   block(x,width,z,z+depth,h,'deck')
   const mid=z+depth/2
-  box(id+'-base',[x,(h-.13)/2,mid],[width,h-.13,depth],concrete)
-  box(id+'-reveal',[x,h-.11,mid],[width,.04,depth],trim)
+  // Subtle architectural insets eliminate coplanar Z-fighting across base, reveal, cap, and adjacent ramps.
+  box(id+'-base',[x,(h-.132)/2,mid],[width-.006,h-.132,depth-.006],concrete)
+  box(id+'-reveal',[x,h-.11,mid],[width-.014,.038,depth-.014],trim)
   box(id+'-cap',[x,h-.045,mid],[width,.09,depth],color,true)
 }
 
@@ -40,15 +41,16 @@ function deck(id:string,x:number,z:number,width:number,depth:number,h:number,col
 // The outer strips form flush shoulders, so the whole width is traversable.
 function ramp(id:string,x:number,degrees:number,h:number,color:string){
   const angle=degrees*Math.PI/180,s=Math.sin(angle),c=Math.cos(angle)
-  const run=h*c/s,width=4,edge=.13
+  const run=h*c/s,width=4,edge=.13,eps=.004
   block(x,width,entry,entry+run,h,'slope')
   function slab(name:string,cx:number,w:number,tint:string){
-    const draw=box(id+name,[cx,0,entry+run/2+h*s/(2*c)],[w,h/c,h/s],tint,true)
+    const draw=box(id+name,[cx,0,entry+run/2+h*s/(2*c)],[w,h/c-eps,h/s-eps],tint,true)
     draw.rotation=[-Math.sin(angle/2),0,0,Math.cos(angle/2)]
   }
-  slab('-slope',x,width-2*edge,color)
-  slab('-left',x-width/2+edge/2,edge,trim)
-  slab('-right',x+width/2-edge/2,edge,trim)
+  // Inset ramp slabs slightly inside the deck side faces and from each other so no faces are coplanar.
+  slab('-slope',x,width-2*edge-eps,color)
+  slab('-left',x-width/2+edge/2+eps*.5,edge-eps,trim)
+  slab('-right',x+width/2-edge/2-eps*.5,edge-eps,trim)
   deck(id+'-deck',x,entry+run,width,4,h,color)
 }
 ramp('gentle',-6,12,1.2,'#73c6c0')
@@ -57,9 +59,9 @@ const stair=block(0,4,entry-tread/2,entry+(count-.5)*tread,count*rise,'stairs')
 for(let i=0;i<count;i++){
   const start=entry+i*tread,h=(i+1)*rise,z=start+tread/2
   solids.push({...stair,start,end:start+tread,top:h,grade:0,normal:up})
-  box('riser-'+i,[0,(h-.045)/2,z],[4,h-.045,tread],concrete)
-  box('nose-'+i,[0,h-.0225,start+.02],[4,.045,.04],trim)
-  box('tread-'+i,[0,h-.0225,z+.02],[4,.045,tread-.04],'#bedcf4',true)
+  box('riser-'+i,[0,(h-.046)/2,z],[4-.008,h-.046,tread-.004],concrete)
+  box('nose-'+i,[0,h-.0225,start+.02],[4,.045,.039],trim)
+  box('tread-'+i,[0,h-.0225,z+.02],[4-.002,.044,tread-.042],'#bedcf4',true)
 }
 block(0,4,stair.end,entry+count*tread,stair.top,'deck')
 deck('stair-deck',0,entry+count*tread,4,4,stair.top,'#9ec9ed')
