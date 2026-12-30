@@ -1,8 +1,7 @@
-import {MathUtils,Matrix4,BufferGeometry,CylinderGeometry,Euler,Float32BufferAttribute,Quaternion,TorusGeometry,Vector3} from 'three'
+import {BufferGeometry,CylinderGeometry,Euler,Float32BufferAttribute,Quaternion,TorusGeometry,Vector3} from 'three'
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js'
 import type {Draw,Mesh,MeshRange,MeshSource,V} from '@bungine/renderer'
-import {forwardKinematics,type Pose,type Vec3} from '@bungine/renderer/animation'
-import {applyJointLimits} from '@bungine/renderer/animation/limits'
+import type {Pose} from '@bungine/renderer/animation'
 import type {InteractionSocket,InteractionTransform} from '@bungine/renderer/animation/interactions'
 import {pedestal} from './course.ts'
 
@@ -16,95 +15,6 @@ export const foregrip:InteractionSocket={position:[0,.03,.213],rotation:pitch(-1
 export const pommel:InteractionSocket={position:[0,0,-.142],rotation:pitch(-20).toArray(),palm:[-.035,-.076,0]}
 export const muzzle:V=[0,.101,.502]
 const up=new Vector3(0,1,0)
-// Seed the arm with elbow flexion about its anatomical axis. This keeps
-// the roll at the shoulder and leaves a small correction for socket IK.
-export function reach(pose:Pose,side:'left'|'right',point:Vector3,orientation:Quaternion,offset:Vec3,pole:Vector3){
-  const {skeleton}=pose,model=forwardKinematics(pose)
-  const shoulder=skeleton.index(side+'Shoulder'),elbow=skeleton.index(side+'Elbow'),wrist=skeleton.index(side+'Wrist')
-  const a=new Vector3().fromArray(pose.translations,3*elbow),b=new Vector3().fromArray(pose.translations,3*wrist)
-  const line=point.clone().sub(new Vector3(...offset).applyQuaternion(orientation))
-    .sub(new Vector3().fromArray(model.translations,3*shoulder))
-  const bend=Math.acos(MathUtils.clamp((line.lengthSq()-a.lengthSq()-b.lengthSq()-2*a.x*b.x)/(2*a.y*b.y),-.86,.999))
-  const flex=pitch(-bend*180/Math.PI)
-  const plane=(d:Vector3,h:Vector3)=>{
-    const z=d.clone().normalize(),x=h.clone().cross(z).normalize()
-    return new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(x,z.clone().cross(x),z))
-  }
-  const q=plane(line,pole).multiply(plane(a.clone().add(b.applyQuaternion(flex)),a).invert())
-  new Quaternion().fromArray(model.rotations,4*skeleton.parents[shoulder]).invert().multiply(q).toArray(pose.rotations,4*shoulder)
-  flex.toArray(pose.rotations,4*elbow)
-  q.multiply(flex).invert().multiply(orientation).toArray(pose.rotations,4*wrist)
-}
-
-// Limit-aware two-bone arm reach: evaluates preferredPole first and swivels the elbow only
-// when shoulder, elbow, or wrist limits block the exact palm position or grip orientation.
-export function gripReach(
-  pose:Pose,side:'left'|'right',point:Vector3,orientation:Quaternion,offset:Vec3,
-  preferredPole:Vector3,outPole?:Vector3,scratch?:Pose
-){
-  const {skeleton}=pose
-  const shoulder=skeleton.index(side+'Shoulder'),elbow=skeleton.index(side+'Elbow'),wrist=skeleton.index(side+'Wrist')
-  const bones=[shoulder,elbow,wrist]
-  const sPos=new Vector3().fromArray(forwardKinematics(pose,scratch).translations,3*shoulder)
-  const wTarget=point.clone().sub(new Vector3(...offset).applyQuaternion(orientation))
-  const axis=wTarget.sub(sPos)
-  if(axis.lengthSq()<1e-6)axis.set(0,-1,0)
-  else axis.normalize()
-  const u=preferredPole.clone().addScaledVector(axis,-preferredPole.dot(axis))
-  if(u.lengthSq()<1e-5){
-    const ref=Math.abs(axis.y)<.9?up:new Vector3(1,0,0)
-    u.crossVectors(ref,axis)
-  }
-  u.normalize()
-  const v=new Vector3().crossVectors(axis,u).normalize()
-  const saved=bones.map(b=>pose.rotations.slice(4*b,4*b+4))
-  const tmp=new Vector3(),lwQ=new Quaternion(),cand=new Vector3()
-  const evalPole=(pole:Vector3,swivel:number)=>{
-    reach(pose,side,point,orientation,offset,pole)
-    applyJointLimits(pose,{bones,soft:false})
-    const w=forwardKinematics(pose,scratch)
-    lwQ.fromArray(w.rotations,4*wrist)
-    tmp.set(...offset).applyQuaternion(lwQ).add(cand.fromArray(w.translations,3*wrist))
-    const posErr=point.distanceTo(tmp)
-    const angErr=lwQ.angleTo(orientation)
-    return {posErr,angErr,score:posErr*1200+angErr*60+Math.abs(swivel)*.8}
-  }
-  let best=evalPole(u,0),bestAngle=0,bestPole=u.clone()
-  let bestRots=bones.map(b=>pose.rotations.slice(4*b,4*b+4))
-  if(best.posErr>.0008||best.angErr>.012){
-    const tryAngle=(a:number)=>{
-      const p=u.clone().multiplyScalar(Math.cos(a)).addScaledVector(v,Math.sin(a))
-      for(let k=0;k<3;k++)pose.rotations.set(saved[k],4*bones[k])
-      const r=evalPole(p,a)
-      if(r.score<best.score){
-        best=r;bestAngle=a;bestPole=p
-        bestRots=bones.map(b=>pose.rotations.slice(4*b,4*b+4))
-      }
-    }
-    for(let deg=10;deg<=180;deg+=10){
-      const a=deg*Math.PI/180
-      tryAngle(a)
-      if(deg<180)tryAngle(-a)
-    }
-    for(const step of [4,1.5]){
-      const center=bestAngle
-      for(const s of [-2,-1,1,2])tryAngle(center+s*step*Math.PI/180)
-    }
-    for(let k=0;k<3;k++)pose.rotations.set(bestRots[k],4*bones[k])
-  }
-  if(best.posErr>.0012){
-    for(let iter=0;iter<3;iter++){
-      const w=forwardKinematics(pose,scratch)
-      lwQ.fromArray(w.rotations,4*wrist)
-      tmp.set(...offset).applyQuaternion(lwQ).add(cand.fromArray(w.translations,3*wrist))
-      if(point.distanceTo(tmp)<.0008)break
-      reach(pose,side,point,lwQ,offset,bestPole)
-      applyJointLimits(pose,{bones,soft:false})
-    }
-  }
-  if(outPole)outPole.copy(bestPole)
-  return best
-}
 
 export function inHand(model:Pose,id:Weapon){
   const i=model.skeleton.index('rightWrist')

@@ -5,7 +5,6 @@ import {createLimbSolver} from '@bungine/renderer/animation/ik'
 import {createMotionWarp} from '@bungine/renderer/animation/warping'
 import type {WorldQuery} from './motor.ts'
 import type {Take} from './library.ts'
-import {reach as solveArmReach} from './props.ts'
 
 const dt=1/60,up=new Vector3(0,1,0),pitchAxis=new Vector3(1,0,0)
 const wrap=(a:number)=>Math.atan2(Math.sin(a),Math.cos(a))
@@ -129,13 +128,14 @@ export function createCrossing(pose:Pose,world:WorldQuery){
   const probeSurface=(px:number,pz:number,refY:number)=>world.sampleGround(px,pz,refY+2.2).height
   const euler=new Euler(),joint=new Quaternion(),adjustment=new Quaternion()
   const armModel=createPose(skeleton),freeArm=createPose(skeleton)
-  const limbSolve=createLimbSolver(skeleton)
-  const hands=(['left','right'] as const).map(side=>({
-    side,
-    chain:[side+'Shoulder',side+'Elbow',side+'Wrist'] as [string,string,string],
-    s:side==='left'?1:-1,clavicle:4*skeleton.index(side+'Clavicle'),
-    solve:createInteraction(skeleton,[side+'Shoulder',side+'Elbow',side+'Wrist']).solve
-  }))
+  const hands=(['left','right'] as const).map(side=>{
+    const chain:[string,string,string]=[side+'Shoulder',side+'Elbow',side+'Wrist']
+    return {
+      side,chain,s:side==='left'?1:-1,clavicle:4*skeleton.index(side+'Clavicle'),
+      arm:createLimbSolver(skeleton,chain),
+      solve:createInteraction(skeleton,chain).solve
+    }
+  })
   return (ledge:Obstacle,take:Take,x:number,y:number,z:number,yaw:number,speed=0,airborne=false)=>{
     const vault=ledge.kind==='vault'
     const ev=take.events
@@ -256,23 +256,21 @@ export function createCrossing(pose:Pose,world:WorldQuery){
       }
     }
 
-    function support(tick:number,x:number,y:number,z:number,yaw:number,vy:number){
+    function support(tick:number,x:number,y:number,z:number,yaw:number,vy:number,outPose=pose){
       const forward=(ex-x)*Math.sin(yaw)+(ez-z)*Math.cos(yaw)
       const across=(ex-x)*Math.cos(yaw)-(ez-z)*Math.sin(yaw)
       const prop={position:[across,top-y,forward],rotation:new Quaternion().setFromAxisAngle(up,facing-yaw).toArray()} as const
       for(const hand of hands){
-        const {s,clavicle,solve,side,chain}=hand
+        const {s,clavicle,solve,side,arm}=hand
         if(vault&&(leftHandVault?s===-1:s===1))continue
-        // Release the right palm early as the right knee rises past the lip,
-        // keeping the left hand supporting the mantle until the hips drive up.
         const contact=plant+(s===1?-1:0),release=vault?(ev.release??28):(s===1?(ev.leftRelease??57):(ev.rightRelease??37))
         const fade=vault||s===1?11:8
         const weight=MathUtils.smoothstep(tick,1,contact-2)*(1-MathUtils.smoothstep(tick,release,release+fade))
         if(!weight)continue
-        copyPose(pose,freeArm)
+        copyPose(outPose,freeArm)
         const load=weight*clamp((vy+.9)*.05,.1)
-        joint.fromArray(pose.rotations,clavicle).multiply(adjustment.setFromEuler(euler.set(-.3*load,0,-s*load)))
-          .toArray(pose.rotations,clavicle)
+        joint.fromArray(outPose.rotations,clavicle).multiply(adjustment.setFromEuler(euler.set(-.3*load,0,-s*load)))
+          .toArray(outPose.rotations,clavicle)
         const palm=new Quaternion().setFromEuler(euler.set(-Math.PI/2,0,s*Math.PI/2,'ZXY'))
         const reach=1-MathUtils.smoothstep(tick,contact-7,contact)
         const push=MathUtils.smoothstep(tick,release-1,release+9)
@@ -280,27 +278,20 @@ export function createCrossing(pose:Pose,world:WorldQuery){
         const width=vault||s===1?.28:.342,depth=(vault?.163:.095)-reach*.32
         const propRot=new Quaternion(...prop.rotation)
         if(vault){
-          // Smooth position-only 2-bone IK for high-speed vault palm contact: preserves the
-          // clip's natural wrist roll and completely eliminates 50-75 deg shoulder/wrist branch flips.
           const wristPt=new Vector3(s*width,.065+clearance,depth-.04).applyQuaternion(propRot).add(new Vector3(...prop.position))
           const polePt=new Vector3(s*(width+.45),-.22,depth-.55).applyQuaternion(propRot).add(new Vector3(...prop.position))
-          limbSolve(pose,chain,wristPt.toArray(),{pole:polePt.toArray(),limits:true})
+          arm.reach(outPose,wristPt.toArray(),{pole:polePt.toArray(),limits:true})
         }else{
-          const wrist=new Vector3(s*width,.047+clearance,depth-.07).applyQuaternion(propRot).add(new Vector3(...prop.position))
-          solveArmReach(pose,side,wrist,propRot.clone().multiply(palm),[0,0,0],new Vector3(s*.54,-.27,-.55))
-          // Roll onto the fingertips when the forearm approaches vertical.
-          // The wrist stops at its own range, so shift the socket by the
-          // remaining projected finger length instead of forcing more flexion.
           const socket={position:[s*width,.036+clearance,depth],rotation:palm.toArray(),palm:[0,-.07,0]} as const
-          solve(pose,prop,socket,{limits:true,softZone:.01})
-          forwardKinematics(pose,armModel)
+          solve(outPose,prop,socket,{limits:true,softZone:.01,pole:[s*.54,-.27,-.55]})
+          forwardKinematics(outPose,armModel)
           const end=skeleton.index(side+'Wrist')
           const finger=new Vector3(0,-.165,0).applyQuaternion(joint.fromArray(armModel.rotations,4*end))
           const height=Math.max(.025,.017-finger.y*.60)+clearance
-          solve(pose,prop,{position:[s*width-finger.x*.43,height,depth-finger.z*.43],rotation:palm.toArray()},
-            {limits:true,softZone:.01})
+          solve(outPose,prop,{position:[s*width-finger.x*.43,height,depth-finger.z*.43],rotation:palm.toArray()},
+            {limits:true,softZone:.01,pole:[s*.54,-.27,-.55]})
         }
-        blendPose(freeArm,pose,weight,pose)
+        blendPose(freeArm,outPose,weight,outPose)
       }
     }
     return {vault,touchdownFrame,support,clearLip,

@@ -286,11 +286,35 @@ const packs=(['male','female'] as const).map(kind=>{
       entryStart=Math.max(.1,tInflect-.18)
       entryEnd=Math.min(clip.duration-.45,tInflect+.25)
     }
+    // Precompute static clip speed, grade, and spin diagnostics at cook time so runtime
+    // library loading stays thin and avoids re-scanning root tracks on startup.
+    const rmFull=bound.rootMotion('root',0,clip.duration,false).translation
+    const clipGrade=rmFull[2]>.15?Math.max(-.6,Math.min(.6,rmFull[1]/rmFull[2])):0
+    let loopSpeed=0
+    if(isLoop){
+      const path=clip.tracks.find(t=>t.name==='root'&&t.path==='translation')
+      if(path&&clip.duration>0){
+        let dist=0
+        for(let i=1;i<path.times.length;i++){
+          dist+=Math.hypot(path.values[i*3]-path.values[(i-1)*3],path.values[i*3+2]-path.values[(i-1)*3+2])
+        }
+        loopSpeed=dist/clip.duration
+      }
+    }
+    let maxSpinRate=0
+    if(role==='cut'&&clip.duration>1/30){
+      const steps=Math.floor(clip.duration*30)
+      for(let f=0;f<steps;f++){
+        const q=bound.rootMotion('root',f/30,(f+1)/30,false).rotation
+        const spin=Math.abs(2*Math.atan2(q[1],q[3]))*30
+        if(spin>maxSpinRate)maxSpinRate=spin
+      }
+    }
     const metadata={
       family:'dancecard',stance,role,speedTier,fromTier,support,loop:isLoop,
       turnAngle:turnDeg*Math.PI/180,
       travelAngle:typeof travelDeg==='number'?travelDeg*Math.PI/180:undefined,
-      entryStart,entryEnd,
+      entryStart,entryEnd,clipGrade,loopSpeed,maxSpinRate,
       searchable:!flagged,provenance
     }
     return {clip,metadata,loop:isLoop,floorY}

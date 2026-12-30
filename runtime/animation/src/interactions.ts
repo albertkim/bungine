@@ -29,7 +29,7 @@ export function relativeTransform(actor:InteractionTransform,prop:InteractionTra
  * solve uses authored weights. update locks in prop space, so rigid motion
  * carries the contact without lag while confidence controls engagement. */
 export function createInteraction(rig:Skeleton,chain:readonly [Bone,Bone,Bone],contact?:ContactOptions){
-  const limb=createLimbSolver(rig),model=createPose(rig)
+  const limb=createLimbSolver(rig,chain),model=createPose(rig)
   const lock=contact&&createContactLock(contact)
   const [root,mid,end]=chain.map(b=>typeof b==='string'?rig.index(b):b)
   if(!(root>=0&&rig.parents[mid]===root&&rig.parents[end]===mid))throw Error('Expected an IK chain')
@@ -57,8 +57,8 @@ export function createInteraction(rig:Skeleton,chain:readonly [Bone,Bone,Bone],c
     const orientation=quaternion(r)
     v.set(point)
     rotate(v,0,q,0,v,0)
-    const target:[number,number,number]=[prop.position[0]+v[0],prop.position[1]+v[1],prop.position[2]+v[2]]
-    const contactPoint:Vec3=[...target]
+    const contactPoint:[number,number,number]=[prop.position[0]+v[0],prop.position[1]+v[1],prop.position[2]+v[2]]
+    const target:[number,number,number]=[...contactPoint]
     if(socket.palm){
       v.set(socket.palm)
       rotate(v,0,r,0,v,0)
@@ -75,16 +75,18 @@ export function createInteraction(rig:Skeleton,chain:readonly [Bone,Bone,Bone],c
     let goal:Vec3=target
     if(softZone)goal=softenReach(origin,target,max,softZone)
     else if(distance>max){
-      const t=max/distance
-      goal=[origin[0]+(target[0]-origin[0])*t,origin[1]+(target[1]-origin[1])*t,origin[2]+(target[2]-origin[2])*t]
+      const s=max/distance
+      goal=[origin[0]+(target[0]-origin[0])*s,origin[1]+(target[1]-origin[1])*s,origin[2]+(target[2]-origin[2])*s]
     }
-    limb(pose,chain,goal,{pole,weight,orientation,limits:options.limits})
-    forwardKinematics(pose,model)
-    v.set(socket.palm??[0,0,0])
-    rotate(v,0,model.rotations,4*end,v,0)
-    for(let i=0;i<3;i++)v[i]=t[3*end+i]+v[i]*model.scales[3*end]-contactPoint[i]
-    const residual=Math.hypot(...v)
-    return {target,orientation,weight,distance,overflow,residual}
+    // Shift contactPoint by any reach-softening delta so limb.contact tracks the exact softened palm target.
+    const contactGoal:Vec3=[
+      contactPoint[0]+goal[0]-target[0],
+      contactPoint[1]+goal[1]-target[1],
+      contactPoint[2]+goal[2]-target[2]
+    ]
+    const solved=limb.contact(pose,{position:contactGoal,rotation:orientation,offset:socket.palm},
+      {pole,weight,limits:options.limits??false})
+    return {target,orientation,weight,distance,overflow,residual:solved.positionError}
   }
   function solve(pose:Pose,prop:InteractionTransform,socket:InteractionSocket,options:ReachOptions & {weight?:number}={}){
     return apply(pose,prop,socket,options)
@@ -92,5 +94,5 @@ export function createInteraction(rig:Skeleton,chain:readonly [Bone,Bone,Bone],c
   function update(pose:Pose,prop:InteractionTransform,socket:InteractionSocket,options:ReachOptions & {signal:number|boolean,dt:number}){
     return apply(pose,prop,socket,options)
   }
-  return {solve,update,reset(){lock?.reset()}}
+  return {solve,update,reset(){lock?.reset();limb.reset()}}
 }

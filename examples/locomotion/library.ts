@@ -56,18 +56,18 @@ export function loadLibrary(skeleton:Skeleton,bytes:Uint8Array,table:Uint8Array)
         (path.times[j]-path.times[k])
     }):undefined
 
-    // Per-frame smoothed segment speed (eliminates within-stride plant/push pumping
-    // while accurately tracking multi-speed takes like hub_crouch and hub_aim_fwd).
-    let loopSpeed=0
+    // Use cooked loopSpeed when available; compute smoothed segment speeds only for non-loop takes.
+    let loopSpeed=typeof m.loopSpeed==='number'?m.loopSpeed:0
     let segmentSpeeds:Float32Array|undefined
     if(speeds&&speeds.length){
-      if(loop&&path){
-        // Sum true path arc length so curved arc loops get their exact ground speed, not chord length.
-        let dist=0
-        for(let i=1;i<path.times.length;i++){
-          dist+=Math.hypot(path.values[i*3]-path.values[(i-1)*3],path.values[i*3+2]-path.values[(i-1)*3+2])
+      if(loop){
+        if(!loopSpeed&&path&&clip.duration>0){
+          let dist=0
+          for(let i=1;i<path.times.length;i++){
+            dist+=Math.hypot(path.values[i*3]-path.values[(i-1)*3],path.values[i*3+2]-path.values[(i-1)*3+2])
+          }
+          loopSpeed=dist/clip.duration
         }
-        loopSpeed=dist/clip.duration
       }else{
         const n=speeds.length,win=15
         segmentSpeeds=new Float32Array(n)
@@ -93,20 +93,23 @@ export function loadLibrary(skeleton:Skeleton,bytes:Uint8Array,table:Uint8Array)
       return quatYaw(bound.rootMotion('root',time,clip.duration,false).rotation)
     }
 
-    const rm=bound.rootMotion('root',0,clip.duration,false).translation
-    const clipGrade=rm[2]>.15?Math.max(-.6,Math.min(.6,rm[1]/rm[2])):0
+    const clipGrade=typeof m.clipGrade==='number'?m.clipGrade:(()=>{
+      const rm=bound.rootMotion('root',0,clip.duration,false).translation
+      return rm[2]>.15?Math.max(-.6,Math.min(.6,rm[1]/rm[2])):0
+    })()
 
-    // Automatically detect single-frame root-spin glitches in cut clips (e.g. >12 rad/s spike)
-    // so motion matching skips corrupt cuts without hardcoding clip names.
-    let maxSpinRate=0
-    if(role==='cut'&&clip.duration>1/30){
-      const steps=Math.floor(clip.duration*30)
-      for(let f=0;f<steps;f++){
-        const q=bound.rootMotion('root',f/30,(f+1)/30,false).rotation
-        const spin=Math.abs(2*Math.atan2(q[1],q[3]))*30
-        if(spin>maxSpinRate)maxSpinRate=spin
+    const maxSpinRate=typeof m.maxSpinRate==='number'?m.maxSpinRate:(()=>{
+      let peak=0
+      if(role==='cut'&&clip.duration>1/30){
+        const steps=Math.floor(clip.duration*30)
+        for(let f=0;f<steps;f++){
+          const q=bound.rootMotion('root',f/30,(f+1)/30,false).rotation
+          const spin=Math.abs(2*Math.atan2(q[1],q[3]))*30
+          if(spin>peak)peak=spin
+        }
       }
-    }
+      return peak
+    })()
 
     return [clip.name,{
       clip,stance:tag,family,role,speedTier,fromTier,loop,turnAngle,travelAngle,clipGrade,maxSpinRate,

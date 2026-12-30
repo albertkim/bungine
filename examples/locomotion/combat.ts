@@ -1,8 +1,9 @@
 import {Euler,MathUtils,Quaternion,Vector3} from 'three'
-import {boneMask,layer,lookAt,type Vec3,copyPose,createInertializer,createPose,forwardKinematics,type Pose} from '@bungine/renderer/animation'
+import {boneMask,layer,lookAt,type Vec3,copyPose,createPose,forwardKinematics,type Pose,type PoseMixer,type Skeleton} from '@bungine/renderer/animation'
 import {applyJointLimits} from '@bungine/renderer/animation/limits'
 import {createInteraction} from '@bungine/renderer/animation/interactions'
-import {foregrip,grip,gripReach,inHand,palm,pommel,reach,type Weapon} from './props.ts'
+import {createLimbSolver} from '@bungine/renderer/animation/ik'
+import {foregrip,grip,inHand,palm,pommel,type Weapon} from './props.ts'
 import type {Library,Take} from './library.ts'
 import type {MoveInput} from './controller.ts'
 
@@ -17,8 +18,12 @@ const wrap=(a:number)=>Math.atan2(Math.sin(a),Math.cos(a))
 const clamp=(a:number,max:number)=>MathUtils.clamp(a,-max,max)
 const slashBlend=.22
 
-export function createCombat(pose:Pose,{required,idleTake}:Library,pickupTable?:PickupTable){
-  const {skeleton}=pose
+export function createCombat(
+  skeleton:Skeleton,
+  {required,idleTake}:Library,
+  mixer:PoseMixer<'equipment'|string>,
+  pickupTable?:PickupTable
+){
   const adjustment=new Quaternion()
   const limits={soft:false,scratch:new Float32Array(12)}
   let x=0,y=0,z=0,yaw=0
@@ -37,12 +42,11 @@ export function createCombat(pose:Pose,{required,idleTake}:Library,pickupTable?:
   const elbowIndex=4*skeleton.index('rightElbow')
   const wristIndex=4*skeleton.index('rightWrist')
   const upperBodyMask=boneMask(skeleton,{spine:1})
-  const upperBlend=createInertializer(skeleton,{duration:.16})
   const upper=createPose(skeleton),over=createPose(skeleton),scratch=createPose(skeleton)
   const carbine=required('carbineAimNeutral'),neutral=carbine.bound.sample(0)
   const upAim=required('carbineAimUp').bound.sample(0),downAim=required('carbineAimDown').bound.sample(0)
   const leftHand=createInteraction(skeleton,['leftShoulder','leftElbow','leftWrist'])
-  const rightHand=createInteraction(skeleton,['rightShoulder','rightElbow','rightWrist'])
+  const rightHand=createLimbSolver(skeleton,['rightShoulder','rightElbow','rightWrist'])
   const armMask=boneMask(skeleton,{rightShoulder:1})
   const spineIndex=4*skeleton.index('spine'),chestIndex=4*skeleton.index('chest')
   const spine=new Quaternion(),chest=new Quaternion(),mid=new Quaternion()
@@ -111,17 +115,16 @@ export function createCombat(pose:Pose,{required,idleTake}:Library,pickupTable?:
 
   // Split the pelvis-to-target twist across two joints, preserving the exact
   // model rotation of the chest. The spine alone has a 30 degree twist stop.
-  function distributeTwist(){
+  function distributeTwist(pose:Pose){
     spine.fromArray(pose.rotations,spineIndex)
     chest.fromArray(pose.rotations,chestIndex).premultiply(spine)
-    // The spine can take 0.52 rad and the chest 0.61 rad.
     const angle=wrap(2*Math.atan2(spine.y,spine.w))
     mid.setFromAxisAngle(up,-.55*angle).multiply(spine)
     mid.toArray(pose.rotations,spineIndex)
     chest.premultiply(mid.invert()).toArray(pose.rotations,chestIndex)
   }
 
-  function carrySword(seconds:number,speed:number,crouch:boolean,clearLeg=false){
+  function carrySword(pose:Pose,seconds:number,speed:number,crouch:boolean,clearLeg=false){
     // Sample live pelvis vertical velocity and chest yaw rate before layering the carry pose
     // so the wrist reacts physically to real MotionBricks stride impacts and torso swing.
     const pelY=pose.translations[3*pelvis+1]
@@ -197,24 +200,18 @@ export function createCombat(pose:Pose,{required,idleTake}:Library,pickupTable?:
     mid.fromArray(pose.rotations,wristIndex).multiply(adjustment).toArray(pose.rotations,wristIndex)
   }
 
-  function compose(seconds:number,take:Take,px:number,py:number,pz:number,heading:number,speed:number){
+  function compose(pose:Pose,seconds:number,take:Take,px:number,py:number,pz:number,heading:number,speed:number){
     x=px;y=py;z=pz;yaw=heading
-    // Preserve weapon hold during jumps/falls, and keep right-hand weapons carried cleanly
-    // during left-hand vaults where the left palm anchors on the barrier.
     const kind=take.events.actionKind
     const airborne=kind==='jump'||kind==='drop'
     const leftVault=kind==='vault'&&take.events.handSide==='left'
     const active=!!take.stance||airborne||leftVault
     const reaching=pickup&&pickup.tick<=pickupReachEnd
-    // During a left-hand vault, never layer two-handed carbine across the spine and left vaulting arm:
-    // carry carbine cleanly in the right hand only (just like katana) so vault bones & weapon stay smooth.
     const next=!active?undefined:reaching?tablePickup:
       weapon==='carbine'&&!leftVault?carbine:aiming&&!leftVault?(weapon==='katana'?guard:ready):undefined
     const carbineVault=leftVault&&weapon==='carbine'
-    // Compose carry locally before the transition so the free arm and torso
-    // continue their stride. Raise just the sword while clearing the table.
     const local=active&&!next?(weapon==='katana'?(nearTable()&&!airborne&&!leftVault?raised:sword):carbineVault?neutral:undefined):undefined
-    if(local===sword)carrySword(seconds,speed,take.stance==='crouch',leftVault)
+    if(local===sword)carrySword(pose,seconds,speed,take.stance==='crouch',leftVault)
     else if(carbineVault){
       carryInit=false
       layer(pose,neutral,{mask:carryMask},pose)
@@ -232,23 +229,19 @@ export function createCombat(pose:Pose,{required,idleTake}:Library,pickupTable?:
       if((local!==upperSource&&active)||enteringSlash){
         const lowering=local===sword&&(upperSource===slash||upperSource===slash2||upperSource===raised||upperSource===guard)
         const drawing=local===sword&&!upperSource
-        upperBlend.transition(pose,enteringSlash?.09:lowering?slashBlend:drawing?.09:duration)
+        mixer.transition('equipment',pose,{duration:enteringSlash?.09:lowering?slashBlend:drawing?.09:duration})
         upperWeight=1
       }
       upperSource=isSlash?take:local
-      upperBlend.update(pose,seconds,upper)
+      mixer.sample('equipment',pose,seconds,upper)
       const keepBlend=active||isSlash
       upperWeight=keepBlend?Math.max(0,upperWeight-seconds/duration):0
-      // The inertializer already fades the outgoing pose over its duration.
       if(local||upperWeight)layer(pose,upper,{weight:local||isSlash?1:upperWeight,mask:upperBodyMask,space:local||isSlash?'local':'model'},pose)
-      if(pickup)liftFromTable(pickup)
+      if(pickup)liftFromTable(pose,pickup)
       guardBlend=shoulder=offset=draw=0
       pendingShot=false
       return
     }
-    // Pelvis heave already moves the whole chain. Measure spine rotation
-    // above ground (including hip twist), then take local rib and shoulder
-    // deltas so none of the parents' motion is added twice.
     const armed=weapon==='carbine'&&!reaching
     const lower=sprint?MathUtils.smoothstep(speed,3.2,4.5):0
     shoulder+=clamp(Number(armed&&aiming)*(1-lower)-shoulder,seconds*7)
@@ -269,48 +262,39 @@ export function createCombat(pose:Pose,{required,idleTake}:Library,pickupTable?:
       }else{
         copyPose(pose,stride)
         carry.setFromQuaternion(spine,'YXZ')
-        // Let the spine carry natural stride pitch, twist, and sway so katana guard stays supple.
         carry.set(clamp((carry.x-4*degree)*(.38+.52*low),.39),clamp(.22*carry.y,.18),clamp(.42*carry.z,.11))
       }
     }
     next.bound.sample(pickup&&reaching?pickup.tick*dt:0,over)
-    // Ease out of a sideways guard without snapping the stock to the hips.
     offset=aiming&&!pickup?clamp(wrap(aimYaw-yaw),45*degree):offset*Math.exp(-seconds*19)
     const isGuard=next===guard
     if(isGuard){
-      // Express katanaGuard in pose's local space so carry <-> guard stays local->local
-      // through upperBlend at weight=1 with zero single-tick weapon discontinuity.
       adjustment.setFromAxisAngle(up,offset).toArray(over.rotations,0)
       copyPose(pose,scratch)
       layer(scratch,over,{weight:1,mask:upperBodyMask,space:'model',curves:false},over)
       if(next!==upperSource){
-        upperBlend.transition(over,.22)
+        mixer.transition('equipment',over,{duration:.22})
         upperSource=next
         guardBlend=0
       }
-      upperBlend.update(over,seconds,upper)
+      mixer.apply('equipment',pose,over,seconds,{weight:1,space:'local',curves:false})
       guardBlend=Math.min(1,guardBlend+seconds/.22)
       upperWeight=1
-      layer(pose,upper,{weight:1,mask:upperBodyMask,space:'local',curves:false},pose)
     }else{
       guardBlend=0
       if(next!==upperSource){
         const duration=reaching?.105:pickup?.235:.16
         draw=next===carbine?duration:0
-        upperBlend.transition(over,duration)
+        mixer.transition('equipment',over,{duration})
         upperSource=next
       }
-      upperBlend.update(over,seconds,upper)
+      mixer.sample('equipment',over,seconds,upper)
       upperWeight=Math.min(1,upperWeight+seconds*12)
       adjustment.setFromAxisAngle(up,offset).toArray(upper.rotations,0)
       layer(pose,upper,{weight:upperWeight,mask:upperBodyMask,space:'model',curves:false},pose)
     }
 
-    // Keep a single reference for both signed pitch and the recoil
-    // delta. Pitch is positive looking up, whereas local +X looks down.
     if(armed){
-      // Hold an early trigger through the draw. The secondary hand has
-      // to reach the foregrip before either recoil or the flash can start.
       draw=Math.max(0,draw-seconds)
       if(!draw&&pendingShot){
         pendingShot=false
@@ -320,7 +304,6 @@ export function createCombat(pose:Pose,{required,idleTake}:Library,pickupTable?:
       const weight=Math.abs(pitch)/(35*degree)*upperWeight
       layer(pose,pitch>0?upAim:downAim,{additiveFrom:neutral,weight,mask:upperBodyMask},pose)
       if(sprintCarry>.01){
-        // Angle the carbine across the chest during sprint so it rides with the stride.
         const rArm=4*skeleton.index('rightShoulder')
         adjustment.setFromEuler(cross.set(6*degree*sprintCarry,24*degree*sprintCarry,-8*degree*sprintCarry,'YXZ'))
         mid.fromArray(pose.rotations,rArm).multiply(adjustment).toArray(pose.rotations,rArm)
@@ -330,7 +313,7 @@ export function createCombat(pose:Pose,{required,idleTake}:Library,pickupTable?:
         layer(pose,over,{additiveFrom:neutral,mask:upperBodyMask},pose)
       }
     }
-    distributeTwist()
+    distributeTwist(pose)
     if(armed||next===guard){
       if(armed){
         // Keep the sustained crouch angle out of the moving sight offset.
@@ -401,7 +384,7 @@ export function createCombat(pose:Pose,{required,idleTake}:Library,pickupTable?:
       }
     }
 
-    if(pickup)liftFromTable(pickup)
+    if(pickup)liftFromTable(pose,pickup)
     applyJointLimits(pose,limits)
     if((armed||next===guard)&&!leftVault){
       const id=armed?'carbine':'katana'
@@ -409,48 +392,22 @@ export function createCombat(pose:Pose,{required,idleTake}:Library,pickupTable?:
       const prop=inHand(forwardKinematics(pose,scratch),id)
       const weight=pickup?(pickup.tick-pickupReachEnd)/Math.max(1,pickupEndTick-pickupReachEnd):isGuard?guardBlend:upperWeight
       if(armed){
-        const {residual}=leftHand.solve(pose,prop,socket,{limits:true,weight})
-        if(weight===1&&residual>.0001){
-          // When a cross-body reach exhausts the elbow's carrying angle,
-          // keep its bend plane and let the shoulder supply the missing roll.
-          forwardKinematics(pose,scratch)
-          const joint=(name:string)=>new Vector3().fromArray(scratch.translations,3*skeleton.index(name))
-          const pole=joint('leftElbow').sub(joint('leftShoulder'))
-          const rotation=new Quaternion(...prop.rotation)
-          const point=new Vector3(...socket.position).applyQuaternion(rotation).add(new Vector3(...prop.position))
-          reach(pose,'left',point,rotation.multiply(adjustment.fromArray(socket.rotation)),socket.palm!,pole)
-          applyJointLimits(pose,limits)
-        }
+        leftHand.solve(pose,prop,socket,{limits:true,weight,pole:[.18,-1,-.1]})
       }else if(weight>.70){
         // Let upperBlend carry the left arm monotonically to katanaGuard's baked two-handed pose
         // first, then smoothly engage the limit-aware pommel lock as the hilt settles (0.70..1).
         const gw=MathUtils.smoothstep(weight,.70,1)
-        const ls=skeleton.index('leftShoulder'),le=skeleton.index('leftElbow'),lw=skeleton.index('leftWrist')
-        const arm=[ls,le,lw] as const
-        const base=arm.map(b=>new Quaternion().fromArray(pose.rotations,4*b))
-        const rotation=new Quaternion(...prop.rotation)
-        const point=new Vector3(...socket.position).applyQuaternion(rotation).add(new Vector3(...prop.position))
         const pole=new Vector3(.72,-.58,-.35).applyAxisAngle(up,offset)
-        gripReach(pose,'left',point,rotation.clone().multiply(adjustment.fromArray(socket.rotation)),socket.palm!,pole,undefined,scratch)
-        if(gw<.999){
-          arm.forEach((b,k)=>{
-            const solved=new Quaternion().fromArray(pose.rotations,4*b)
-            if(base[k].dot(solved)<0)solved.set(-solved.x,-solved.y,-solved.z,-solved.w)
-            base[k].slerp(solved,gw).toArray(pose.rotations,4*b)
-          })
-        }
+        leftHand.solve(pose,prop,socket,{limits:true,weight:gw,pole:pole.toArray()})
       }
     }
   }
 
-  function liftFromTable(pickup:{id:Weapon,tick:number}){
+  function liftFromTable(pose:Pose,pickup:{id:Weapon,tick:number}){
     if(!pickupTable)return
     if(pickup.tick>=6&&pickup.tick<26){
       const table=pickupTable.prop(pickup.id)
       const p=new Vector3(...table.position).sub(new Vector3(x,y,z)).applyAxisAngle(up,-yaw)
-      // An approach from the side, a moving pickup or a swap across the
-      // pedestal can put the socket behind the shoulder. Keep the reach
-      // inside the common arm span and snap the prop to the hand there.
       const front=table.front,facing=front?0:Math.PI
       p.x=MathUtils.clamp(p.x,-.30,front?-.10:-.19)
       p.z=MathUtils.clamp(p.z,.35,.48)
@@ -463,16 +420,8 @@ export function createCombat(pose:Pose,{required,idleTake}:Library,pickupTable?:
         .multiply(grip[pickup.id].clone().invert())
       const weight=Math.min(1,(pickup.tick-6)/9,(26-pickup.tick)/7)
       copyPose(pose,over)
-      reach(over,'right',p,q,palm,front?new Vector3(-1.5,1.2,-.65):new Vector3(-.3,.1,-.65))
-      applyJointLimits(over,limits)
-      // Preserve the projected wrist at its natural stop, then close any
-      // remaining palm gap before the rigid snap at peak extension.
-      const wrist=4*skeleton.index('rightWrist')
-      for(let i=0;i<2;i++){
-        q.fromArray(forwardKinematics(over,scratch).rotations,wrist)
-        rightHand.solve(over,{position:p.toArray(),rotation:q.toArray()},
-          {position:[0,0,0],rotation:[0,0,0,1],palm},{limits:true})
-      }
+      rightHand.contact(over,{position:p.toArray(),rotation:q.toArray(),offset:palm},
+        {pole:front?[-1.5,1.2,-.65]:[-.3,.1,-.65],limits:true})
       layer(pose,over,{weight,mask:armMask},pose)
     }
   }
@@ -483,7 +432,9 @@ export function createCombat(pose:Pose,{required,idleTake}:Library,pickupTable?:
     pendingShot=false
     draw=aimPitch=upperWeight=guardBlend=shoulder=offset=0;aimYaw=heading;recoil=Infinity
     wristPitchLag=wristYawLag=lastPelY=lastChestY=breathTime=0;carryInit=false
-    upperBlend.reset()
+    mixer.reset('equipment')
+    leftHand.reset()
+    rightHand.reset()
   }
   return {
     reset,command,compose,

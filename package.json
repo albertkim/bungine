@@ -25,18 +25,20 @@
     "./animation/warping": "./runtime/animation/src/warping.ts",
     "./animation/interactions": "./runtime/animation/src/interactions.ts",
     "./animation/diagnostics": "./runtime/animation/src/diagnostics.ts",
-    "./animation/three": "./runtime/animation/src/three.ts"
+    "./animation/three": "./runtime/animation/src/three.ts",
+    "./character": "./runtime/character/src/index.ts"
   },
   "files": [
     "runtime/renderer/src",
     "data.js",
     "baker.js",
     "pipeline/lightmap-baker/src",
-    "runtime/animation/src"
+    "runtime/animation/src",
+    "runtime/character/src"
   ],
   "scripts": {
     "dev": "vite --open /examples/",
-    "check": "tsc --noEmit && tsc -p pipeline/lightmap-baker && tsc -p runtime/animation --noEmit && tsc -p pipeline/motion-database && tsc -p pipeline/animation-clips",
+    "check": "tsc --noEmit && tsc -p pipeline/lightmap-baker && tsc -p runtime/animation --noEmit && tsc -p runtime/character --noEmit && tsc -p pipeline/motion-database && tsc -p pipeline/animation-clips",
     "build": "npm run check && npm run prepare && vite build",
     "preview": "vite preview --open /examples/",
     "cook:motion": "node examples/locomotion/tools/cook.ts",

@@ -66,8 +66,6 @@ export function createPosture(skeleton:Skeleton){
   const restPelvisY=skeleton.rest.translations[3*pelvis+1]
   const spine=skeleton.index('spine'),chest=skeleton.index('chest')
   const neck=skeleton.index('neck'),head=skeleton.index('head')
-  const neckLimits={bones:[neck],soft:false,scratch:new Float32Array(12)}
-  const headLimits={bones:[head],soft:false,scratch:new Float32Array(12)}
   const arms=(['left','right'] as const).map((side,i)=>({
     sign:i===0?1:-1,
     clavicle:skeleton.index(side+'Clavicle'),
@@ -88,7 +86,7 @@ export function createPosture(skeleton:Skeleton){
       toDx:0,toDz:0,toYaw:0,toW:0,stepDist:0}
   })
   const q=new Quaternion(),q2=new Quaternion(),e=new Euler(),v=new Vector3(),hipPos=new Vector3(),poleDir=new Vector3()
-  const qParent=new Quaternion(),qInv=new Quaternion(),qWorldYaw=new Quaternion(),qGoal=new Quaternion(),qCurW=new Quaternion(),qTargetW=new Quaternion()
+  const qParent=new Quaternion(),qInv=new Quaternion(),qWorldYaw=new Quaternion()
   let activeKey:PostureKey='unarmed'
   let recoverySpeed=defaultRecoverySpeed
   let femininity=0,femLoad=0,femLoadVel=0,femStride=0,femStrideVel=0,femMoveW=0,femIdleW=0,femPelvisRoll=0,femPelvisYaw=0
@@ -146,18 +144,6 @@ export function createPosture(skeleton:Skeleton){
     qParent.fromArray(world.rotations,4*parent)
     qInv.copy(qParent).invert().multiply(qWorldYaw).multiply(qParent)
     premulLocal(pose,bone,qInv)
-  }
-  /** Slerp a bone's model-space orientation toward a roll-free target orientation. */
-  function alignWorld(pose:Pose,bone:number,goal:Quaternion,weight:number){
-    const w=MathUtils.clamp(weight,0,1)
-    if(w<=1e-4)return
-    forwardKinematics(pose,world)
-    qCurW.fromArray(world.rotations,4*bone)
-    qTargetW.copy(qCurW).slerp(goal,w)
-    const parent=pose.skeleton.parents[bone]
-    if(parent<0){qTargetW.toArray(pose.rotations,4*bone);return}
-    qParent.fromArray(world.rotations,4*parent).invert()
-    qParent.multiply(qTargetW).toArray(pose.rotations,4*bone)
   }
 
   /** Trigger explicit vertical landing absorption from a known touchdown speed (m/s). */
@@ -482,10 +468,10 @@ export function createPosture(skeleton:Skeleton){
   }
 
   /** Step 2 (after combat): apply speed-driven athletic carriage, asymmetric impact & state-shift
-   * upper-body recovery lag, anticipatory turn look & bank, shoulder twist, and horizon gaze. */
+   * upper-body recovery lag, anticipatory turn look & bank, shoulder twist, and crouch/profile head pitch. */
   function applyUpper(
     pose:Pose,weapon:PostureKey,speed:number,active:boolean,aiming:boolean,
-    seconds=0,turnRate=0,goalSpeed=speed,turnError=0,crouch=false,grade=0,recoverActive=active
+    seconds=0,turnRate=0,goalSpeed=speed,turnError=0,crouch=false,recoverActive=active
   ){
     const kDyn=seconds?1-Math.exp(-8*seconds):1
 
@@ -624,29 +610,21 @@ export function createPosture(skeleton:Skeleton){
       }
     }
 
-    // Clamp torso/limb limits BEFORE solving neck/head so chest clamping never shifts the solved gaze.
-    applyJointLimits(pose,limits)
-
-    // Universal horizon gaze & roll stabilizer: runs across ALL stances and actions (including
-    // katana slashes, jumps, vaults, and clambers). Always keeps the head level (zero roll) and
-    // facing forward, pitching forward-to-down naturally depending on the active action or slope.
-    if(!aiming){
-      forwardKinematics(pose,world)
-      q.fromArray(world.rotations,4*head)
-      e.setFromQuaternion(q,'YXZ')
-      const actionPitch=MathUtils.clamp(e.x,0,28*degree)
-      const slopePitch=MathUtils.clamp(-grade*.45,-.22,.22)
-      const crouchHeadPitch=13*degree*crouchW
-      const locoPitch=MathUtils.clamp(slopePitch+cur.headPitchDeg*degree+crouchHeadPitch,-.5,.58)
-      const gazePitch=MathUtils.lerp(actionPitch,locoPitch,postImpactWeight)
-      const yawGaze=active?lookYaw:0
-      e.set(gazePitch,yawGaze,0,'YXZ')
-      qGoal.setFromEuler(e)
-      alignWorld(pose,neck,qGoal,crouchW>.1?.68:.52)
-      applyJointLimits(pose,neckLimits)
-      alignWorld(pose,head,qGoal,.96)
-      applyJointLimits(pose,headLimits)
+    // Apply clean local neck/head pitch (profile headPitch + crouch downward angle) and turn look
+    // without horizon-locking or tilting the head upward on stairs/slopes.
+    if(active&&!aiming){
+      const headPitch=(cur.headPitchDeg*carriageW+13*crouchW)*degree
+      if(Math.abs(headPitch)>.001){
+        q2.setFromAxisAngle(pitchAxis,headPitch*.45);mulLocal(pose,neck,q2)
+        q2.setFromAxisAngle(pitchAxis,headPitch*.55);mulLocal(pose,head,q2)
+      }
+      const headYaw=lookYaw*.70
+      if(Math.abs(headYaw)>.001){
+        applyWorldYaw(pose,neck,headYaw*.45)
+        applyWorldYaw(pose,head,headYaw*.55)
+      }
     }
+    applyJointLimits(pose,limits)
   }
 
   function reset(){

@@ -1,12 +1,11 @@
 import {MathUtils} from 'three'
-import {blend as blendPose,boneMask,copyPose,createInertializer,createPose,layer} from '@bungine/renderer/animation'
+import {blend as blendPose,boneMask,copyPose,createPose,createPoseMixer,createPosePipeline} from '@bungine/renderer/animation'
 import {applyJointLimits} from '@bungine/renderer/animation/limits'
+import {createGroundingStage,createMotor,type GroundingFrame,type WorldQuery} from '@bungine/renderer/character'
 import type {Weapon} from './props.ts'
 import type {createRig} from './rig.ts'
 import {createCombat,type PickupTable} from './combat.ts'
-import {createGrounding} from './grounding.ts'
-import {horizons,type Library,type SpeedTier,type Stance} from './library.ts'
-import {createMotor,type WorldQuery} from './motor.ts'
+import {horizons,type Library,type SpeedTier,type Stance,type Take} from './library.ts'
 import {createPosture} from './posture.ts'
 import {createCrossing,probeLedge,type Obstacle} from './traversal.ts'
 
@@ -14,6 +13,21 @@ export type Gait='walk'|'run'|'sprint'
 export type MoveInput={x:number,z:number,gait:Gait,facingYaw?:number,jump?:boolean,
   aim?:boolean,pitch?:number,equip?:Weapon|'unarmed',interact?:boolean,fire?:boolean,crouch?:boolean}
 type MoveState='idle'|'start'|'move'|'curve'|'cut'|'shift'|'stop'|'slope'|'transition'
+
+type LocomotionFrame=GroundingFrame & {
+  take:Take
+  tick:number
+  speed:number
+  goalSpeed:number
+  turnRate:number
+  turnError:number
+  vy:number
+  crouched:boolean
+  stanceActive:boolean
+  postTouchdown:boolean
+  turning:boolean
+  hasObstacle:boolean
+}
 
 const dt=1/60,tail=horizons[horizons.length-1]+dt
 const wrap=(a:number)=>Math.atan2(Math.sin(a),Math.cos(a))
@@ -24,10 +38,17 @@ const tierOrder:Record<SpeedTier,number>={idle:0,walk:1,jog:2,run:3,fast:4,any:2
 export function createController(rig:ReturnType<typeof createRig>,library:Library,world:WorldQuery,pickupTable?:PickupTable){
   const {skeleton}=rig,{required,db,idleTake,maxHubSpeed,tierOf,transitionTier,aimTier:aimTierOf}=library
   const pose=createPose(skeleton),lower=createPose(skeleton),previous=createPose(skeleton),target=createPose(skeleton)
-  const upperPose=createPose(skeleton),upperMask=boneMask(skeleton,{spine:1})
-  const motor=createMotor(world)
-  const ground=createGrounding(rig,world),blend=createInertializer(skeleton),upperBlend=createInertializer(skeleton)
-  const combat=createCombat(pose,library,pickupTable),crossing=createCrossing(pose,world),posture=createPosture(skeleton)
+  const basePose=createPose(skeleton),upperMask=boneMask(skeleton,{spine:1})
+  const motor=createMotor(world,{horizons})
+  const mixer=createPoseMixer(skeleton,{
+    locomotion:{transition:'inertial',duration:.18},
+    torso:{mask:upperMask,transition:'inertial',duration:.28},
+    equipment:{mask:upperMask,transition:'inertial',duration:.16},
+  })
+  const combat=createCombat(skeleton,library,mixer,pickupTable)
+  const crossing=createCrossing(pose,world)
+  const posture=createPosture(skeleton)
+  const groundingStage=createGroundingStage<LocomotionFrame>(rig,world)
   const slash=required('katanaSlash'),slashCancel=slash.events.cancel??38
   const slash2=required('katanaSlash2'),slash2Cancel=slash2.events.cancel??38
   const hipHeight=3*skeleton.index('pelvis')+1
@@ -35,6 +56,50 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
   let take=idleTake,tick=0,playRate=1,strideCompress=1
   let responsiveness=.5,groundingWeight=1,untilSearch=0,sinceCut=1
   let lastGoal=0,lastTravel=0,lastAim=false,brakeEnd=0,comboQueued=false,comboTimer=0
+
+  // Composable pose pipeline with explicit stage ownership:
+  // 1. posture-lower: stance/hip offsets & recovery drop
+  // 2. equipment (masked to spine+): weapon carry, guard, aim, recoil, hand grips
+  // 3. posture-upper (masked to spine+): athletic carriage, crouch slouch, turn bank & look
+  // 4. limits: anatomical joint limits before foot grounding
+  // 5. grounding: pelvis drop, foot contact locks, leg IK, toe roll
+  // 6. traversal-hands: vault/clamber hand anchors against the settled torso & pelvis
+  const pipeline=createPosePipeline<LocomotionFrame>(skeleton,[
+    {
+      name:'posture-lower',
+      apply(p,f){
+        posture.applyLower(p,f.dt,combat.weapon,f.speed,f.crouched,f.stanceActive,combat.aiming,
+          f.goalSpeed,f.stanceActive||f.postTouchdown,f.turning)
+      },
+      reset(){posture.reset()}
+    },
+    {
+      name:'equipment',
+      mask:upperMask,
+      apply(p,f){combat.compose(p,f.dt,f.take,f.x,f.y,f.z,f.yaw,f.speed)}
+    },
+    {
+      name:'posture-upper',
+      mask:upperMask,
+      apply(p,f){
+        posture.applyUpper(p,combat.weapon,f.speed,f.stanceActive,combat.aiming,f.dt,
+          f.turnRate,f.goalSpeed,f.turnError,f.crouched,f.stanceActive||f.postTouchdown)
+      }
+    },
+    {
+      name:'limits',
+      apply(p){applyJointLimits(p,limits)}
+    },
+    groundingStage,
+    {
+      name:'traversal-hands',
+      enabled:f=>f.hasObstacle,
+      apply(p,f){
+        obstacle?.support(f.tick,f.x,f.y,f.z,f.yaw,f.vy,p)
+        applyJointLimits(p,limits)
+      }
+    }
+  ])
 
   function sample(){
     return take.bound.sample(tick*dt,target,{loop:take.loop,inPlace:'root'})
@@ -52,21 +117,23 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
       blendPose(target,impactPose,impact,target)
     }
     copyPose(lower,previous)
-    blend.update(target,seconds,lower)
+    mixer.sample('locomotion',target,seconds,lower)
     lower.curves.set(target.curves)
-    upperBlend.update(target,seconds,upperPose)
-    copyPose(lower,pose)
-    layer(pose,upperPose,{mask:upperMask},pose)
+    copyPose(lower,basePose)
+    mixer.apply('torso',basePose,target,seconds,{curves:false})
     const isSlash=take===slash||take===slash2
     const stanceActive=!!take.stance&&!isSlash
     const crouched=take.stance==='crouch'
     const postTouchdown=!inFlight&&(!obstacle||(obstacle.vault&&tick>=obstacle.touchdownFrame))&&!isSlash
     const turning=take.role==='cut'||Math.abs(motor.turnRate)>3.5
-    posture.applyLower(pose,seconds,combat.weapon,motor.speed,crouched,stanceActive,combat.aiming,motor.goalSpeed,stanceActive||postTouchdown,turning)
-    combat.compose(seconds,take,motor.x,motor.y,motor.z,motor.yaw,motor.speed)
-    posture.applyUpper(pose,combat.weapon,motor.speed,stanceActive,combat.aiming,seconds,motor.turnRate,motor.goalSpeed,motor.turnError,crouched,grade,stanceActive||postTouchdown)
-    applyJointLimits(pose,limits)
-    ground.update(pose,motor.x,motor.y,motor.z,motor.yaw,seconds,groundingWeight,motor.vx,motor.vz,grade,!!take.stance,take.clipGrade,strideCompress,posture.feminineMove)
+    pipeline.run(basePose,{
+      take,tick,x:motor.x,y:motor.y,z:motor.z,yaw:motor.yaw,dt:seconds,
+      groundingWeight,vx:motor.vx,vz:motor.vz,vy:motor.vy,grade,
+      matched:!!take.stance,clipGrade:take.clipGrade,strideCompress,
+      narrowPole:posture.feminineMove,speed:motor.speed,goalSpeed:motor.goalSpeed,
+      turnRate:motor.turnRate,turnError:motor.turnError,crouched,stanceActive,
+      postTouchdown,turning,hasObstacle:!!obstacle
+    },pose)
   }
 
   function reset(startX=0,startZ=0,heading=0){
@@ -79,10 +146,8 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     lastAim=inFlight=comboQueued=false;comboTimer=0
     obstacle=undefined
     combat.reset(heading)
-    posture.reset()
-    ground.reset()
-    blend.reset()
-    upperBlend.reset()
+    pipeline.reset()
+    mixer.reset()
     update(0)
     copyPose(lower,previous)
   }
@@ -289,8 +354,8 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     // consistent global upward hip + spine uncoil is handled by posture.ts's slew-rate limiter.
     const upperDur=fromSlash?.22:combat.aiming?.20:fromTraversal?MathUtils.clamp(.32*recScale,.22,.44):
       state==='transition'||take.role==='transition'||state==='cut'?MathUtils.clamp(.24*recScale,.18,.34):MathUtils.clamp(.28*recScale,.20,.38)
-    blend.transition(entry,lowerDur)
-    upperBlend.transition(entry,upperDur)
+    mixer.transition('locomotion',entry,{duration:lowerDur})
+    mixer.transition('torso',entry,{duration:upperDur})
   }
 
   function move(input:MoveInput,strength:number){
@@ -373,8 +438,8 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     motor.vy=0;impact=0
     const entry=sample()
     const dur=airCatch?.09:fall?.16:MathUtils.lerp(.14,.07,responsiveness)
-    blend.transition(entry,dur)
-    upperBlend.transition(entry,dur)
+    mixer.transition('locomotion',entry,{duration:dur})
+    mixer.transition('torso',entry,{duration:dur})
   }
   function advance(strength:number,input?:MoveInput){
     const oldX=motor.x,oldZ=motor.z,oldY=motor.y
@@ -446,8 +511,8 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
           const hTouch=hEv.touchdown??58
           tick=Math.max(hEv.airStart??18,hTouch-remain/dt)
           const entry=sample()
-          blend.transition(entry,.24)
-          upperBlend.transition(entry,.24)
+          mixer.transition('locomotion',entry,{duration:.24})
+          mixer.transition('torso',entry,{duration:.24})
         }
       }else if(air.fellOff){
         motor.override(nx,ny,nz,motor.yaw,(nx-oldX)/dt,0,(nz-oldZ)/dt)
@@ -461,8 +526,6 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     }
     groundingWeight+=clamp(support-groundingWeight,obstacle?.vault?.09:.22)
     update(dt)
-    obstacle?.support(tick,motor.x,motor.y,motor.z,motor.yaw,motor.vy)
-    applyJointLimits(pose,limits)
   }
   function done(input:MoveInput){
     if(inFlight)return false
@@ -504,8 +567,8 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
       take=take===slash?slash2:slash
       tick=0;comboQueued=false;comboTimer=0
       const entry=sample()
-      blend.transition(entry,.09)
-      upperBlend.transition(entry,.09)
+      mixer.transition('locomotion',entry,{duration:.09})
+      mixer.transition('torso',entry,{duration:.09})
     }else if(!slashActive&&input.fire&&combat.weapon==='katana'&&!combat.busy){
       // Generous late-click combo window: clicking late during Hit 1 recovery or within
       // ~0.42 s after Hit 1 finishes still leads straight into the Meridian Hit 2 swipe.
@@ -513,8 +576,8 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
       take=leadSwipe?slash2:slash
       tick=0;comboQueued=false;comboTimer=0
       const entry=sample()
-      blend.transition(entry,.09)
-      upperBlend.transition(entry,.09)
+      mixer.transition('locomotion',entry,{duration:.09})
+      mixer.transition('torso',entry,{duration:.09})
     }
     const nowSlash=take===slash||take===slash2
     const nowCancel=take===slash2?slash2Cancel:slashCancel
@@ -540,7 +603,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
   }
   reset()
   return {
-    step,reset,pose,posture,motor,
+    step,reset,pose,posture,motor,pipeline,mixer,
     get weapon(){return combat.weapon},get aiming(){return combat.aiming},
     get aimYaw(){return combat.aimYaw},get pitch(){return combat.pitch},
     get flash(){return combat.flash},get action(){return combat.action},
