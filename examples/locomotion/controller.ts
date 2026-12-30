@@ -28,12 +28,13 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
   const motor=createMotor(world)
   const ground=createGrounding(rig,world),blend=createInertializer(skeleton),upperBlend=createInertializer(skeleton)
   const combat=createCombat(pose,library,pickupTable),crossing=createCrossing(pose,world),posture=createPosture(skeleton)
-  const slash=required('katanaSlash'),slashEnd=slash.events.cancel??29
+  const slash=required('katanaSlash'),slashCancel=slash.events.cancel??38
+  const slash2=required('katanaSlash2'),slash2Cancel=slash2.events.cancel??38
   const hipHeight=3*skeleton.index('pelvis')+1
   const limits={soft:false,scratch:new Float32Array(12)}
   let take=idleTake,tick=0,playRate=1,strideCompress=1
   let responsiveness=.5,groundingWeight=1,untilSearch=0,sinceCut=1
-  let lastGoal=0,lastTravel=0,lastAim=false,brakeEnd=0
+  let lastGoal=0,lastTravel=0,lastAim=false,brakeEnd=0,comboQueued=false,comboTimer=0
 
   function sample(){
     return take.bound.sample(tick*dt,target,{loop:take.loop,inPlace:'root'})
@@ -56,9 +57,10 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     upperBlend.update(target,seconds,upperPose)
     copyPose(lower,pose)
     layer(pose,upperPose,{mask:upperMask},pose)
-    const stanceActive=!!take.stance&&take!==slash
+    const isSlash=take===slash||take===slash2
+    const stanceActive=!!take.stance&&!isSlash
     const crouched=take.stance==='crouch'
-    const postTouchdown=!inFlight&&(!obstacle||(obstacle.vault&&tick>=obstacle.touchdownFrame))&&take!==slash
+    const postTouchdown=!inFlight&&(!obstacle||(obstacle.vault&&tick>=obstacle.touchdownFrame))&&!isSlash
     const turning=take.role==='cut'||Math.abs(motor.turnRate)>3.5
     posture.applyLower(pose,seconds,combat.weapon,motor.speed,crouched,stanceActive,combat.aiming,motor.goalSpeed,stanceActive||postTouchdown,turning)
     combat.compose(seconds,take,motor.x,motor.y,motor.z,motor.yaw,motor.speed)
@@ -74,7 +76,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     playRate=1;strideCompress=1;sinceCut=1
     lastTravel=heading
     groundingWeight=1
-    lastAim=inFlight=false
+    lastAim=inFlight=comboQueued=false;comboTimer=0
     obstacle=undefined
     combat.reset(heading)
     posture.reset()
@@ -123,8 +125,9 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     const goalTier=tierOf(goal)
     const freeStanding=stance==='standing'&&!combat.aiming
     const changingHeight=changed&&!!take.stance&&(take.stance==='crouch'||stance==='crouch')
-    const braking=!goal&&motor.speed>.22
-    const launch=goal>.25&&motor.speed<.25
+    const braking=!goal&&motor.speed>.85
+    const fromRest=take.role==='idle'||(take.role==='stop'&&motor.speed<.75)
+    const launch=goal>.25&&(fromRest||motor.speed<.45)
     const onSlope=freeStanding&&goal>.3&&goal<motor.config.sprintSpeed*.85&&Math.abs(endRise)>.045
 
     let state:MoveState='move'
@@ -132,9 +135,9 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     else if(braking&&freeStanding&&!changed&&take.role!=='transition')state='stop'
     else if(!goal&&stance!=='backpedal')state='idle'
     else if(onSlope)state='slope'
-    else if(freeStanding&&goal>.3&&((reversal&&motor.speed>1.25)||(motor.speed>1.1&&Math.abs(angle)>=(take.role==='arc'?1.65:1.30))))state='cut'
-    else if(freeStanding&&goal>.3&&(Math.abs(angle)>.30||(Math.abs(motor.turnRate)>.42&&(take.role!=='cut'||Math.abs(angle)>.25))))state='curve'
     else if(launch&&freeStanding)state='start'
+    else if(freeStanding&&goal>.3&&take.role!=='start'&&take.role!=='idle'&&sinceCut>.25&&((reversal&&motor.speed>2.2)||(motor.speed>2.1&&Math.abs(angle)>=(take.role==='arc'?1.65:1.30))))state='cut'
+    else if(freeStanding&&goal>.3&&(Math.abs(angle)>.30||(Math.abs(motor.turnRate)>.42&&(take.role!=='cut'||Math.abs(angle)>.25))))state='curve'
     else if(freeStanding&&!take.loop&&Math.abs(goal-motor.speed)>.65&&tierOf(motor.speed)!==goalTier)state='shift'
 
     const turnSign=Math.abs(angle)>.08?Math.sign(angle):Math.sign(motor.turnRate)
@@ -456,7 +459,7 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
       motor.override(nx,ny,nz,motor.yaw,(nx-oldX)/dt,nvy,(nz-oldZ)/dt)
       support=tick<=launch?1-MathUtils.smoothstep(tick,launch-5,launch):MathUtils.smoothstep(tick,touchdown-6,touchdown)
     }
-    groundingWeight+=clamp(support-groundingWeight,.22)
+    groundingWeight+=clamp(support-groundingWeight,obstacle?.vault?.09:.22)
     update(dt)
     obstacle?.support(tick,motor.x,motor.y,motor.z,motor.yaw,motor.vy)
     applyJointLimits(pose,limits)
@@ -477,9 +480,17 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
   function step(input:MoveInput){
     const strength=Math.min(1,Math.hypot(input.x,input.z))
     const traversing=take.family==='traversal'&&!done(input)
-    const slashing=take===slash&&tick<slashEnd
+    const isSlash=take===slash||take===slash2
+    const curCancel=take===slash2?slash2Cancel:slashCancel
+    const slashActive=isSlash&&tick<(input.x||input.z||input.jump||input.aim?curCancel:take.ticks)
+    if(!isSlash&&comboTimer>0)comboTimer=Math.max(0,comboTimer-dt)
+    if(input.jump||input.aim||combat.weapon!=='katana')comboTimer=0
+    if(isSlash&&input.fire&&tick>=14)comboQueued=true
+    const canChain=isSlash&&comboQueued&&tick>=(take===slash?28:curCancel)
+    const slashing=slashActive&&!canChain
     combat.command(input,!slashing&&!traversing)
     if(!traversing&&!slashing&&input.jump&&!combat.busy){
+      comboQueued=false;comboTimer=0
       const dirX=strength>.1?input.x:Math.sin(motor.yaw),dirZ=strength>.1?input.z:Math.cos(motor.yaw)
       begin(probeLedge(world,motor.x,motor.y,motor.z,motor.yaw,motor.speed,dirX,dirZ,false),false)
     }
@@ -489,20 +500,30 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
     }
     obstacle=undefined
     motor.vy=0;impact=0
-    if(!slashing&&input.fire&&combat.weapon==='katana'&&!combat.busy){
-      blend.update(pose,0)
-      upperBlend.update(pose,0)
-      take=slash
-      tick=0
+    if(canChain&&combat.weapon==='katana'&&!combat.busy){
+      take=take===slash?slash2:slash
+      tick=0;comboQueued=false;comboTimer=0
       const entry=sample()
-      blend.transition(entry,.11)
-      upperBlend.transition(entry,.11)
+      blend.transition(entry,.09)
+      upperBlend.transition(entry,.09)
+    }else if(!slashActive&&input.fire&&combat.weapon==='katana'&&!combat.busy){
+      // Generous late-click combo window: clicking late during Hit 1 recovery or within
+      // ~0.42 s after Hit 1 finishes still leads straight into the Meridian Hit 2 swipe.
+      const leadSwipe=take===slash||comboTimer>0
+      take=leadSwipe?slash2:slash
+      tick=0;comboQueued=false;comboTimer=0
+      const entry=sample()
+      blend.transition(entry,.09)
+      upperBlend.transition(entry,.09)
     }
-    if(take===slash&&tick<slashEnd){
+    const nowSlash=take===slash||take===slash2
+    const nowCancel=take===slash2?slash2Cancel:slashCancel
+    if(nowSlash&&tick<(input.x||input.z||input.jump||input.aim?nowCancel:take.ticks)){
       const [,,distance]=take.bound.rootMotion('root',tick*dt,(tick+1)*dt).translation
       const svx=Math.sin(motor.yaw)*distance/dt,svz=Math.cos(motor.yaw)*distance/dt
       const hit=motor.resolveGround(motor.x+svx*dt,motor.z+svz*dt,input.x,input.z,false)
       if(motor.y-hit.floor>.09){
+        comboQueued=false;comboTimer=0
         begin(null,true)
         advance(strength)
         return
@@ -513,6 +534,8 @@ export function createController(rig:ReturnType<typeof createRig>,library:Librar
       update(dt,0)
       return
     }
+    if(take===slash)comboTimer=.42
+    comboQueued=false
     move(input,strength)
   }
   reset()

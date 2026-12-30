@@ -1,5 +1,5 @@
 import {Euler,MathUtils,Quaternion,Vector3} from 'three'
-import {createPose,forwardKinematics,lookAt,type Pose,type Skeleton,type Vec3} from '@bungine/renderer/animation'
+import {createPose,forwardKinematics,type Pose,type Skeleton} from '@bungine/renderer/animation'
 import {createLimbSolver,transportPole} from '@bungine/renderer/animation/ik'
 import {applyJointLimits} from '@bungine/renderer/animation/limits'
 import type {Weapon} from './props.ts'
@@ -44,8 +44,8 @@ export const defaultPostures:Record<PostureKey,PostureProfile>={
     torsoLeanDeg:4,runLeanDeg:16,shoulderTwistDeg:10,headPitchDeg:2,runStanceHold:.35,inertiaScale:.85,speedScale:.96
   },
   katana:{
-    hipBladeDeg:46,footStagger:.42,stanceWidth:.12,hipDrop:.11,
-    torsoLeanDeg:10,runLeanDeg:18,shoulderTwistDeg:22,headPitchDeg:4,runStanceHold:.80,inertiaScale:1.1,speedScale:1
+    hipBladeDeg:14,footStagger:.18,stanceWidth:.05,hipDrop:.035,
+    torsoLeanDeg:3,runLeanDeg:21,shoulderTwistDeg:5,headPitchDeg:2,runStanceHold:.10,inertiaScale:1.15,speedScale:1.02
   },
 }
 
@@ -66,6 +66,8 @@ export function createPosture(skeleton:Skeleton){
   const restPelvisY=skeleton.rest.translations[3*pelvis+1]
   const spine=skeleton.index('spine'),chest=skeleton.index('chest')
   const neck=skeleton.index('neck'),head=skeleton.index('head')
+  const neckLimits={bones:[neck],soft:false,scratch:new Float32Array(12)}
+  const headLimits={bones:[head],soft:false,scratch:new Float32Array(12)}
   const arms=(['left','right'] as const).map((side,i)=>({
     sign:i===0?1:-1,
     clavicle:skeleton.index(side+'Clavicle'),
@@ -85,11 +87,12 @@ export function createPosture(skeleton:Skeleton){
       fromDx:0,fromDz:0,fromYaw:0,fromW:0,
       toDx:0,toDz:0,toYaw:0,toW:0,stepDist:0}
   })
-  const q=new Quaternion(),q2=new Quaternion(),e=new Euler(),v=new Vector3(),hipPos=new Vector3(),headPos=new Vector3(),poleDir=new Vector3()
+  const q=new Quaternion(),q2=new Quaternion(),e=new Euler(),v=new Vector3(),hipPos=new Vector3(),poleDir=new Vector3()
+  const qParent=new Quaternion(),qInv=new Quaternion(),qWorldYaw=new Quaternion(),qGoal=new Quaternion(),qCurW=new Quaternion(),qTargetW=new Quaternion()
   let activeKey:PostureKey='unarmed'
   let recoverySpeed=defaultRecoverySpeed
   let femininity=0,femLoad=0,femLoadVel=0,femStride=0,femStrideVel=0,femMoveW=0,femIdleW=0,femPelvisRoll=0,femPelvisYaw=0
-  let stanceW=0,carriageW=0,bankRoll=0,lookYaw=0,lagSpeed=0,momentum=0,athleticLean=0
+  let stanceW=0,carriageW=0,guardCoilW=0,crouchW=0,bankRoll=0,lookYaw=0,lagSpeed=0,momentum=0,athleticLean=0
   let smoothPitch=0,heldPitch=0,pitchTarget=0,pitchRiseVel=0
   let smoothPelvisDrop=0,heldPelvisDrop=0,dropTarget=0,dropRiseVel=0,lastSampleDrop=0
   let pendingPitchHit=0
@@ -133,6 +136,28 @@ export function createPosture(skeleton:Skeleton){
   }
   function premulLocal(pose:Pose,bone:number,rot:Quaternion){
     q.fromArray(pose.rotations,4*bone).premultiply(rot).toArray(pose.rotations,4*bone)
+  }
+  /** Rotate a bone around model vertical +Y so twisting a forward-pitched spine/chest never induces sideways roll. */
+  function applyWorldYaw(pose:Pose,bone:number,angle:number){
+    const parent=pose.skeleton.parents[bone]
+    qWorldYaw.setFromAxisAngle(up,angle)
+    if(parent<0){premulLocal(pose,bone,qWorldYaw);return}
+    forwardKinematics(pose,world)
+    qParent.fromArray(world.rotations,4*parent)
+    qInv.copy(qParent).invert().multiply(qWorldYaw).multiply(qParent)
+    premulLocal(pose,bone,qInv)
+  }
+  /** Slerp a bone's model-space orientation toward a roll-free target orientation. */
+  function alignWorld(pose:Pose,bone:number,goal:Quaternion,weight:number){
+    const w=MathUtils.clamp(weight,0,1)
+    if(w<=1e-4)return
+    forwardKinematics(pose,world)
+    qCurW.fromArray(world.rotations,4*bone)
+    qTargetW.copy(qCurW).slerp(goal,w)
+    const parent=pose.skeleton.parents[bone]
+    if(parent<0){qTargetW.toArray(pose.rotations,4*bone);return}
+    qParent.fromArray(world.rotations,4*parent).invert()
+    qParent.multiply(qTargetW).toArray(pose.rotations,4*bone)
   }
 
   /** Trigger explicit vertical landing absorption from a known touchdown speed (m/s). */
@@ -212,12 +237,18 @@ export function createPosture(skeleton:Skeleton){
 
     // Target per-foot stance offsets come directly from the active weapon profile so a
     // stationary equip/swap steps straight to the true landing spot in one clean step.
+    // Katana Guard drops into a wider, lower Sekiro defensive coil; crouch drops deeper & lower.
+    const wantGuardCoil=active&&!crouch&&weapon==='katana'&&aiming?1:0
+    guardCoilW+=(wantGuardCoil-guardCoilW)*(seconds?1-Math.exp(-8*seconds):1)
+    const wantCrouch=active&&crouch?1:0
+    crouchW+=(wantCrouch-crouchW)*(seconds?1-Math.exp(-10*seconds):1)
     const wantFoot=(i:number)=>{
       const lead=i===0,sign=lead?1:-1
       const footBlade=aiming?0:-tgt.hipBladeDeg*degree*wantStance
+      const wExtra=.08*guardCoilW,sExtra=.10*guardCoilW
       return {
-        dx:sign*(tgt.stanceWidth*.5)*wantStance,
-        dz:(lead?tgt.footStagger*.48:-tgt.footStagger*.58)*wantStance,
+        dx:sign*((tgt.stanceWidth+wExtra)*.5)*wantStance,
+        dz:(lead?(tgt.footStagger+sExtra)*.48:-(tgt.footStagger+sExtra)*.58)*wantStance,
         yaw:(lead?footBlade*.22:footBlade*.82),
         w:wantStance,
       }
@@ -242,12 +273,14 @@ export function createPosture(skeleton:Skeleton){
           leg.yaw=MathUtils.lerp(leg.fromYaw,leg.toYaw,travel)
           leg.w=MathUtils.lerp(leg.fromW,leg.toW,travel)
         }
-      }else if(!planted){
-        // Foot is naturally airborne in a stride or final braking swing: carry directly into stance.
-        leg.dx+=(w.dx-leg.dx)*kAir
-        leg.dz+=(w.dz-leg.dz)*kAir
-        leg.yaw+=(w.yaw-leg.yaw)*kAir
-        leg.w+=(w.w-leg.w)*kAir
+      }else if(!planted||!active||goalSpeed>.25){
+        // Foot is airborne, an action owns footwork, or player is starting to move:
+        // carry stance offsets smoothly to target without riveting a planted foot on A/D starts.
+        const kFade=!active?(seconds?1-Math.exp(-16*seconds):1):goalSpeed>.25?(seconds?1-Math.exp(-10*seconds):1):kAir
+        leg.dx+=(w.dx-leg.dx)*kFade
+        leg.dz+=(w.dz-leg.dz)*kFade
+        leg.yaw+=(w.yaw-leg.yaw)*kFade
+        leg.w+=(w.w-leg.w)*kFade
       }else{
         const err=Math.hypot(w.dx-leg.dx,w.dz-leg.dz)
         if(err<.018&&Math.abs(w.yaw-leg.yaw)<.12){
@@ -295,13 +328,14 @@ export function createPosture(skeleton:Skeleton){
 
     const anyStanceOffset=legs.some(l=>l.step>0||Math.abs(l.dx)>.002||Math.abs(l.dz)>.002||Math.abs(l.yaw)>.002)
     const anyFem=femMoveW>.003||femIdleW>.003||legs.some(l=>Math.abs(l.femDx)>.002||Math.abs(l.femSweep)>.002)
-    if(stanceW<.002&&!anyStanceOffset&&recoveryDrop<.002&&!anyFem){
+    if(stanceW<.002&&!anyStanceOffset&&recoveryDrop<.002&&!anyFem&&crouchW<.002){
       femPelvisRoll=femPelvisYaw=0
       return
     }
 
     const bladeRad=-cur.hipBladeDeg*degree*stanceW
-    const drop=cur.hipDrop*stanceW*(crouch?.2:1)+recoveryDrop
+    const crouchDrop=.085*crouchW
+    const drop=(cur.hipDrop+.095*guardCoilW)*stanceW*(crouch?.2:1)+recoveryDrop+crouchDrop
 
     // Snapshot base ankle & knee positions before shifting pelvis so planted feet stay locked
     // and knees flex strictly along each stride's natural bend plane.
@@ -505,113 +539,118 @@ export function createPosture(skeleton:Skeleton){
     // Apply consistent rate-limited uncoil across both post-touchdown traversal & locomotion frames.
     const recoverWeight=active||recoverActive?1:0
     const postImpactWeight=active?carriageW:recoverActive?1:0
-    if(recoverWeight<.002)return
+    if(recoverWeight>=.002){
+      const posRoom=MathUtils.clamp((46*degree-authoredChestPitch)/(14*degree),0,1)
+      const lagAllowance=!aiming&&!crouch?1:0
+      const basePitch=active?authoredChestPitch+athleticLean:authoredChestPitch
+      const pitchLag=Math.max(0,heldPitch-basePitch)
+      const recoveryPitch=MathUtils.clamp(pitchLag*lagAllowance,0,32*degree)*posRoom
+      const crouchSlouch=13*degree*crouchW
+      const leanRad=(active?(!aiming&&!crouch?cur.torsoLeanDeg*degree:0)+athleticLean:0)*postImpactWeight+
+        crouchSlouch+recoveryPitch*recoverWeight-(active&&!aiming&&!crouch?2.8*degree*(1-runFrac)*(femMoveW+femIdleW):0)
 
-    const posRoom=MathUtils.clamp((46*degree-authoredChestPitch)/(14*degree),0,1)
-    const lagAllowance=!aiming&&!crouch?1:0
-    const basePitch=active?authoredChestPitch+athleticLean:authoredChestPitch
-    const pitchLag=Math.max(0,heldPitch-basePitch)
-    const recoveryPitch=MathUtils.clamp(pitchLag*lagAllowance,0,32*degree)*posRoom
-    const leanRad=(active?(!aiming?cur.torsoLeanDeg*degree:0)+athleticLean:0)*postImpactWeight+
-      recoveryPitch*recoverWeight-(active&&!aiming&&!crouch?2.8*degree*(1-runFrac)*(femMoveW+femIdleW):0)
+      const hold=MathUtils.clamp(cur.runStanceHold,0,1)
+      const moveTwist=MathUtils.lerp(hold,1,stanceW)
+      // Combat aiming/guarding owns upper-body orientation and head aim; never twist on top of it.
+      const allowTwist=active&&!aiming
+      // Keep extraRunBlade strictly for standing running; crouch retains a modest ready shoulder angle.
+      const crouchTwist=crouch?.45:1
+      const extraRunBlade=!crouch?(1-stanceW)*hold*.45*cur.hipBladeDeg:0
+      const twistRad=allowTwist?-(cur.shoulderTwistDeg*moveTwist*crouchTwist+extraRunBlade)*degree*carriageW:0
+      const upperYaw=twistRad+(active&&!aiming?lookYaw*.30:0)-femPelvisYaw
 
-    const hold=MathUtils.clamp(cur.runStanceHold,0,1)
-    const moveTwist=MathUtils.lerp(hold,1,stanceW)
-    const allowTwist=active&&!(weapon==='carbine'&&aiming)
-    const extraRunBlade=(1-stanceW)*hold*.45*cur.hipBladeDeg
-    const twistRad=allowTwist?-(cur.shoulderTwistDeg*moveTwist+extraRunBlade)*degree*carriageW:0
-    const upperYaw=twistRad+(active&&!aiming?lookYaw*.30:0)-femPelvisYaw
+      if(Math.abs(leanRad)>.001){
+        q2.setFromAxisAngle(pitchAxis,leanRad*.42);mulLocal(pose,spine,q2)
+        q2.setFromAxisAngle(pitchAxis,leanRad*.58);mulLocal(pose,chest,q2)
+      }
+      // True lumbar S-curve counter-flexion: +Z pelvis roll already leans the spine back toward
+      // X=0 (cancelling the +X hip shift!), then chest counter-rolls -Z so the shoulders stay
+      // both centered over the walking line AND horizontally level while the hips sway underneath.
+      const spineRoll=(active?bankRoll*.45:0)+femPelvisRoll*.22
+      const chestRoll=(active?bankRoll*.55:0)-femPelvisRoll*1.18
+      if(Math.abs(spineRoll)>.001){
+        q2.setFromAxisAngle(rollAxis,spineRoll);mulLocal(pose,spine,q2)
+      }
+      if(Math.abs(chestRoll)>.001){
+        q2.setFromAxisAngle(rollAxis,chestRoll);mulLocal(pose,chest,q2)
+      }
+      if(Math.abs(upperYaw)>.001){
+        applyWorldYaw(pose,spine,upperYaw*.45)
+        applyWorldYaw(pose,chest,upperYaw*.55)
+      }
 
-    if(Math.abs(leanRad)>.001){
-      q2.setFromAxisAngle(pitchAxis,leanRad*.42);mulLocal(pose,spine,q2)
-      q2.setFromAxisAngle(pitchAxis,leanRad*.58);mulLocal(pose,chest,q2)
-    }
-    // True lumbar S-curve counter-flexion: +Z pelvis roll already leans the spine back toward
-    // X=0 (cancelling the +X hip shift!), then chest counter-rolls -Z so the shoulders stay
-    // both centered over the walking line AND horizontally level while the hips sway underneath.
-    const spineRoll=(active?bankRoll*.45:0)+femPelvisRoll*.22
-    const chestRoll=(active?bankRoll*.55:0)-femPelvisRoll*1.18
-    if(Math.abs(spineRoll)>.001){
-      q2.setFromAxisAngle(rollAxis,spineRoll);mulLocal(pose,spine,q2)
-    }
-    if(Math.abs(chestRoll)>.001){
-      q2.setFromAxisAngle(rollAxis,chestRoll);mulLocal(pose,chest,q2)
-    }
-    if(Math.abs(upperYaw)>.001){
-      q2.setFromAxisAngle(up,upperYaw*.45);mulLocal(pose,spine,q2)
-      q2.setFromAxisAngle(up,upperYaw*.55);mulLocal(pose,chest,q2)
-    }
-    if(active&&!aiming&&Math.abs(bankRoll)>.001){
-      q2.setFromAxisAngle(rollAxis,-bankRoll*.5);mulLocal(pose,neck,q2)
-    }
-
-    // Closer, softer unarmed shoulder & arm carriage decoupled from hip-sway speed taper:
-    // stays neutral/relaxed at idle so hands never clip the hips/thighs, then engages across
-    // walk, run, and sprint (walk forearms angle clear of hips; run/sprint front swings drive inward).
-    const femArm=active&&!aiming&&!crouch&&weapon==='unarmed'&&femininity>.001?femininity*carriageW:0
-    if(femArm>.003){
-      const moveArm=MathUtils.smoothstep(speed,.15,.85)
-      const walkSoft=1-runFrac*.80
-      // Full elbows-in + outward forearm poise at walk; gentler, clearer hip clearance at run;
-      // close to natural athletic arm drive at sprint.
-      const moveAdduct=MathUtils.lerp(11.5,MathUtils.lerp(3.5,2.5,sprintFrac),runFrac)
-      const adductDeg=MathUtils.lerp(.5,moveAdduct,moveArm)
-      const clavRetract=MathUtils.lerp(0,MathUtils.lerp(5.5,MathUtils.lerp(2.5,1.5,sprintFrac),runFrac),moveArm)
-      const clavDrop=MathUtils.lerp(1.5,MathUtils.lerp(3.5,MathUtils.lerp(1.5,1.0,sprintFrac),runFrac),moveArm)
-      const backDeg=6.0*moveArm*walkSoft
-      const elbowBendDeg=MathUtils.lerp(4.0,12.0,moveArm)*walkSoft
-      for(const arm of arms){
-        const s=arm.sign
-        // Measure each arm's live fore-aft swing phase from FK so run/sprint front swings
-        // gently angle the forearm inward while keeping clear daylight past the hips.
-        const wristAhead=world.translations[3*arm.wrist+2]-world.translations[3*arm.shoulder+2]
-        const frontSwing=MathUtils.smoothstep(wristAhead,-.02,.20)
-        const runInRot=-MathUtils.lerp(8.5,6.0,sprintFrac)*frontSwing
-        const runCarry=MathUtils.lerp(2.5,MathUtils.lerp(-1.5,0,sprintFrac),frontSwing)
-        const walkYaw=MathUtils.lerp(4.0,15.0,moveArm)
-        const walkCarry=MathUtils.lerp(3.5,7.5,moveArm)
-        const yawDeg=MathUtils.lerp(walkYaw,runInRot,runFrac)
-        const carryDeg=MathUtils.lerp(walkCarry,runCarry,runFrac)
-        // Gently retract and relax the clavicle during movement so shoulders read narrower and poised.
-        e.set(0,s*clavRetract*degree*femArm,-s*clavDrop*degree*femArm,'YXZ')
-        q2.setFromEuler(e);mulLocal(pose,arm.clavicle,q2)
-        // Tuck upper arm & elbow inward during walk, run, and sprint (neutral at idle);
-        // outward rotation during walk, inward forearm drive on run/sprint front swing.
-        e.set(backDeg*degree*femArm,s*yawDeg*degree*femArm,-s*adductDeg*degree*femArm,'YXZ')
-        q2.setFromEuler(e);premulLocal(pose,arm.shoulder,q2)
-        // Carrying angle clears hips in idle/walk and subtly angles forearms inward on run/sprint front swing.
-        e.set(-elbowBendDeg*degree*femArm,0,s*carryDeg*degree*femArm,'YXZ')
-        q2.setFromEuler(e);mulLocal(pose,arm.elbow,q2)
-        if(walkSoft>.05){
-          e.set(3.5*degree*femArm*moveArm*walkSoft,0,s*5.5*degree*femArm*walkSoft,'YXZ')
-          q2.setFromEuler(e);mulLocal(pose,arm.wrist,q2)
+      // Closer, softer unarmed shoulder & arm carriage decoupled from hip-sway speed taper:
+      // stays neutral/relaxed at idle so hands never clip the hips/thighs, then engages across
+      // walk, run, and sprint (walk forearms angle clear of hips; run/sprint front swings drive inward).
+      const femArm=active&&!aiming&&!crouch&&weapon==='unarmed'&&femininity>.001?femininity*carriageW:0
+      if(femArm>.003){
+        const moveArm=MathUtils.smoothstep(speed,.15,.85)
+        const walkSoft=1-runFrac*.80
+        // Full elbows-in + outward forearm poise at walk; gentler, clearer hip clearance at run;
+        // close to natural athletic arm drive at sprint.
+        const moveAdduct=MathUtils.lerp(11.5,MathUtils.lerp(3.5,2.5,sprintFrac),runFrac)
+        const adductDeg=MathUtils.lerp(.5,moveAdduct,moveArm)
+        const clavRetract=MathUtils.lerp(0,MathUtils.lerp(5.5,MathUtils.lerp(2.5,1.5,sprintFrac),runFrac),moveArm)
+        const clavDrop=MathUtils.lerp(1.5,MathUtils.lerp(3.5,MathUtils.lerp(1.5,1.0,sprintFrac),runFrac),moveArm)
+        const backDeg=6.0*moveArm*walkSoft
+        const elbowBendDeg=MathUtils.lerp(4.0,12.0,moveArm)*walkSoft
+        for(const arm of arms){
+          const s=arm.sign
+          // Measure each arm's live fore-aft swing phase from FK so run/sprint front swings
+          // gently angle the forearm inward while keeping clear daylight past the hips.
+          const wristAhead=world.translations[3*arm.wrist+2]-world.translations[3*arm.shoulder+2]
+          const frontSwing=MathUtils.smoothstep(wristAhead,-.02,.20)
+          const runInRot=-MathUtils.lerp(8.5,6.0,sprintFrac)*frontSwing
+          const runCarry=MathUtils.lerp(2.5,MathUtils.lerp(-1.5,0,sprintFrac),frontSwing)
+          const walkYaw=MathUtils.lerp(4.0,15.0,moveArm)
+          const walkCarry=MathUtils.lerp(3.5,7.5,moveArm)
+          const yawDeg=MathUtils.lerp(walkYaw,runInRot,runFrac)
+          const carryDeg=MathUtils.lerp(walkCarry,runCarry,runFrac)
+          // Gently retract and relax the clavicle during movement so shoulders read narrower and poised.
+          e.set(0,s*clavRetract*degree*femArm,-s*clavDrop*degree*femArm,'YXZ')
+          q2.setFromEuler(e);mulLocal(pose,arm.clavicle,q2)
+          // Tuck upper arm & elbow inward during walk, run, and sprint (neutral at idle);
+          // outward rotation during walk, inward forearm drive on run/sprint front swing.
+          e.set(backDeg*degree*femArm,s*yawDeg*degree*femArm,-s*adductDeg*degree*femArm,'YXZ')
+          q2.setFromEuler(e);premulLocal(pose,arm.shoulder,q2)
+          // Carrying angle clears hips in idle/walk and subtly angles forearms inward on run/sprint front swing.
+          e.set(-elbowBendDeg*degree*femArm,0,s*carryDeg*degree*femArm,'YXZ')
+          q2.setFromEuler(e);mulLocal(pose,arm.elbow,q2)
+          if(walkSoft>.05){
+            e.set(3.5*degree*femArm*moveArm*walkSoft,0,s*5.5*degree*femArm*walkSoft,'YXZ')
+            q2.setFromEuler(e);mulLocal(pose,arm.wrist,q2)
+          }
         }
       }
     }
 
-    // World-horizon gaze stabilizer: keeps the head level along the heading (+ turn anticipation,
-    // slope grade, and user Head Pitch knob) across every animation, eliminating chin-up drift
-    // in jog/run and floor-staring in crouch while preserving ~20% of natural SOMA head bob.
+    // Clamp torso/limb limits BEFORE solving neck/head so chest clamping never shifts the solved gaze.
+    applyJointLimits(pose,limits)
+
+    // Universal horizon gaze & roll stabilizer: runs across ALL stances and actions (including
+    // katana slashes, jumps, vaults, and clambers). Always keeps the head level (zero roll) and
+    // facing forward, pitching forward-to-down naturally depending on the active action or slope.
     if(!aiming){
       forwardKinematics(pose,world)
-      headPos.fromArray(world.translations,3*head)
+      q.fromArray(world.rotations,4*head)
+      e.setFromQuaternion(q,'YXZ')
+      const actionPitch=MathUtils.clamp(e.x,0,28*degree)
       const slopePitch=MathUtils.clamp(-grade*.45,-.22,.22)
-      const gazePitch=MathUtils.clamp(slopePitch+cur.headPitchDeg*degree,-.5,.5)
-      const dist=20,horiz=Math.cos(gazePitch)*dist
+      const crouchHeadPitch=13*degree*crouchW
+      const locoPitch=MathUtils.clamp(slopePitch+cur.headPitchDeg*degree+crouchHeadPitch,-.5,.58)
+      const gazePitch=MathUtils.lerp(actionPitch,locoPitch,postImpactWeight)
       const yawGaze=active?lookYaw:0
-      const gaze:Vec3=[
-        headPos.x+Math.sin(yawGaze)*horiz,
-        headPos.y-Math.sin(gazePitch)*dist,
-        headPos.z+Math.cos(yawGaze)*horiz,
-      ]
-      lookAt(pose,'neck',gaze,{weight:.34*postImpactWeight,scratch:world})
-      lookAt(pose,'head',gaze,{weight:.80*postImpactWeight,scratch:world})
+      e.set(gazePitch,yawGaze,0,'YXZ')
+      qGoal.setFromEuler(e)
+      alignWorld(pose,neck,qGoal,crouchW>.1?.68:.52)
+      applyJointLimits(pose,neckLimits)
+      alignWorld(pose,head,qGoal,.96)
+      applyJointLimits(pose,headLimits)
     }
-    applyJointLimits(pose,limits)
   }
 
   function reset(){
-    stanceW=carriageW=bankRoll=lookYaw=lagSpeed=momentum=athleticLean=0
+    stanceW=carriageW=guardCoilW=crouchW=bankRoll=lookYaw=lagSpeed=momentum=athleticLean=0
     femLoad=femLoadVel=femStride=femStrideVel=femMoveW=femIdleW=femPelvisRoll=femPelvisYaw=0
     smoothPitch=heldPitch=pitchTarget=pitchRiseVel=0
     smoothPelvisDrop=heldPelvisDrop=dropTarget=dropRiseVel=lastSampleDrop=0

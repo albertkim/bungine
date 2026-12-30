@@ -62,21 +62,18 @@ export async function studio(canvas:HTMLCanvasElement){
   const presentation={...defaultPresentation,adaptation:false,temporal:false,bloom:0,clouds:0,fog:0}
   const lighting={direction:312,elevation:62,intensity:.92,fill:1.07}
   const camera:Camera={p:[0,0,0],yaw:0,pitch:0,fov:.52}
-  let active=male,cx=0,cy=0,cz=0,shoulder=0,bodyTop=1.82,aimFitSmooth=3.6,boomSmooth=4.8,distSmooth=1
+  let active=male,cx=0,cy=0,cz=0,shoulder=0,boomSmooth=4.8,distSmooth=1
 
   function reset(kind:Kind,x=0,z=0,yaw=0){
     active=actors[kind]
     active.controller.reset(x,z,yaw)
     cx=x;cy=active.controller.y;cz=z;shoulder=0
-    bodyTop=kind==='female'?1.70:1.82
-    aimFitSmooth=3.6;boomSmooth=4.8;distSmooth=1
+    boomSmooth=4.8;distSmooth=1
   }
   function step(input:MoveInput){
     const c=active.controller
     c.step(input)
     shoulder+=(Number(c.aiming)-shoulder)*.22
-    const headTop=active.model.translations[3*c.pose.skeleton.index('head')+1]+.21
-    bodyTop+=(Math.max(1.0,headTop)-bodyTop)*.12
     cx+=(c.x-cx)*.34
     cy+=(c.y-cy)*.24
     cz+=(c.z-cz)*.34
@@ -107,44 +104,17 @@ export async function studio(canvas:HTMLCanvasElement){
     }else{
       distSmooth+=((orbit.distance??1)-distSmooth)*.18
       const baseFov=.52,aimFov=.56
+      const standHeight=active===female?1.70:1.82
       const baseDist=Math.max(4.4,3.4/aspect)*distSmooth
-      const aimTargetY=cy+Math.max(.62,bodyTop*.52)
+      // Anchor aim height & distance to ground + static actor stature so the camera never
+      // bobs with pelvis bounce or pumps with footsteps while aiming.
+      const aimTargetY=cy+standHeight*.52
       const target=cy+1.06+(aimTargetY-(cy+1.06))*zoom
       const shift=raycastCamera([cx,target,cz],right,Math.min(.42,.34*aspect)*(.28+.72*zoom))
       const px=cx+right[0]*shift,pz=cz+right[2]*shift
-
-      // Keep head, legs, and both shoes framed during aim with ground clearance underneath.
-      const up:[number,number,number]=[
-        right[1]*front[2]-right[2]*front[1],
-        right[2]*front[0]-right[0]*front[2],
-        right[0]*front[1]-right[1]*front[0],
-      ]
       const tanV=Math.tan(aimFov/2)
-      const tanH=tanV*aspect
-      const cyaw=Math.cos(c.yaw),syaw=Math.sin(c.yaw)
-      const skel=c.pose.skeleton
-      const joints=[
-        {idx:skel.index('head'),dy:.24,floor:false},
-        {idx:skel.index('leftAnkle'),dy:-.08,floor:true},
-        {idx:skel.index('rightAnkle'),dy:-.08,floor:true},
-        {idx:skel.index('leftToe'),dy:-.06,floor:true},
-        {idx:skel.index('rightToe'),dy:-.06,floor:true},
-      ]
-      let reqDist=Math.max(3.55,bodyTop/(2*tanV*.82),3.0/aspect)
-      for(const j of joints){
-        const lx=model.translations[3*j.idx],ly=model.translations[3*j.idx+1],lz=model.translations[3*j.idx+2]
-        const wx=c.x+cyaw*lx+syaw*lz
-        const wy=j.floor?Math.min(c.y+ly+j.dy,c.y-.05):c.y+ly+j.dy
-        const wz=c.z-syaw*lx+cyaw*lz
-        const ox=wx-px,oy=wy-target,oz=wz-pz
-        const along=ox*front[0]+oy*front[1]+oz*front[2]
-        const vert=Math.abs(ox*up[0]+oy*up[1]+oz*up[2])
-        const horiz=Math.abs(ox*right[0]+oy*right[1]+oz*right[2])
-        reqDist=Math.max(reqDist,vert/(.82*tanV)-along,horiz/(.84*tanH)-along)
-      }
-      // Expand promptly when pitching or striding wide, relax slowly to avoid footstep zoom pumping.
-      aimFitSmooth+=(reqDist-aimFitSmooth)*(reqDist>aimFitSmooth?.30:.06)
-      const aimDist=aimFitSmooth*Math.min(1.4,Math.max(.75,distSmooth))
+      const pitchPad=1+.14*Math.abs(Math.sin(orbit.pitch))
+      const aimDist=Math.max(3.65,standHeight/(2*tanV*.80),3.1/aspect)*pitchPad*Math.min(1.4,Math.max(.75,distSmooth))
       const range=baseDist+(aimDist-baseDist)*zoom
       const hit=raycastCamera([px,target,pz],[-front[0],-front[1],-front[2]],range)
       // Gentle damped collision pull-in: never hijack pitch or warp FOV into fisheye.

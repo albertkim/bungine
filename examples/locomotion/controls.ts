@@ -23,7 +23,7 @@ export function controls(stage:HTMLElement,camera:OrbitCamera,toggle:()=>void,re
     stage.classList.toggle('aim',aiming())
     if(aiming())camera.pitch=Math.max(-35*Math.PI/180,Math.min(35*Math.PI/180,camera.pitch))
   }
-  const commands=['unarmed','katana','carbine','pickup','aim','attack'] as const
+  const commands=['unarmed','carbine','katana','pickup','aim','attack'] as const
   function command(id:typeof commands[number]){
     play()
     if(id==='aim'){toggled=!toggled;updateAim()}
